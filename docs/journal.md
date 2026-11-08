@@ -68,10 +68,14 @@ swept like the others. Neither marker file is rewritten once it exists, and
 the repo's own `.gitignore` and `.gitattributes` are never touched.
 
 Since segments are only appended to, two branches that each append to the
-same active segment merge cleanly with the union driver. The limit: if both
-branches seal (start segment N+1) independently, each has its own
-`00000N+1.jsonl`, and git reports an add/add conflict on that file, which
-has to be resolved by hand. Nothing works around this.
+same active segment merge cleanly with the union driver. That holds when
+both branches seal (start segment N+1) independently too: the union driver
+also merges the add/add of the two `00000N+1.jsonl` files, keeping both
+sides' lines. Their headers name the same journal and segment, so the merged
+file holds one header, or two when they differ in key order; a header line
+after the first is ignored on replay. Sealed segment N changes on such a
+merge, and its checkpoints and `.refs` are rejected by their content hashes
+and rebuilt.
 
 Segment and checkpoint names are zero-padded, so sorting by name sorts by
 position.

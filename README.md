@@ -178,7 +178,7 @@ Each project has its own review, kept as an append-only event journal, `events/`
 Commit `events/` and `snapshots/` with the code, and the review travels with the branch:
 
 - **Comments follow the checked-out branch.** After `git checkout` or `git switch`, the review is that commit's journal; a running Neovim picks it up on its next sync.
-- **Branches merge.** Segments are only appended to, so two branches' comments merge as the union of their lines. The limit: if both branches sealed a segment (started a new one past `segment_max_bytes`) on their own, git reports an add/add conflict on the new segment, to be resolved by hand.
+- **Branches merge.** Segments are only appended to, so two branches' comments merge as the union of their lines. That includes branches that each sealed a segment (started a new one past `segment_max_bytes`) on their own: git's union driver merges the two new segment files too.
 - **A moved, renamed or cloned repo keeps its review**: no `:ReviewAdopt` needed.
 - **Uncommitted comments go with other uncommitted changes**: `git reset --hard` and `git checkout -- .` discard them, and `git stash` takes them along (until `git stash pop`).
 - **`snapshots/` holds a copy of every file you comment on**, `.env` and other secrets included, and committing it publishes them. Don't comment on such files in a repo you push, or remove their snapshots before committing.

@@ -1981,6 +1981,62 @@ storage_test('two branches adding comments merge by union with no conflict', fun
   assert.length(store.all(), 3, 'three comments')
 end)
 
+storage_test('two branches that each seal a new segment still merge by union with no conflict', function()
+  local a, file = make_repo('seal')
+  cd(a)
+  restart()
+  note(file, 'base')
+  git(a, 'add', '-A')
+  git(a, 'commit', '-q', '-m', 'base')
+  local seg2 = repo_dir(a) .. '/events/000002.jsonl'
+  -- Each branch seals 000001 on its own and starts its own 000002
+  git(a, 'checkout', '-q', '-b', 'b')
+  restart({ segment_max_bytes = 1 })
+  note(file, 'b1')
+  note(file, 'b2')
+  assert.truthy(vim.uv.fs_stat(seg2), 'b started segment 2')
+  -- A header written by another process can order its keys differently, so
+  -- the two branches' segment 2 headers differ and the merge keeps both
+  local lines = vim.fn.readfile(seg2, 'b')
+  local h = vim.json.decode(lines[1])
+  lines[1] = string.format('{"seg":%d,"journal_id":%q,"v":%d,"op":"header"}', h.seg, h.journal_id, h.v)
+  vim.fn.writefile(lines, seg2, 'b')
+  git(a, 'add', '-A')
+  git(a, 'commit', '-q', '-m', 'b')
+  git(a, 'checkout', '-q', 'main')
+  restart({ segment_max_bytes = 1, checkpoint_every = 1 })
+  note(file, 'm1')
+  note(file, 'm2')
+  assert.truthy(vim.uv.fs_stat(seg2), 'main started segment 2')
+  git(a, 'add', '-A')
+  git(a, 'commit', '-q', '-m', 'main')
+  local theirs = git(a, 'show', 'b:.quickfix-review/events/000002.jsonl')
+  assert.truthy(theirs ~= read_bytes(seg2), 'the two segment 2 files differ (an add/add merge)')
+  local r = git_in(a, 'merge', '-q', '--no-edit', 'b')
+  assert.equals(r.code, 0, 'merge succeeds: ' .. tostring(r.stderr) .. tostring(r.stdout))
+  for _, seg in ipairs(test_helper.segments_of(repo_dir(a) .. '/events')) do
+    assert.falsy(read_bytes(seg.path):find('<<<<<<<', 1, true), 'no conflict markers')
+  end
+  local headers = 0
+  for _, line in ipairs(vim.fn.readfile(seg2)) do
+    if vim.json.decode(line).op == 'header' then headers = headers + 1 end
+  end
+  assert.equals(headers, 2, 'the merged segment 2 holds both branches\' headers')
+  local _, store
+  local calls = capture_notify(function()
+    restart()
+    _, store = mods()
+    store.all()
+  end)
+  for _, c in ipairs(calls) do
+    assert.truthy((c.level or 0) < vim.log.levels.WARN, 'no warning or error: ' .. c.msg)
+  end
+  local bodies = {}
+  for _, c in ipairs(store.all()) do table.insert(bodies, c.body) end
+  table.sort(bodies)
+  assert.equals(table.concat(bodies, ','), 'b1,b2,base,m1,m2', 'every comment from both branches')
+end)
+
 -- The bodies of the live comments, sorted
 local function bodies_of(list)
   local out = {}

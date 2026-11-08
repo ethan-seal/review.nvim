@@ -149,9 +149,9 @@ repo's toplevel: >
 `events/.gitattributes` is `*.jsonl merge=union`. Both are created once
 and never rewritten; the repo's own .gitignore and .gitattributes are never
 touched. Commit `events/` and `snapshots/` and the review follows the
-checked-out branch, and branches merge as the union of their lines (except
-when both sealed a new segment on their own: git then reports an add/add
-conflict on it, resolved by hand). A moved or cloned repo keeps its review.
+checked-out branch, and branches merge as the union of their lines, also
+when both sealed a new segment on their own. A moved or cloned repo keeps
+its review.
 Uncommitted comments go with other uncommitted changes: `git reset --hard`
 and `git checkout -- .` discard them, `git stash` takes them along.
 WARNING: `snapshots/` holds a copy of every commented file, `.env` and other
