@@ -101,7 +101,7 @@ function M.stdpath_location(dir)
 end
 
 -- The paths of the in-repo review at `dir` (<root>/.quickfix-review)
-local function repo_location(dir)
+function M.repo_location(dir)
   local l = dir .. '/local'
   return {
     dir = dir, in_repo = true, path = l .. '/comments.json',
@@ -213,7 +213,7 @@ function M.resolve()
   end
   -- ~ and $VARS are expanded; the result is absolute, without a trailing slash
   dir = (vim.fn.fnamemodify(vim.fs.normalize(dir), ':p'):gsub('(.)/+$', '%1'))
-  resolved = in_repo and repo_location(dir) or M.stdpath_location(dir)
+  resolved = in_repo and M.repo_location(dir) or M.stdpath_location(dir)
   resolved.cwd, resolved.opt, resolved.root = cwd, opt, root
   resolved.shared, resolved.per_project = shared, per_project
   resolved.retry_at = retry and uv.hrtime() + RETRY_NS or nil
