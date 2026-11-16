@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-1p5m
 title: Share the cursor-line comment picker between delete and edit
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-14T16:24:29Z
-updated_at: 2026-11-14T21:34:36Z
+updated_at: 2026-11-16T23:06:19Z
 parent: quickfix-review-nvim-fvlq
 ---
 
