@@ -92,7 +92,15 @@ assert.run_test('export prints every comment with its fields', function()
   assert.equals(b.lnum, 5, 'second lnum')
 end)
 
-assert.run_test('respond sets the response that export then shows', function()
+-- The agent reply turns of comment `id` in the journal of `dir`, as the
+-- reply events logged for it, in order
+local function agent_turns(dir, data, id)
+  return vim.tbl_filter(function(ev)
+    return ev.id == id and ev.author == 'agent' and ev.kind == 'reply'
+  end, test_helper.log_ops(events_path(dir, data), 'reply'))
+end
+
+assert.run_test('respond adds an agent turn each time; export shows the newest', function()
   local dir, file = make_repo('respond')
   local data = fresh_data()
   add(dir, data, { filename = file, lnum = 3, end_lnum = 3, kind = 'issue', body = 'fix me' })
@@ -101,9 +109,22 @@ assert.run_test('respond sets the response that export then shows', function()
   assert.equals(r.code, 0, 'respond exits 0: ' .. tostring(r.stderr))
   assert.equals(r.stdout, '', 'respond prints nothing')
   assert.equals(export(dir, data)[1].response, 'Will fix: it\'s "quoted"', 'response exported')
-  r = qfr(dir, data, 'respond', id, 'Will fix: it\'s "quoted"')
-  assert.equals(r.code, 0, 'an unchanged response exits 0')
-  assert.length(test_helper.log_ops(events_path(dir, data), 'update'), 1, 'one update logged')
+
+  r = qfr(dir, data, 'respond', id, 'Fixed')
+  assert.equals(r.code, 0, 'a second respond exits 0: ' .. tostring(r.stderr))
+  local turns = agent_turns(dir, data, id)
+  assert.length(turns, 2, 'the record has two agent turns')
+  assert.equals(turns[1].text, 'Will fix: it\'s "quoted"', 'the first is kept')
+  assert.equals(turns[2].text, 'Fixed', 'then the second')
+  assert.equals(export(dir, data)[1].response, 'Fixed', 'export shows the second text')
+
+  r = qfr(dir, data, 'respond', id, 'Fixed')
+  assert.equals(r.code, 0, 'the same text again exits 0: ' .. tostring(r.stderr))
+  assert.equals(r.stdout, '', 'and prints nothing')
+  assert.length(agent_turns(dir, data, id), 3, 'and adds a third turn')
+  assert.equals(export(dir, data)[1].response, 'Fixed', 'export still shows it')
+  assert.length(test_helper.log_ops(events_path(dir, data), 'reply'), 3, 'three reply events in all')
+  assert.length(test_helper.log_ops(events_path(dir, data), 'update'), 0, 'no update logged')
 end)
 
 assert.run_test('respond to an unknown id fails on stderr', function()
@@ -114,7 +135,7 @@ assert.run_test('respond to an unknown id fails on stderr', function()
   assert.equals(r.code, 1, 'exit 1')
   assert.equals(r.stdout, '', 'nothing on stdout')
   assert.truthy(r.stderr:find('ffffffffffffffff', 1, true), 'stderr names the id')
-  assert.length(test_helper.log_ops(events_path(dir, data), 'update'), 0, 'no update logged')
+  assert.length(test_helper.log_ops(events_path(dir, data), 'reply'), 0, 'no reply logged')
 end)
 
 assert.run_test('clear empties the review with one clear event', function()
