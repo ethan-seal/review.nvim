@@ -100,6 +100,7 @@ M.defaults = {
     goto_real_file = '<leader>cg',
     view = '<leader>cv',
     edit = '<leader>cm',  -- Edit (modify) the comment on the current line
+    approve = '<leader>cA',  -- Approve or unapprove the comment on the current line (:ReviewApprove)
     reanchor = false,  -- Accept an outdated comment's new position (:ReviewReanchor)
   },
 }

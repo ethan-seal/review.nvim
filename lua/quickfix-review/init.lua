@@ -359,6 +359,10 @@ local function setup_keymaps()
     map('n', keymaps.edit, M.edit_comment, 'Edit review comment')
   end
 
+  if keymaps.approve then
+    map('n', keymaps.approve, M.approve, 'Approve or unapprove the comment on current line')
+  end
+
   if keymaps.reanchor then
     map('n', keymaps.reanchor, M.reanchor, 'Re-anchor the outdated comment on current line')
   end

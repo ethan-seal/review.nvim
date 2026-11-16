@@ -623,6 +623,21 @@ assert.run_test('bad keymap values warn, are skipped, and leave the plugin worki
   if not ok2 then error(err2, 0) end
 end)
 
+assert.run_test('<leader>cA is mapped to approve by default; approve = false leaves it unmapped', function()
+  local ok, err = pcall(function()
+    qf.setup({ storage_file = test_helper.storage_file })
+    local m = vim.fn.maparg('<leader>cA', 'n', false, true)
+    assert.truthy((m.desc or ''):find('Approve or unapprove the comment on current line', 1, true) == 1,
+      'mapped by default: ' .. tostring(m.desc))
+    assert.equals(m.callback, qf.approve, 'to approve')
+    assert.equals(vim.fn.maparg('<leader>cA', 'x'), '', 'normal mode only')
+    qf.setup({ storage_file = test_helper.storage_file, keymaps = { approve = false } })
+    assert.equals(vim.fn.maparg('<leader>cA', 'n'), '', 'unmapped when disabled')
+  end)
+  test_helper.setup_test_environment()
+  if not ok then error(err, 0) end
+end)
+
 assert.run_test('a bad keymap on re-run does not tear down the earlier setup', function()
   local ok, err = pcall(function()
     local before = #vim.api.nvim_get_autocmds({ group = 'QuickfixReview' })
