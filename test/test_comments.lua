@@ -1600,6 +1600,77 @@ assert.run_test('respond: a multi-line response round-trips', function()
   assert.length(store.turns(store.get(id)), 1, 'as one turn')
 end)
 
+assert.run_test('approve cycle: any turn after a user approve ends the approval', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local id = qf.comments()[1].id
+  local n = #replies()
+  local function approved() return store.is_approved(store.get(id)) end
+
+  assert.equals(approved(), false, 'not approved to begin with')
+  assert.equals(store.respond(id, 'Will fix'), 'responded', 'respond')
+  assert.equals(approved(), false, 'an answer is not an approval')
+  assert.equals(store.set_approve(id, true), 'replied', 'approve')
+  assert.equals(approved(), true, 'approved')
+  assert.equals(store.set_approve(id, true), 'no_reply', 'approving an approved comment')
+  assert.equals(#replies(), n + 2, 'which writes nothing')
+  assert.equals(store.respond(id, 'Fixed another way'), 'responded', 'respond again')
+  assert.equals(approved(), false, 'a later answer ends the approval')
+  assert.equals(store.set_approve(id, false), 'unchanged', 'nothing to take back')
+  assert.equals(#replies(), n + 3, 'which writes nothing')
+  assert.equals(store.set_approve(id, true), 'replied', 'approve again')
+  assert.equals(approved(), true, 'approved again')
+  assert.equals(store.set_approve(id, false), 'replied', 'unapprove')
+  assert.equals(approved(), false, 'not approved')
+  assert.equals(store.set_approve(id, false), 'unchanged', 'unapproving twice')
+  assert.equals(store.set_approve(id, true), 'no_reply', 'the last turn is the user\'s: nothing to approve')
+
+  local evs = vim.list_slice(replies(), n + 1)
+  local got = vim.tbl_map(function(ev)
+    assert.equals(ev.id, id, 'the event names the comment')
+    return ev.author .. ':' .. ev.kind
+  end, evs)
+  assert.equals(table.concat(got, ' '), 'agent:reply user:approve agent:reply user:approve user:unapprove',
+    'the journal holds every one of these events, in order')
+  assert.equals(turn_list(store.get(id)),
+    'agent:reply:Will fix user:approve:nil agent:reply:Fixed another way user:approve:nil user:unapprove:nil',
+    'and the comment every turn')
+  for _, c in ipairs(store.all()) do assert.equals(c.approved, nil, 'no approved field on a record') end
+  assert.equals(store.reload(), true, 'journal replays')
+  assert.equals(approved(), false, 'the same after a full replay')
+end)
+
+assert.run_test('approve: no agent turn returns no_reply and writes nothing', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local id = qf.comments()[1].id
+  local n = #replies()
+  assert.equals(store.set_approve(id, true), 'no_reply', 'nothing to approve')
+  assert.equals(store.set_approve(id, false), 'unchanged', 'nothing to take back')
+  assert.equals(store.set_approve('ffffffffffffffff', true), 'missing', 'unknown id')
+  assert.equals(store.set_approve('ffffffffffffffff', false), 'missing', 'unknown id, off')
+  assert.equals(#replies(), n, 'no reply event written')
+  assert.equals(store.is_approved(store.get(id)), false, 'not approved')
+  assert.equals(turn_list(store.get(id)), '', 'no turn')
+end)
+
+assert.run_test('approve: a record with only a legacy response can be approved', function()
+  qf.clear_review()
+  local file = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p')
+  assert.truthy(store.add({ filename = file, lnum = 2, kind = 'note', body = 'old', response = 'r' }), 'seeded')
+  local c = store.all()[1]
+  assert.equals(turn_list(c), 'agent:reply:r', 'the legacy response is its one turn')
+  assert.equals(store.is_approved(c), false, 'not approved yet')
+  assert.equals(store.set_approve(c.id, true), 'replied', 'approved')
+  c = store.get(c.id)
+  assert.equals(store.is_approved(c), true, 'approved')
+  assert.equals(turn_list(c), 'agent:reply:r user:approve:nil', 'the approve follows the legacy turn')
+  assert.equals(c.response, 'r', 'the legacy response is kept')
+  qf.clear_review()
+end)
+
 -- Run fn with the real input() prompt, which reads `keys` (fed beforehand)
 local function with_real_prompt(keys, fn)
   local mock = vim.fn.input

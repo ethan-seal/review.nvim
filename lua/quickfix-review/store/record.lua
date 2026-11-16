@@ -1,7 +1,7 @@
 -- A comment record: its identity (new_id), normalizing a record read from
 -- disk or given by a caller (normalize, parse_anchor), and how it is placed
 -- and displayed (pos, range, headline), and the conversation on it (turns,
--- last_agent_text, turn_line).
+-- last_agent_text, is_approved, turn_line).
 local M = {}
 
 local notify = require('quickfix-review.notify')
@@ -298,6 +298,14 @@ function M.last_agent_text(c)
     if turns[i].author == 'agent' then return turns[i].text end
   end
   return nil
+end
+
+-- Whether a comment is approved: exactly when its last turn is a user's
+-- approve, so any later turn ends the approval. Never a stored field.
+function M.is_approved(c)
+  local turns = M.turns(c)
+  local last = turns[#turns]
+  return last ~= nil and last.author == 'user' and last.kind == 'approve'
 end
 
 -- One turn as display text, or nil for a turn that is not displayed (a

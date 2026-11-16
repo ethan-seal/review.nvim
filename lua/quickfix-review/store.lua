@@ -53,6 +53,11 @@ function M.last_agent_text(c)
   return record.last_agent_text(c)
 end
 
+-- Whether a comment's last turn is a user's approve (see record.is_approved)
+function M.is_approved(c)
+  return record.is_approved(c)
+end
+
 -- One turn as display text, or nil for one not displayed (see record.turn_line)
 function M.turn_line(t)
   return record.turn_line(t)
@@ -413,6 +418,32 @@ function M.respond(id, text)
   local res, err = M.reply(id, 'agent', 'reply', text)
   if res == 'replied' then return 'responded' end
   return res, err
+end
+
+-- Approve (`on`) the agent's last answer to a comment, or take the approval
+-- back: a user approve or unapprove turn (see M.reply). Approval is never
+-- stored: it is read from the turns (see is_approved), and the check here
+-- runs under the lock, on the turns as they are then. Nothing is logged
+-- when there is nothing to approve (the last turn is not the agent's: no
+-- answer yet, or the comment is already approved) or to take back (the
+-- comment is not approved).
+-- Returns: 'replied', 'no_reply' (on: the last turn is not the agent's),
+-- 'unchanged' (off: not approved), 'missing' (no live comment with this
+-- id), or nil if the change was refused, and then the reason (a string,
+-- when one is known)
+function M.set_approve(id, on)
+  if on then
+    return append_turn(id, 'user', 'approve', nil, function(c)
+      local turns = record.turns(c)
+      local last = turns[#turns]
+      if not last or last.author ~= 'agent' then return 'no_reply' end
+      return nil
+    end)
+  end
+  return append_turn(id, 'user', 'unapprove', nil, function(c)
+    if not record.is_approved(c) then return 'unchanged' end
+    return nil
+  end)
 end
 
 -- Remove every comment for which pred(comment) is true: one delete event,
