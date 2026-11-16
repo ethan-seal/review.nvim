@@ -372,26 +372,43 @@ assert.run_test('issue and insight keep distinct kinds through save and load', f
   if not ok then error(err, 0) end
 end)
 
+-- The lines of the float view_comment opens on line `lnum` of the test file,
+-- which it then closes
+local function float_lines(lnum)
+  vim.cmd('edit ' .. test_file)
+  vim.fn.cursor(lnum, 1)
+  local wins_before = {}
+  for _, w in ipairs(vim.api.nvim_list_wins()) do wins_before[w] = true end
+  qf.view_comment()
+  local float
+  for _, w in ipairs(vim.api.nvim_list_wins()) do
+    if not wins_before[w] and vim.api.nvim_win_get_config(w).relative ~= '' then float = w end
+  end
+  assert.truthy(float, 'float opened')
+  local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(float), 0, -1, false)
+  -- Close it the way moving the cursor does, so its close autocmds go too
+  vim.api.nvim_exec_autocmds('CursorMoved', {})
+  assert.falsy(vim.api.nvim_win_is_valid(float), 'float closed')
+  return lines
+end
+
 assert.run_test('view_comment shows the response on its own line', function()
   with_file(V1, function(path)
     qf = restart(path)
-    vim.cmd('edit ' .. test_file)
-    vim.fn.cursor(3, 1)
-    local wins_before = {}
-    for _, w in ipairs(vim.api.nvim_list_wins()) do wins_before[w] = true end
-    qf.view_comment()
-    local float
-    for _, w in ipairs(vim.api.nvim_list_wins()) do
-      if not wins_before[w] and vim.api.nvim_win_get_config(w).relative ~= '' then float = w end
-    end
-    assert.truthy(float, 'float opened')
-    local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(float), 0, -1, false)
-    -- Close it the way moving the cursor does, so its close autocmds go too
-    vim.api.nvim_exec_autocmds('CursorMoved', {})
-    assert.falsy(vim.api.nvim_win_is_valid(float), 'float closed')
+    local lines = float_lines(3)
     assert.equals(lines[1], '[SUGGESTION:L3-5] extract this', 'headline without the response')
     assert.equals(lines[2], '', 'blank separator')
     assert.equals(lines[3], 'Response: done in abc123', 'response line')
+  end)
+end)
+
+assert.run_test('view_comment shows no response line for a comment without one', function()
+  with_file(V1, function(path)
+    qf = restart(path)
+    local lines = float_lines(2)
+    assert.equals(lines[1], '[ISSUE] off by one', 'headline')
+    assert.falsy(table.concat(lines, '\n'):find('Response:', 1, true), 'no response line')
+    assert.length(lines, 1, 'the headline alone')
   end)
 end)
 
