@@ -1466,6 +1466,61 @@ assert.run_test('edit with overlapping comments edits only the chosen one', func
   assert.equals(by_kind.issue, 'Test comment', 'other comment unchanged')
 end)
 
+-- Run fn with vim.ui.select cancelling every picker; returns each picker
+-- shown as { prompt = its title, rows = its format_item rows }
+local function cancelled_pickers(fn)
+  local pickers = {}
+  local original = vim.ui.select
+  vim.ui.select = function(items, opts, on_choice)
+    table.insert(pickers, { prompt = opts.prompt, rows = vim.tbl_map(opts.format_item, items) })
+    on_choice(nil)
+  end
+  local ok, err = pcall(with_editor, fn)
+  vim.ui.select = original
+  if not ok then error(err, 0) end
+  return pickers
+end
+
+-- Two comments covering line 5: a range ISSUE starting earlier, then a NOTE
+-- whose body has two lines
+local function two_on_line_5_one_multiline()
+  qf.clear_review()
+  qf.add_comment('ISSUE', { 3, 6 })
+  store.add({ filename = vim.fn.expand('%:p'), lnum = 5, end_lnum = 5, kind = 'note',
+    body = 'first line\nsecond line' })
+  vim.fn.cursor(5, 1)
+end
+
+assert.run_test('the delete and edit pickers are titled for what they do', function()
+  two_on_line_5_one_multiline()
+  local pickers = cancelled_pickers(function()
+    qf.delete_comment()
+    qf.edit_comment()
+  end)
+  assert.length(pickers, 2, 'one picker each')
+  assert.equals(pickers[1].prompt, 'Delete which comment?', 'delete picker title')
+  assert.equals(pickers[2].prompt, 'Edit which comment?', 'edit picker title')
+  assert.length(qf.comments(), 2, 'cancelling deleted nothing')
+  assert.length(editor_wins(), 0, 'cancelling opened no editor')
+  qf.clear_review()
+end)
+
+assert.run_test('a picker row is the first line only of a multi-line comment', function()
+  two_on_line_5_one_multiline()
+  local pickers = cancelled_pickers(function()
+    qf.delete_comment()
+    qf.edit_comment()
+  end)
+  assert.length(pickers, 2, 'one picker each')
+  for i, name in ipairs({ 'delete', 'edit' }) do
+    local rows = pickers[i].rows
+    assert.length(rows, 2, name .. ': both comments offered')
+    assert.truthy(rows[1]:find('ISSUE', 1, true), name .. ': range comment first (starts earlier)')
+    assert.equals(rows[2], '[NOTE] first line', name .. ': the first line only')
+  end
+  qf.clear_review()
+end)
+
 assert.run_test('respond sets the response; replacing it keeps the old one in prev', function()
   qf.clear_review()
   vim.fn.cursor(5, 1)
