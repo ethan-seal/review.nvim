@@ -699,6 +699,41 @@ function M.edit_comment()
   end)
 end
 
+-- A comment's approval state, as the approve picker shows it
+local function approval_state(c)
+  if store.is_approved(c) then return 'approved' end
+  local turns = store.turns(c)
+  local last = turns[#turns]
+  if last and last.author == 'agent' then return 'awaiting approval' end
+  return 'no reply'
+end
+
+-- Approve the agent's last reply to the comment covering the cursor line,
+-- or take the approval back when it is approved (a choice is offered when
+-- several cover it). The direction comes from the state the comment had when
+-- the command ran, the one a picker row showed, never from the comment as it
+-- is when the picker answers: a row that showed approved must not approve a
+-- reply that came in since, which the user has not read. The store checks
+-- the turns as they are then and refuses a toggle that no longer applies.
+function M.approve()
+  pick_at_cursor({
+    prompt = 'Approve/unapprove which comment?',
+    format_item = function(comment, headline)
+      return headline:match('^[^\n]*') .. ' (' .. approval_state(comment) .. ')'
+    end,
+  }, function(comment)
+    local on = approval_state(comment) ~= 'approved'
+    local result = store.set_approve(comment.id, on)
+    if result == 'replied' then
+      vim.notify(on and 'approved' or 'unapproved')
+    elseif result == 'no_reply' then
+      vim.notify('no reply to approve')
+    else
+      vim.notify('quickfix-review: the approval was not changed', vim.log.levels.WARN)
+    end
+  end)
+end
+
 -- Re-read the configured types after setup() (see sync_cycle_state)
 M.sync_cycle_state = sync_cycle_state
 

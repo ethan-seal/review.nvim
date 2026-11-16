@@ -29,6 +29,7 @@ M.delete_comment = edit.delete_comment
 M.delete_comment_visual = edit.delete_comment_visual
 M.delete_comment_from_qf = edit.delete_comment_from_qf
 M.edit_comment = edit.edit_comment
+M.approve = edit.approve
 M.history_rows = history_view.history_rows
 M.history = history_view.history
 M.jump_comment = navigate.jump_comment

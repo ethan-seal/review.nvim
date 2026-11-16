@@ -1671,6 +1671,132 @@ assert.run_test('approve: a record with only a legacy response can be approved',
   qf.clear_review()
 end)
 
+-- Run :ReviewApprove with vim.ui.select answering with choose(items) (it
+-- may change the review first, as a slow picker would let happen).
+-- Returns the notifies, and each picker shown as { prompt, rows }
+local function review_approve(choose)
+  local pickers = {}
+  local original = vim.ui.select
+  vim.ui.select = function(items, opts, on_choice)
+    table.insert(pickers, { prompt = opts.prompt, rows = vim.tbl_map(opts.format_item, items) })
+    on_choice(choose and choose(items))
+  end
+  local ok, calls = pcall(capture_notify, function() vim.cmd('ReviewApprove') end)
+  vim.ui.select = original
+  if not ok then error(calls, 0) end
+  return calls, pickers
+end
+
+local APPROVAL_UNCHANGED = 'quickfix-review: the approval was not changed'
+
+assert.run_test(':ReviewApprove approves the agent\'s last reply, then takes it back', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local id = qf.comments()[1].id
+  assert.equals(store.respond(id, 'Will fix'), 'responded', 'respond')
+  vim.fn.cursor(5, 1)
+
+  local calls, pickers = review_approve()
+  assert.length(pickers, 0, 'one comment: no picker')
+  assert.length(calls, 1, 'one message')
+  assert.equals(calls[1].msg, 'approved', 'says approved')
+  assert.truthy(calls[1].level ~= vim.log.levels.WARN, 'not a warning')
+  assert.equals(store.is_approved(store.get(id)), true, 'the comment is approved')
+
+  calls = review_approve()
+  assert.length(calls, 1, 'one message')
+  assert.equals(calls[1].msg, 'unapproved', 'says unapproved')
+  assert.equals(store.is_approved(store.get(id)), false, 'the comment is not approved')
+  assert.equals(turn_list(store.get(id)), 'agent:reply:Will fix user:approve:nil user:unapprove:nil', 'the turns')
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewApprove on a comment with no agent reply says so and writes nothing', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local id = qf.comments()[1].id
+  local n = #replies()
+  local calls = review_approve()
+  assert.length(calls, 1, 'one message')
+  assert.equals(calls[1].msg, 'no reply to approve', 'says there is no reply')
+  assert.equals(#replies(), n, 'no reply event written')
+  assert.equals(store.is_approved(store.get(id)), false, 'not approved')
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewApprove with two comments on the line shows their states and changes only the chosen one', function()
+  local ids = two_on_line_5()
+  for _, id in ipairs(ids) do assert.equals(store.respond(id, 'Done'), 'responded', 'respond') end
+  assert.equals(store.set_approve(ids[1], true), 'replied', 'the first is approved')
+  vim.fn.cursor(5, 1)
+
+  local calls, pickers = review_approve(function(items) return items[2] end)
+  assert.length(pickers, 1, 'one picker')
+  assert.equals(pickers[1].prompt, 'Approve/unapprove which comment?', 'the title')
+  assert.equals(pickers[1].rows[1], '[ISSUE:L3-6] Test comment (approved)', 'the approved row')
+  assert.equals(pickers[1].rows[2], '[NOTE] Test comment (awaiting approval)', 'the awaiting row')
+  assert.length(calls, 1, 'one message')
+  assert.equals(calls[1].msg, 'approved', 'says approved')
+  assert.equals(store.is_approved(store.get(ids[2])), true, 'the chosen comment is approved')
+  assert.equals(turn_list(store.get(ids[1])), 'agent:reply:Done user:approve:nil', 'the other is as it was')
+
+  -- A comment with no reply says so in its row; cancelling changes nothing
+  qf.add_comment('QUESTION')
+  vim.fn.cursor(5, 1)
+  local n = #replies()
+  calls, pickers = review_approve(function() return nil end)
+  assert.equals(pickers[1].rows[3], '[QUESTION] Test comment (no reply)', 'the no-reply row')
+  assert.length(calls, 0, 'a cancelled picker says nothing')
+  assert.equals(#replies(), n, 'and writes nothing')
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewApprove does not approve a reply that came in while the picker was open', function()
+  local ids = two_on_line_5()
+  for _, id in ipairs(ids) do assert.equals(store.respond(id, 'Done'), 'responded', 'respond') end
+  assert.equals(store.set_approve(ids[1], true), 'replied', 'the first is approved')
+  vim.fn.cursor(5, 1)
+
+  local calls, pickers = review_approve(function(items)
+    assert.equals(store.respond(ids[1], 'Did it another way'), 'responded', 'the agent replies meanwhile')
+    return items[1]
+  end)
+  assert.equals(pickers[1].rows[1], '[ISSUE:L3-6] Test comment (approved)', 'the row showed approved')
+  assert.length(calls, 1, 'one message')
+  assert.equals(calls[1].msg, APPROVAL_UNCHANGED, 'the warning')
+  assert.equals(calls[1].level, vim.log.levels.WARN, 'at WARN')
+  assert.equals(store.is_approved(store.get(ids[1])), false, 'the unread reply is not approved')
+  assert.equals(turn_list(store.get(ids[1])), 'agent:reply:Done user:approve:nil agent:reply:Did it another way',
+    'no turn added')
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewApprove warns when the store refuses the change', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local id = qf.comments()[1].id
+  assert.equals(store.respond(id, 'Will fix'), 'responded', 'respond')
+  vim.fn.cursor(5, 1)
+  local n = #replies()
+  local original = store.set_approve
+  local asked
+  store.set_approve = function(...) asked = { ... } return nil, 'the review could not be read' end
+  local ok, calls = pcall(review_approve)
+  store.set_approve = original
+  if not ok then error(calls, 0) end
+  assert.equals(asked[1], id, 'the store was asked about this comment')
+  assert.equals(asked[2], true, 'to approve it')
+  assert.length(calls, 1, 'one message')
+  assert.equals(calls[1].msg, APPROVAL_UNCHANGED, 'the warning')
+  assert.equals(calls[1].level, vim.log.levels.WARN, 'at WARN')
+  assert.equals(#replies(), n, 'no reply event written')
+  assert.equals(store.is_approved(store.get(id)), false, 'not approved')
+  qf.clear_review()
+end)
+
 -- Run fn with the real input() prompt, which reads `keys` (fed beforehand)
 local function with_real_prompt(keys, fn)
   local mock = vim.fn.input
