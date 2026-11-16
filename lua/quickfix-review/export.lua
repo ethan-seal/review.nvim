@@ -46,8 +46,8 @@ function M.to_markdown(comments, config)
     local file = vim.fn.fnamemodify(item.filename, ':.')
     local comment_type = item.kind:upper()
     local comment_text = item.body
-    if item.response then
-      comment_text = comment_text .. ' | Response: ' .. item.response
+    for _, t in ipairs(store.turns(item)) do
+      comment_text = comment_text .. ' | ' .. store.turn_line(t)
     end
 
     -- Format line reference (handle ranges)

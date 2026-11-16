@@ -324,9 +324,9 @@ function M.view_comment()
       table.insert(lines, 'outdated — code changed since comment')
     end
     table.insert(lines, store.headline(c))
-    if c.response then
+    for _, t in ipairs(store.turns(c)) do
       table.insert(lines, '')
-      table.insert(lines, 'Response: ' .. c.response)
+      table.insert(lines, store.turn_line(t))
     end
   end
 

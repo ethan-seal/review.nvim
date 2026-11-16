@@ -57,7 +57,7 @@ local function export()
       filename = c.filename,
       kind = c.kind,
       body = c.body,
-      response = c.response,
+      response = store.last_agent_text(c),
       lnum = lnum,
       end_lnum = end_lnum,
     })

@@ -42,6 +42,21 @@ function M.is_outdated(c)
   return record.is_outdated(c)
 end
 
+-- A comment's turns, oldest first (see record.turns)
+function M.turns(c)
+  return record.turns(c)
+end
+
+-- The text of a comment's newest agent turn, or nil (see record.last_agent_text)
+function M.last_agent_text(c)
+  return record.last_agent_text(c)
+end
+
+-- One turn as display text (see record.turn_line)
+function M.turn_line(t)
+  return record.turn_line(t)
+end
+
 -- The lines a comment is displayed at (see record.range)
 -- Returns: lnum, end_lnum
 function M.range(c)

@@ -43,8 +43,9 @@ local function view_item(c, p)
   local end_lnum = r.end_lnum or lnum
   -- First lines only: a newline would break the quickfix row
   local text = record.headline(c, lnum, end_lnum):match('^[^\n]*')
-  if c.response then
-    text = text .. ' | Response: ' .. c.response:match('^[^\n]*')
+  local reply = record.last_agent_text(c)
+  if reply then
+    text = text .. ' | Response: ' .. reply:match('^[^\n]*')
   end
   if p ~= nil and p.state == 'outdated' then text = '[outdated] ' .. text end
   return {

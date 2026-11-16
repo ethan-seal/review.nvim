@@ -1,6 +1,7 @@
 -- A comment record: its identity (new_id), normalizing a record read from
 -- disk or given by a caller (normalize, parse_anchor), and how it is placed
--- and displayed (pos, range, headline).
+-- and displayed (pos, range, headline), and the conversation on it (turns,
+-- last_agent_text, turn_line).
 local M = {}
 
 local notify = require('quickfix-review.notify')
@@ -262,6 +263,27 @@ function M.headline(c, lnum, end_lnum)
     label = string.format('%s:L%d-%d', label, lnum, end_lnum)
   end
   return '[' .. label .. '] ' .. c.body
+end
+
+-- A comment's conversation: its turns, oldest first, each { author, kind,
+-- text }. Today at most one, the agent's reply stored as `response`.
+function M.turns(c)
+  if not c.response then return {} end
+  return { { author = 'agent', kind = 'reply', text = c.response } }
+end
+
+-- The text of a comment's newest agent turn, or nil when it has none
+function M.last_agent_text(c)
+  local turns = M.turns(c)
+  for i = #turns, 1, -1 do
+    if turns[i].author == 'agent' then return turns[i].text end
+  end
+  return nil
+end
+
+-- One turn as display text; the reader puts its own separator before it
+function M.turn_line(t)
+  return 'Response: ' .. t.text
 end
 
 return M
