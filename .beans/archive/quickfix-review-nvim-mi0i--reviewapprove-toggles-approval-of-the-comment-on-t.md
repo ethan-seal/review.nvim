@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-mi0i
 title: :ReviewApprove toggles approval of the comment on the cursor line
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-14T19:03:00Z
-updated_at: 2026-11-16T21:53:34Z
+updated_at: 2026-11-16T23:43:39Z
 parent: quickfix-review-nvim-fvlq
 blocked_by:
     - quickfix-review-nvim-vtaz
