@@ -25,6 +25,7 @@ local location = require('quickfix-review.store.location')
 local log = require('quickfix-review.log')
 local maintenance = require('quickfix-review.store.maintenance')
 local record = require('quickfix-review.store.record')
+local reduce = require('quickfix-review.reduce')
 local snapshots = require('quickfix-review.snapshots')
 local storage = require('quickfix-review.storage')
 local sync = require('quickfix-review.store.sync')
@@ -52,7 +53,7 @@ function M.last_agent_text(c)
   return record.last_agent_text(c)
 end
 
--- One turn as display text (see record.turn_line)
+-- One turn as display text, or nil for one not displayed (see record.turn_line)
 function M.turn_line(t)
   return record.turn_line(t)
 end
@@ -365,6 +366,39 @@ function M.edit(id, body, kind)
   if unknown_kind then return nil, 'unknown comment type: ' .. kind end
   if res == nil then return nil, err end
   return res
+end
+
+-- Append one turn to comment `id` (one reply event), after `guard`, when
+-- given, allows it: guard(c) is called under the lock with the comment as
+-- shown and returns nil to go on, or the result to return without writing.
+-- Returns: 'replied', 'missing' (no live comment with this id), the guard's
+-- result, or nil if the turn is malformed or the change was refused, and
+-- then the reason (a string, when one is known)
+local function append_turn(id, author, kind, text, guard)
+  -- The event's own eid and ts are added by log.event: stand-ins here
+  if not reduce.valid_turn({ eid = '', ts = 0, author = author, kind = kind, text = text }) then return nil end
+  local res, _, err = mutate(function()
+    local r = journal.get(id)
+    local c = r and view.view_of(r, location.resolve().root, journal.rebases())
+    if not c then return {}, 'missing' end
+    local stop = guard and guard(c)
+    if stop then return {}, stop end
+    return { log.event('reply', { id = id, author = author, kind = kind, text = text }) }, 'replied'
+  end)
+  if res == nil then return nil, err end
+  return res
+end
+
+-- Append one turn to a comment's conversation: one reply event, so the
+-- turns before it stay as they are. `author` is 'user' or 'agent'; `kind`
+-- 'reply' (text a non-empty string), or, for a user only, 'approve' or
+-- 'unapprove' (text optional). Every call writes, even one repeating the
+-- last turn.
+-- Returns: 'replied', 'missing' (no live comment with this id), or nil if
+-- the turn is malformed or the change was refused, and then the reason (a
+-- string, when one is known)
+function M.reply(id, author, kind, text)
+  return append_turn(id, author, kind, text)
 end
 
 -- Set a comment's response (a reply from whoever reviewed it, e.g. an agent

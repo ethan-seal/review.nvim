@@ -114,7 +114,8 @@ local function apply(state, imports, events, where, ids, records)
       imports[ev.source_sha256] = true
     end
     local _, ignored = reduce.apply(state, ev)
-    if ignored == 'duplicate' then
+    -- A reply event read twice is not a comment: nothing to warn about
+    if ignored == 'duplicate' and ev.op ~= 'reply' then
       notify.once('duplicate', string.format('ignoring logged comments whose id is already in the review'
         .. ' (first: event %s in %s)', tostring(ev.eid), where), vim.log.levels.WARN)
     end

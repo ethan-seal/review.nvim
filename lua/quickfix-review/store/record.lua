@@ -5,6 +5,7 @@
 local M = {}
 
 local notify = require('quickfix-review.notify')
+local reduce = require('quickfix-review.reduce')
 local storage = require('quickfix-review.storage')
 local track = require('quickfix-review.track')
 
@@ -25,7 +26,7 @@ end
 -- (or kept as extra.legacy_text when the record didn't take all of it).
 local KNOWN = {
   id = true, filename = true, kind = true, body = true, response = true, lnum = true,
-  end_lnum = true, context = true, created_at = true, text = true, anchor = true,
+  end_lnum = true, context = true, created_at = true, text = true, anchor = true, replies = true,
 }
 
 -- A finite number (not NaN or +-inf, which vim.json.encode refuses), or nil
@@ -83,6 +84,19 @@ local function string_list(t)
     out[i] = t[i]
   end
   return out
+end
+
+-- The well-formed turns (reduce.valid_turn) of a record's `replies`, in
+-- order, as a new list of new turns; nil when there are none
+local function parse_replies(list)
+  if type(list) ~= 'table' then return nil end
+  local out = {}
+  for _, t in ipairs(list) do
+    if reduce.valid_turn(t) then
+      table.insert(out, { eid = t.eid, ts = t.ts, author = t.author, kind = t.kind, text = t.text })
+    end
+  end
+  return out[1] ~= nil and out or nil
 end
 
 -- A comment's anchor, { sha, lnum, end_lnum, lines, before, after }, as
@@ -219,6 +233,7 @@ function M.normalize(item, root, rebases)
     kind = kind and kind:lower() or 'note',
     body = body or '',
     response = response,
+    replies = parse_replies(item.replies),
     lnum = lnum,
     end_lnum = end_lnum,
     context = context,
@@ -266,10 +281,14 @@ function M.headline(c, lnum, end_lnum)
 end
 
 -- A comment's conversation: its turns, oldest first, each { author, kind,
--- text }. Today at most one, the agent's reply stored as `response`.
+-- text } (and, for one a reply event wrote, its eid and ts). First the
+-- agent's reply an old record stored as `response`, if any, then `replies`.
+-- A new list: the caller may change it.
 function M.turns(c)
-  if not c.response then return {} end
-  return { { author = 'agent', kind = 'reply', text = c.response } }
+  local turns = {}
+  if c.response then turns[1] = { author = 'agent', kind = 'reply', text = c.response } end
+  for _, t in ipairs(c.replies or {}) do table.insert(turns, t) end
+  return turns
 end
 
 -- The text of a comment's newest agent turn, or nil when it has none
@@ -281,8 +300,10 @@ function M.last_agent_text(c)
   return nil
 end
 
--- One turn as display text; the reader puts its own separator before it
+-- One turn as display text, or nil for a turn that is not displayed (a
+-- user's); the reader puts its own separator before it
 function M.turn_line(t)
+  if t.author ~= 'agent' then return nil end
   return 'Response: ' .. t.text
 end
 

@@ -1475,6 +1475,197 @@ assert.run_test(':ReviewHistory warns about an unreadable line once', function()
   capture_notify(function() qf.clear_review() end)
 end)
 
+-- The texts of a comment's turns as "author:kind:text", in order
+local function turn_list(c)
+  local store = require('quickfix-review.store')
+  return table.concat(vim.tbl_map(function(t)
+    return t.author .. ':' .. t.kind .. ':' .. tostring(t.text)
+  end, store.turns(c)), ' ')
+end
+
+assert.run_test('replies survive a reload from the journal and from a checkpoint', function()
+  reset()
+  vim.fn.cursor(2, 1)
+  qf.add_comment('ISSUE')
+  local store = require('quickfix-review.store')
+  local id = qf.comments()[1].id
+  assert.equals(store.reply(id, 'agent', 'reply', 'first'), 'replied', 'agent reply')
+  assert.equals(store.reply(id, 'user', 'approve'), 'replied', 'user approve')
+  assert.equals(store.reply(id, 'agent', 'reply', 'second'), 'replied', 'second agent reply')
+  local want = 'agent:reply:first user:approve:nil agent:reply:second'
+  assert.equals(turn_list(store.get(id)), want, 'the turns, in order')
+  assert.length(test_helper.log_ops(test_helper.events_path(), 'reply'), 3, 'one reply event per turn')
+  assert.equals(store.get(id).response, nil, 'no response field written')
+
+  assert.equals(store.reload(), true, 'the journal replays')
+  assert.equals(turn_list(store.get(id)), want, 'the same after a full replay')
+
+  qf = restart() -- writes the checkpoint, then loads it
+  store = require('quickfix-review.store')
+  local doc = vim.json.decode(read_bytes(test_helper.checkpoint_path()))
+  assert.equals(doc.state_v, 4, 'the checkpoint is of state version 4')
+  assert.length(doc.state.comments[1].replies, 3, 'the checkpoint holds the turns')
+  assert.equals(doc.offset, vim.uv.fs_stat(log_file).size, 'and covers the whole log')
+  assert.equals(turn_list(store.get(id)), want, 'the same from the checkpoint')
+end)
+
+assert.run_test('store.reply: an unknown id or a malformed turn writes nothing', function()
+  reset()
+  vim.fn.cursor(2, 1)
+  qf.add_comment('ISSUE')
+  local store = require('quickfix-review.store')
+  local id = qf.comments()[1].id
+  assert.equals(store.reply('ffffffffffffffff', 'agent', 'reply', 'x'), 'missing', 'unknown id')
+  assert.equals(store.reply(id, 'agent', 'approve'), nil, 'an agent cannot approve')
+  assert.equals(store.reply(id, 'agent', 'reply', ''), nil, 'empty text refused')
+  assert.equals(store.reply(id, 'agent', 'reply', nil), nil, 'nil text refused')
+  assert.equals(store.reply(id, 'robot', 'reply', 'x'), nil, 'unknown author refused')
+  assert.length(test_helper.log_ops(test_helper.events_path(), 'reply'), 0, 'no reply logged')
+  assert.equals(turn_list(store.get(id)), '', 'no turn')
+end)
+
+assert.run_test('replies survive delete then restore', function()
+  reset()
+  vim.fn.cursor(2, 1)
+  qf.add_comment('ISSUE')
+  local store = require('quickfix-review.store')
+  local id = qf.comments()[1].id
+  assert.equals(store.reply(id, 'agent', 'reply', 'kept'), 'replied', 'replied')
+  assert.equals(store.remove(id), 1, 'deleted')
+  assert.equals(store.get(id), nil, 'gone')
+  assert.equals(store.reply(id, 'agent', 'reply', 'late'), 'missing', 'no reply to a deleted comment')
+  qf.restore_comment()
+  assert.equals(turn_list(store.get(id)), 'agent:reply:kept', 'the reply came back with it')
+  assert.equals(store.reload(), true, 'the journal replays')
+  assert.equals(turn_list(store.get(id)), 'agent:reply:kept', 'and after a full replay')
+end)
+
+assert.run_test('two replies to one comment in different segments both show, in file order', function()
+  reset()
+  vim.fn.cursor(2, 1)
+  qf.add_comment('ISSUE')
+  local store = require('quickfix-review.store')
+  local id = qf.comments()[1].id
+  -- Every write seals the segment it lands in, so each reply gets its own
+  -- file (as two branches that each sealed and replied would leave them)
+  require('quickfix-review.config').options.segment_max_bytes = 1
+  assert.equals(store.reply(id, 'agent', 'reply', 'from one branch'), 'replied', 'first reply')
+  assert.equals(store.reply(id, 'agent', 'reply', 'from the other'), 'replied', 'second reply')
+  local where = {}
+  for _, s in ipairs(test_helper.segments_of(test_helper.events_path())) do
+    for _, ev in ipairs(test_helper.log_ops(s.path, 'reply')) do table.insert(where, s.n .. ':' .. ev.text) end
+  end
+  assert.length(where, 2, 'two reply events: ' .. vim.inspect(where))
+  assert.truthy(where[1]:match('^%d+') ~= where[2]:match('^%d+'), 'in different segments: ' .. vim.inspect(where))
+  assert.equals(where[1]:match(':(.*)$'), 'from one branch', 'file order')
+
+  qf = restart(nil, { no_flush = true })
+  store = require('quickfix-review.store')
+  assert.equals(store.reload(), true, 'the journal replays')
+  assert.equals(turn_list(store.get(id)), 'agent:reply:from one branch agent:reply:from the other',
+    'both replies, in file order')
+  assert.equals(store.last_agent_text(store.get(id)), 'from the other', 'the newest is the later file\'s')
+end)
+
+assert.run_test('a checkpoint with state_v = 3 is not loaded', function()
+  reset()
+  vim.fn.cursor(2, 1)
+  qf.add_comment('ISSUE')
+  local id = qf.comments()[1].id
+  local body = qf.comments()[1].body
+  assert.equals(require('quickfix-review.store').reply(id, 'agent', 'reply', 'in the journal'), 'replied', 'replied')
+  qf = restart() -- writes the checkpoint
+  local doc = vim.json.decode(read_bytes(test_helper.checkpoint_path()))
+  assert.equals(doc.offset, vim.uv.fs_stat(log_file).size, 'the checkpoint covers the whole log')
+  -- As an older plugin wrote it: state version 3, no replies. The body is a
+  -- marker that is shown only if this checkpoint is loaded.
+  doc.state_v = 3
+  doc.state.comments[1].replies = nil
+  doc.state.comments[1].body = 'from the stale checkpoint'
+  local fh = io.open(test_helper.checkpoint_path(), 'wb')
+  fh:write(vim.json.encode(doc))
+  fh:close()
+  qf = restart(nil, { no_flush = true })
+  local c = require('quickfix-review.store').get(id)
+  assert.equals(c.body, body, 'the journal\'s comment, not the checkpoint\'s')
+  assert.equals(turn_list(c), 'agent:reply:in the journal', 'the reply is shown')
+end)
+
+-- The lines of the one float open now
+local function float_lines()
+  local open = {}
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if vim.api.nvim_win_get_config(win).relative ~= '' then table.insert(open, win) end
+  end
+  assert.length(open, 1, 'floating windows open')
+  return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(open[1]), 0, -1, false)
+end
+
+assert.run_test('views show each agent turn as a Response and nothing for a user turn', function()
+  reset()
+  vim.cmd('edit ' .. test_file)
+  vim.fn.cursor(2, 1)
+  qf.add_comment('NOTE')
+  local store = require('quickfix-review.store')
+  local id = qf.comments()[1].id
+  assert.equals(store.reply(id, 'agent', 'reply', 'first answer'), 'replied', 'agent reply')
+  assert.equals(store.reply(id, 'user', 'approve', 'looks right'), 'replied', 'user approve')
+  assert.equals(store.reply(id, 'agent', 'reply', 'second answer\nits second line'), 'replied', 'agent reply')
+
+  local ok, err = pcall(function()
+    vim.fn.cursor(2, 1)
+    qf.view_comment()
+    local lines = float_lines()
+    local responses = vim.tbl_filter(function(l) return vim.startswith(l, 'Response: ') end, lines)
+    assert.equals(table.concat(responses, '|'), 'Response: first answer|Response: second answer',
+      'two Response: lines, in order: ' .. vim.inspect(lines))
+    assert.falsy(table.concat(lines, '\n'):find('looks right', 1, true), 'nothing for the user turn')
+    assert.falsy(table.concat(lines, '\n'):find('\n\n\n', 1, true), 'no blank line left for the user turn')
+  end)
+  vim.api.nvim_exec_autocmds('CursorMoved', {})
+  if not ok then error(err, 0) end
+
+  local md = export_markdown()
+  local _, parts = md:gsub(' | Response: ', '')
+  assert.equals(parts, 2, 'two | Response: parts in the markdown: ' .. md)
+  assert.truthy(md:find(' | Response: first answer | Response: second answer', 1, true), 'in order: ' .. md)
+  assert.falsy(md:find('looks right', 1, true), 'nothing for the user turn in the markdown')
+
+  qf.show_list()
+  local text = vim.fn.getqflist()[1].text
+  assert.truthy(text:find('Response: second answer', 1, true), 'the quickfix row shows the second answer: ' .. text)
+  assert.falsy(text:find('first answer', 1, true), 'not the first: ' .. text)
+  assert.falsy(text:find('its second line', 1, true), 'only its first line: ' .. text)
+  assert.falsy(text:find('looks right', 1, true), 'nothing for the user turn: ' .. text)
+end)
+
+assert.run_test('normalize keeps well-formed replies only, in order, and never in extra', function()
+  local record = require('quickfix-review.store.record')
+  local good1 = { eid = 'e1', ts = 1, author = 'agent', kind = 'reply', text = 'one' }
+  local good2 = { eid = 'e2', ts = 2, author = 'user', kind = 'approve' }
+  local item = { id = 'aaaaaaaaaaaaaaaa', filename = '/f.txt', lnum = 1, kind = 'note', body = 'b', created_at = 1,
+    replies = {
+      good1,
+      { eid = 'e3', ts = 3, author = 'agent', kind = 'approve' },
+      'not a turn',
+      { eid = 'e4', ts = 1 / 0, author = 'agent', kind = 'reply', text = 'inf ts' },
+      { ts = 5, author = 'agent', kind = 'reply', text = 'no eid' },
+      good2,
+    } }
+  local calls = capture_notify(function()
+    local c = record.normalize(item)
+    assert.truthy(vim.deep_equal(c.replies, { good1, good2 }), 'the well-formed turns: ' .. vim.inspect(c.replies))
+    assert.truthy(c.replies ~= item.replies, 'a new list')
+    assert.equals(c.extra, nil, 'replies is not an extra field')
+  end)
+  assert.length(calls, 0, 'no warning')
+  assert.length(item.replies, 6, 'the record given is not changed')
+  item.replies = { 'junk' }
+  assert.equals(record.normalize(item).replies, nil, 'no replies field when none is well-formed')
+  item.replies = nil
+  assert.equals(record.normalize(item).replies, nil, 'nor when there are none')
+end)
+
 -- Final cleanup
 test_helper.cleanup_test_environment()
 

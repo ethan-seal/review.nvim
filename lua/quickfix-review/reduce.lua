@@ -28,6 +28,10 @@
 --   An id pruned from the trash is no longer known: an add of it is applied.
 -- - update and delete of an unknown or deleted id are ignored: nothing is
 --   ever resurrected by them.
+-- - reply appends one turn (M.valid_turn) to a live comment's `replies`,
+--   which only ever grows: a reply to an unknown or deleted id is ignored,
+--   as is one whose eid a turn of the comment already has, so appending the
+--   same event twice changes nothing.
 -- - delete and clear move comments to the trash; restore makes a trashed (or
 --   unknown) comment live again with the logged content, and is ignored for a
 --   live one.
@@ -38,7 +42,7 @@ local M = {}
 -- The shape of the state a checkpoint (store/checkpoint.lua) holds. Bump it
 -- when that shape changes: checkpoints of another STATE_VERSION are ignored
 -- and rebuilt by replaying the events (docs/journal.md#checkpoints).
-M.STATE_VERSION = 3
+M.STATE_VERSION = 4
 
 -- How many removals `trash`/`removed` keep (see prune). A module constant,
 -- never a user option: replay and checkpoints must agree for every config.
@@ -69,6 +73,20 @@ local function valid(record)
   return type(record) == 'table' and type(record.id) == 'string' and record.id ~= ''
 end
 M.valid = valid
+
+-- A turn of a comment's conversation: { eid, ts, author, kind, text }, the
+-- eid and ts those of the reply event that wrote it. The author is 'user' or
+-- 'agent'; the kind 'reply' (text a non-empty string), or, for a user only,
+-- 'approve' or 'unapprove' (text optional).
+function M.valid_turn(t)
+  if type(t) ~= 'table' or type(t.eid) ~= 'string' then return false end
+  local ts = t.ts
+  if type(ts) ~= 'number' or ts ~= ts or ts == math.huge or ts == -math.huge then return false end
+  if t.author ~= 'user' and t.author ~= 'agent' then return false end
+  if t.kind == 'reply' then return type(t.text) == 'string' and t.text ~= '' end
+  if t.kind ~= 'approve' and t.kind ~= 'unapprove' then return false end
+  return t.author == 'user' and (t.text == nil or type(t.text) == 'string')
+end
 
 -- The position of record c in state.comments (O(n), by identity)
 local function position(state, c)
@@ -178,6 +196,30 @@ function handlers.update(state, ev)
   return nil
 end
 
+-- Appends the turn { eid, ts, author, kind, text } to the comment's
+-- `replies`. As for update, the record is replaced by a copy, and so is its
+-- replies list: neither one held by an earlier state (or the caller) is
+-- ever modified.
+function handlers.reply(state, ev)
+  if type(ev.id) ~= 'string' or not M.valid_turn(ev) then return 'invalid' end
+  local c = state.index.by_id[ev.id]
+  if not c then return 'unknown' end
+  local replies = {}
+  if type(c.replies) == 'table' then
+    for i, t in ipairs(c.replies) do
+      if type(t) == 'table' and t.eid == ev.eid then return 'duplicate' end
+      replies[i] = t
+    end
+  end
+  table.insert(replies, { eid = ev.eid, ts = ev.ts, author = ev.author, kind = ev.kind, text = ev.text })
+  local new = {}
+  for k, v in pairs(c) do new[k] = v end
+  new.replies = replies
+  state.comments[position(state, c)] = new
+  state.index.by_id[ev.id] = new
+  return nil
+end
+
 function handlers.delete(state, ev)
   if type(ev.id) ~= 'string' then return 'invalid' end
   local why = trash(state, ev.id, ev)
@@ -272,7 +314,7 @@ function M.apply(state, ev)
 end
 
 -- Set into[id] = true for every comment id raw event `ev` mentions: added,
--- imported, restored, updated, deleted or cleared ones, read before any
+-- imported, restored, updated, replied to, deleted or cleared ones, read before any
 -- pruning. When `records` is a list, every comment record the event
 -- carries whole (an add, restore or import event's) is appended to it, raw
 -- and unvalidated. Tolerates
@@ -303,7 +345,7 @@ function M.event_ids(ev, into, records)
     end
   elseif op == 'import' or op == 'clear' then
     note_records(ev.comments, op == 'import')
-  elseif op == 'delete' or op == 'update' then
+  elseif op == 'delete' or op == 'update' or op == 'reply' then
     note(ev.id)
   end
   return into

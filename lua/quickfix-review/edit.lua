@@ -325,8 +325,11 @@ function M.view_comment()
     end
     table.insert(lines, store.headline(c))
     for _, t in ipairs(store.turns(c)) do
-      table.insert(lines, '')
-      table.insert(lines, store.turn_line(t))
+      local line = store.turn_line(t)
+      if line then
+        table.insert(lines, '')
+        table.insert(lines, line)
+      end
     end
   end
 

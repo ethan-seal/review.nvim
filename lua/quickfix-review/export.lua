@@ -47,7 +47,8 @@ function M.to_markdown(comments, config)
     local comment_type = item.kind:upper()
     local comment_text = item.body
     for _, t in ipairs(store.turns(item)) do
-      comment_text = comment_text .. ' | ' .. store.turn_line(t)
+      local line = store.turn_line(t)
+      if line then comment_text = comment_text .. ' | ' .. line end
     end
 
     -- Format line reference (handle ranges)

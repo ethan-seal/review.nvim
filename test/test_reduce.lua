@@ -390,11 +390,18 @@ assert.run_test('by_id stays equal to a rebuild after every op', function()
     { op = 'restore', id = 'c', comment = rec('c') },
     { op = 'restore', id = 'c', comment = rec('c', 'live') },
     { op = 'add', comment = rec('e') },
+    { op = 'reply', id = 'b', author = 'agent', kind = 'reply', text = 'r', eid = 'e4', ts = 4 },
+    { op = 'reply', id = 'b', author = 'agent', kind = 'reply', text = 'r', eid = 'e4', ts = 4 },
+    { op = 'reply', id = 'zz', author = 'agent', kind = 'reply', text = 'r', eid = 'e5', ts = 5 },
+    { op = 'reply', id = 'a', author = 'user', kind = 'approve', eid = 'e6', ts = 6 },
+    { op = 'reply', id = 'e', author = 'user', kind = 'approve', eid = 'e7', ts = 7 },
   }
   for i, ev in ipairs(events) do
     reduce.apply(state, ev)
     check_index(state, 'event ' .. i .. ' (' .. ev.op .. ')')
   end
+  assert.length(reduce.get(state, 'b').replies, 1, 'get sees the replied-to record')
+  assert.length(reduce.get(state, 'e').replies, 1, 'and the approved one')
   assert.equals(ids(state), 'b,c,e', 'ops applied')
   assert.equals(reduce.get(state, 'b').body, 'B', 'get sees the updated record')
   assert.equals(reduce.get(state, 'a'), nil, 'deleted id not live')
@@ -502,6 +509,105 @@ assert.run_test('replaying 5000 adds is fast', function()
   local ms = (vim.uv.hrtime() - t0) / 1e6
   assert.equals(#state.comments, 5000, 'all added')
   assert.truthy(ms < 1000, 'replay took ' .. ms .. ' ms')
+end)
+
+local function reply(id, eid, author, kind, text)
+  return { op = 'reply', id = id, author = author or 'agent', kind = kind or 'reply', text = text, eid = eid,
+    ts = 10 }
+end
+
+assert.run_test('reply appends a turn that takes the event\'s eid and ts', function()
+  local state, why = replay({
+    { op = 'add', comment = rec('a') },
+    reply('a', 'e1', 'agent', 'reply', 'first'),
+    reply('a', 'e2', 'user', 'approve'),
+    reply('a', 'e3', 'agent', 'reply', 'second'),
+  })
+  assert.equals(why[2], false, 'applied')
+  assert.equals(why[3], false, 'a user approve with no text applied')
+  assert.truthy(vim.deep_equal(reduce.get(state, 'a').replies, {
+    { eid = 'e1', ts = 10, author = 'agent', kind = 'reply', text = 'first' },
+    { eid = 'e2', ts = 10, author = 'user', kind = 'approve' },
+    { eid = 'e3', ts = 10, author = 'agent', kind = 'reply', text = 'second' },
+  }), 'the turns, in order: ' .. vim.inspect(reduce.get(state, 'a').replies))
+  assert.equals(reduce.get(state, 'a').body, 'a', 'the rest of the record kept')
+  check_index(state, 'after replies')
+end)
+
+assert.run_test('the same reply event applied twice leaves one turn', function()
+  local ev = reply('a', 'e1', 'agent', 'reply', 'once')
+  local state, why = replay({
+    { op = 'add', comment = rec('a') },
+    ev,
+    reply('a', 'e2', 'agent', 'reply', 'once'),
+    ev,
+  })
+  assert.equals(why[4], 'duplicate', 'the repeated event is a duplicate')
+  assert.equals(why[3], false, 'the same text under another eid is applied')
+  assert.length(reduce.get(state, 'a').replies, 2, 'one turn per eid')
+end)
+
+assert.run_test('a reply to an unknown or trashed id is ignored', function()
+  local state, why = replay({
+    { op = 'add', comment = rec('a') },
+    { op = 'delete', id = 'a', eid = 'd1', ts = 1 },
+    reply('a', 'e1', 'agent', 'reply', 'late'),
+    reply('nope', 'e2', 'agent', 'reply', 'lost'),
+  })
+  assert.equals(why[3], 'unknown', 'trashed id')
+  assert.equals(why[4], 'unknown', 'unknown id')
+  assert.equals(ids(state), '', 'nothing resurrected')
+  assert.equals(state.trash.a.replies, nil, 'the trashed record is not replied to')
+end)
+
+assert.run_test('a reply that breaks the turn shape is invalid', function()
+  local bad = {
+    reply('a', 'e1', 'agent', 'approve'),
+    reply('a', 'e1', 'agent', 'unapprove'),
+    reply('a', 'e1', 'agent', 'reply'),
+    reply('a', 'e1', 'agent', 'reply', ''),
+    reply('a', 'e1', 'agent', 'reply', 42),
+    reply('a', 'e1', 'robot', 'reply', 'x'),
+    reply('a', 'e1', 'user', 'shrug', 'x'),
+    reply('a', 'e1', 'user', 'approve', 42),
+    reply('a', nil, 'agent', 'reply', 'x'),
+    reply(7, 'e1', 'agent', 'reply', 'x'),
+    { op = 'reply', id = 'a', author = 'agent', kind = 'reply', text = 'x', eid = 'e1' },
+    { op = 'reply', id = 'a', author = 'agent', kind = 'reply', text = 'x', eid = 'e1', ts = math.huge },
+  }
+  for i, ev in ipairs(bad) do
+    local state, why = replay({ { op = 'add', comment = rec('a') }, ev })
+    assert.equals(why[2], 'invalid', 'case ' .. i .. ' invalid')
+    assert.equals(reduce.get(state, 'a').replies, nil, 'case ' .. i .. ' adds no turn')
+  end
+end)
+
+assert.run_test('a reply replaces the record and its replies list, changing neither', function()
+  local state = replay({ { op = 'add', comment = rec('a') }, reply('a', 'e1', 'agent', 'reply', 'first') })
+  local held = reduce.get(state, 'a')
+  local held_replies = held.replies
+  reduce.apply(state, reply('a', 'e2', 'agent', 'reply', 'second'))
+  local now = reduce.get(state, 'a')
+  assert.truthy(now ~= held, 'a new record')
+  assert.truthy(now.replies ~= held_replies, 'a new replies list')
+  assert.truthy(held.replies == held_replies, 'the held record keeps its list')
+  assert.length(held_replies, 1, 'the held list is not appended to')
+  assert.length(now.replies, 2, 'the new record has both turns')
+  assert.truthy(state.comments[1] == now, 'in place in comments')
+  check_index(state, 'after a reply')
+end)
+
+assert.run_test('replies survive delete then restore', function()
+  local state = replay({ { op = 'add', comment = rec('a') }, reply('a', 'e1', 'agent', 'reply', 'kept') })
+  reduce.apply(state, { op = 'delete', id = 'a', eid = 'd1', ts = 1 })
+  local trashed = state.trash.a
+  reduce.apply(state, { op = 'restore', id = 'a', comment = trashed })
+  assert.equals(reduce.get(state, 'a').replies[1].text, 'kept', 'the turn is back')
+end)
+
+assert.run_test('event_ids notes the id of a reply', function()
+  local into = reduce.event_ids(reply('a', 'e1', 'agent', 'reply', 'x'), {})
+  assert.truthy(into.a, 'noted')
 end)
 
 test_helper.cleanup_test_environment()
