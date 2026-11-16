@@ -6,6 +6,7 @@ type: task
 priority: normal
 created_at: 2026-11-15T03:59:00Z
 updated_at: 2026-11-16T22:23:30Z
+parent: quickfix-review-nvim-xeal
 blocked_by:
     - quickfix-review-nvim-ghjn
     - quickfix-review-nvim-ku5u

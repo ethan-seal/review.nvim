@@ -6,6 +6,7 @@ type: task
 priority: normal
 created_at: 2026-11-15T15:56:21Z
 updated_at: 2026-11-16T22:23:30Z
+parent: quickfix-review-nvim-xeal
 ---
 
 ## Review

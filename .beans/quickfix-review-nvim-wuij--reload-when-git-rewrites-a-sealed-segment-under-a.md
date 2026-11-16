@@ -6,6 +6,7 @@ type: bug
 priority: normal
 created_at: 2026-11-08T04:47:01Z
 updated_at: 2026-11-16T22:23:30Z
+parent: quickfix-review-nvim-xeal
 blocked_by:
     - quickfix-review-nvim-koex
     - quickfix-review-nvim-et1c

@@ -6,6 +6,7 @@ type: task
 priority: normal
 created_at: 2026-11-08T05:17:14Z
 updated_at: 2026-11-16T22:29:02Z
+parent: quickfix-review-nvim-e143
 blocked_by:
     - quickfix-review-nvim-45i7
 ---
