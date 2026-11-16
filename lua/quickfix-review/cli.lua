@@ -40,30 +40,46 @@ local function quiet_stdout()
   return function() vim.notify, _G.print = notify, print end
 end
 
-local function export()
-  -- store.all() drops the sync result: a review that can't be read would
-  -- look empty, so sync first and fail on an error
+-- Sync the review and return the store. store.all() drops the sync result:
+-- a review that can't be read would look empty, so sync first and fail on an
+-- error.
+-- Returns: the store, or nil after writing the failure to stderr
+local function read_store()
   local ok, e = require('quickfix-review.store.sync').sync()
   if not ok then
     err('quickfix-review: could not read the review: ' .. tostring(e))
-    return 1
+    return nil
   end
-  local store = require('quickfix-review.store')
+  return require('quickfix-review.store')
+end
+
+-- A comment as every command printing comments shows it
+local function comment_row(store, c)
+  local lnum, end_lnum = store.range(c)
+  return {
+    id = c.id,
+    filename = c.filename,
+    kind = c.kind,
+    body = c.body,
+    response = store.last_agent_text(c),
+    lnum = lnum,
+    end_lnum = end_lnum,
+  }
+end
+
+-- Print `list` to stdout as a JSON array on one line
+local function write_json_array(list)
+  -- vim.json.encode({}) has encoded as '{}': an empty list must still be an
+  -- array
+  io.stdout:write(#list == 0 and '[]' or vim.json.encode(list), '\n')
+end
+
+local function export()
+  local store = read_store()
+  if not store then return 1 end
   local out = {}
-  for _, c in ipairs(store.all()) do
-    local lnum, end_lnum = store.range(c)
-    table.insert(out, {
-      id = c.id,
-      filename = c.filename,
-      kind = c.kind,
-      body = c.body,
-      response = store.last_agent_text(c),
-      lnum = lnum,
-      end_lnum = end_lnum,
-    })
-  end
-  -- vim.json.encode({}) is '{}': an empty review must still be an array
-  io.stdout:write(#out == 0 and '[]' or vim.json.encode(out), '\n')
+  for _, c in ipairs(store.all()) do table.insert(out, comment_row(store, c)) end
+  write_json_array(out)
   return 0
 end
 
