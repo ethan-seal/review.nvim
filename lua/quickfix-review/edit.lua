@@ -385,40 +385,54 @@ local function delete_one(id)
   return false
 end
 
--- Delete the comment covering the cursor line; when several do, ask which.
--- Ids are taken before the picker, since vim.ui.select may return after the
--- review has changed.
+-- Which comment on the cursor line? None prints a message, one is taken at
+-- once, several are offered in a picker (cancelling it takes none).
+-- opts.prompt: the picker's title
+-- opts.format_item: optional function(comment, headline) giving a comment's
+--   picker row; by default the first line of its headline
+-- opts.none: optional function giving the message for no comment; by default
+--   no_comment_message
+-- on_pick(comment, headline): called at most once, with a copy of the comment
+--   and its headline as read before any picker opened, since vim.ui.select
+--   may return after the review has changed: act on comment.id, and do not
+--   look the cursor line up again
+local function pick_at_cursor(opts, on_pick)
+  local matches = {}
+  for _, c in ipairs(comments_on_line()) do
+    table.insert(matches, { comment = vim.deepcopy(c), headline = store.headline(c) })
+  end
+  if #matches == 0 then
+    print((opts.none or no_comment_message)())
+  elseif #matches == 1 then
+    on_pick(matches[1].comment, matches[1].headline)
+  else
+    -- First line only: a multi-line body would break the picker row
+    local format_item = opts.format_item or function(_, headline) return (headline:match('^[^\n]*')) end
+    vim.ui.select(matches, {
+      prompt = opts.prompt,
+      format_item = function(m) return format_item(m.comment, m.headline) end,
+    }, function(m)
+      if m then on_pick(m.comment, m.headline) end
+    end)
+  end
+end
+
+-- Delete the comment covering the cursor line; when several do, ask which
 local function delete_at_cursor()
   local file = utils.get_real_filepath()
   local line = vim.fn.line('.')
   local display_file = vim.fn.fnamemodify(file, ':.')
-  local function delete(id)
-    if delete_one(id) then
+  pick_at_cursor({
+    prompt = 'Delete which comment?',
+    none = function()
+      if hidden_in_diff_buffer(vim.api.nvim_get_current_buf(), file) then return DIFF_MISS end
+      return string.format('No comments found in %s:%d', display_file, line)
+    end,
+  }, function(comment)
+    if delete_one(comment.id) then
       print(string.format('Deleted 1 comment(s) from %s:%d', display_file, line))
     end
-  end
-
-  local matches = {}
-  for _, c in ipairs(comments_on_line()) do
-    table.insert(matches, { id = c.id, headline = store.headline(c) })
-  end
-  if #matches == 0 then
-    if hidden_in_diff_buffer(vim.api.nvim_get_current_buf(), file) then
-      print(DIFF_MISS)
-    else
-      print(string.format('No comments found in %s:%d', display_file, line))
-    end
-  elseif #matches == 1 then
-    delete(matches[1].id)
-  else
-    vim.ui.select(matches, {
-      prompt = 'Delete which comment?',
-      -- First line only: a multi-line body would break the picker row
-      format_item = function(m) return (m.headline:match('^[^\n]*')) end,
-    }, function(m)
-      if m then delete(m.id) end
-    end)
-  end
+  end)
 end
 
 -- Delete the comment at the current line (a choice is offered when several
@@ -677,23 +691,9 @@ function M.edit_comment()
     return
   end
 
-  local matches = {}
-  for _, c in ipairs(comments_on_line()) do
-    table.insert(matches, { id = c.id, body = c.body, kind = c.kind, headline = store.headline(c) })
-  end
-  if #matches == 0 then
-    print(no_comment_message())
-  elseif #matches == 1 then
-    open_editor(matches[1].id, matches[1])
-  else
-    vim.ui.select(matches, {
-      prompt = 'Edit which comment?',
-      -- First line only: a multi-line body would break the picker row
-      format_item = function(m) return (m.headline:match('^[^\n]*')) end,
-    }, function(m)
-      if m then open_editor(m.id, m) end
-    end)
-  end
+  pick_at_cursor({ prompt = 'Edit which comment?' }, function(comment)
+    open_editor(comment.id, comment)
+  end)
 end
 
 -- Re-read the configured types after setup() (see sync_cycle_state)
