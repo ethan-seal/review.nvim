@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-vtaz
 title: 'Keep every reply on a comment as a turn: the reply event, state version 4 and the store'
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-08T05:25:33Z
-updated_at: 2026-11-16T21:52:50Z
+updated_at: 2026-11-16T23:36:32Z
 parent: quickfix-review-nvim-fvlq
 blocked_by:
     - quickfix-review-nvim-3dvf
