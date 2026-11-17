@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-45i7
 title: Show reply turns and approval, and add qfr.lua approved
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-14T19:03:00Z
-updated_at: 2026-11-16T22:04:18Z
+updated_at: 2026-11-17T00:30:04Z
 parent: quickfix-review-nvim-fvlq
 blocked_by:
     - quickfix-review-nvim-vtaz

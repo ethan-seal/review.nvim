@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-fvlq
 title: Keep every reply on a comment and approve an agent's proposed fix
-status: todo
+status: completed
 type: epic
 priority: normal
 created_at: 2026-11-14T21:18:09Z
-updated_at: 2026-11-16T22:04:46Z
+updated_at: 2026-11-17T00:30:04Z
 ---
 
 ## Review
