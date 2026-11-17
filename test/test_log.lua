@@ -262,6 +262,42 @@ assert.run_test('a read that cannot be whole is refused', function()
   os.remove(path)
 end)
 
+assert.run_test('a failed stat refuses the segment', function()
+  local path = fresh()
+  write_bytes(path, HEADER .. line('a'))
+  local result, err
+  with_uv('fs_fstat', failing_fstat, function() result, err = log.read(path) end)
+  assert.equals(result, nil, 'refused, not read as empty')
+  assert.equals(err, 'Could not stat ' .. path, 'says so')
+  local header = true
+  with_uv('fs_fstat', failing_fstat, function() header = log.read_header(path) end)
+  assert.equals(header, nil, 'no header from a file that cannot be stat\'d')
+  os.remove(path)
+end)
+
+assert.run_test('a short read loses nothing', function()
+  local segment = require('quickfix-review.store.segment')
+  local path = fresh()
+  local bytes = HEADER .. line('a') .. line('b') .. line('c')
+  write_bytes(path, bytes)
+  local result, err
+  with_uv('fs_read', half_once(), function() result, err = log.read(path) end)
+  assert.truthy(result, 'read: ' .. tostring(err))
+  assert.length(result.events, 3, 'every event')
+  assert.equals(result.events[3].comment.id, 'c', 'the last one too')
+  assert.equals(result.offset, #bytes, 'offset at the end')
+  assert.equals(result.ino, vim.uv.fs_stat(path).ino, "the file's inode")
+
+  local data, st
+  with_uv('fs_read', half_once(), function() data, st = segment.read_fd(path) end)
+  assert.equals(data, bytes, 'read_fd gives every byte')
+  assert.equals(st.size, #bytes, 'with the stat')
+  with_uv('fs_read', half_once(), function() data = segment.read_fd(path, #HEADER) end)
+  assert.equals(data, HEADER, 'and every byte of a prefix')
+  assert.equals(segment.read_fd(path, #bytes + 100), bytes, 'a file shorter than upto gives all it has')
+  os.remove(path)
+end)
+
 test_helper.cleanup_test_environment()
 
 return assert

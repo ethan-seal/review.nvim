@@ -9,6 +9,8 @@
 -- appended to (log.append) while it is the highest-numbered one.
 local M = {}
 
+local file = require('quickfix-review.file')
+
 local uv = vim.uv or vim.loop
 
 -- Every 64-hex run: a snapshot sha (see store/maintenance.lua gc)
@@ -162,22 +164,13 @@ end
 
 -- The bytes of `path` and the stat of the file they came from, read
 -- through one fd (so the two describe the same file), up to `upto` bytes
--- (default all)
+-- (default all; a shorter file gives all it has): a snapshot read
+-- (file.read), so the bytes are whole or it is an error
 -- Returns: data, stat, or nil and an error
 function M.read_fd(path, upto)
-  local fd, err = uv.fs_open(path, 'r', 0)
-  if not fd then return nil, 'Could not read ' .. path .. ': ' .. tostring(err) end
-  local st = uv.fs_fstat(fd)
-  if not st then
-    uv.fs_close(fd)
-    return nil, 'Could not stat ' .. path
-  end
-  local len = upto and math.min(upto, st.size) or st.size
-  local data, rerr = '', nil
-  if len > 0 then data, rerr = uv.fs_read(fd, len, 0) end
-  uv.fs_close(fd)
-  if not data then return nil, 'Could not read ' .. path .. ': ' .. tostring(rerr) end
-  return data, st
+  local snap, err = file.read(path, 0, upto)
+  if not snap then return nil, err end
+  return snap.data, snap.stat
 end
 
 -- The content hash of sealed segment `n` in `dir`: { size, sha } over its

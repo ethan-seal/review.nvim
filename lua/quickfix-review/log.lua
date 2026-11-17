@@ -13,6 +13,8 @@
 -- are left for a later read.
 local M = {}
 
+local file = require('quickfix-review.file')
+
 local uv = vim.uv or vim.loop
 
 -- The log format: numbered segments with a journal_id (docs/journal.md).
@@ -182,74 +184,27 @@ function M.header_of(data)
 end
 
 -- Read the complete lines of the log at `path` from byte `from` (default 0,
--- the start of a line; `lines` is how many lines precede it, for messages).
--- Every line that fails to decode is skipped with a warning naming its line
--- number. Bytes after the last \n are not consumed. Reading from 0, the
--- first line must be a header. `seen`, a table the caller keeps, makes the
--- warning once per line number: lines warned about are recorded in it.
+-- the start of a line; `lines` is how many lines precede it, for messages):
+-- one snapshot read (file.read) of the rest of the file, then M.parse.
 -- Returns: { events, offset, lines, header (from 0 only), ino (of the file
--- read) }, or nil and an error when the file can't be read, is shorter than
--- `from`, or has no header
+-- read) }, or nil and an error when the file can't be read whole or stat'd,
+-- is shorter than `from`, or has no header
 function M.read(path, from, lines, seen)
-  from, lines = from or 0, lines or 0
-  local fd, err = uv.fs_open(path, 'r', 0)
-  if not fd then return nil, 'Could not read ' .. path .. ': ' .. tostring(err) end
-  local stat = uv.fs_fstat(fd)
-  local size = stat and stat.size or 0
-  if size < from then
-    uv.fs_close(fd)
-    return nil, path .. ' is shorter than what was read of it'
-  end
-  local data, rerr = '', nil
-  if size > from then data, rerr = uv.fs_read(fd, size - from, from) end
-  uv.fs_close(fd)
-  if not data then return nil, 'Could not read ' .. path .. ': ' .. tostring(rerr) end
-
-  local result = { events = {}, offset = from, lines = lines, ino = stat and stat.ino }
-  local pos = 1
-  while true do
-    local nl = data:find('\n', pos, true)
-    if not nl then break end
-    local line = data:sub(pos, nl - 1)
-    pos = nl + 1
-    result.lines = result.lines + 1
-    local ok, ev = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
-    if not ok or type(ev) ~= 'table' or type(ev.op) ~= 'string' then ev = nil end
-
-    if from == 0 and result.lines == 1 then
-      if not is_header(ev) then
-        return nil, path .. ' is not a quickfix-review log (its first line is not a header, possibly torn by an'
-          .. ' interrupted write); to rebuild it, move it aside (e.g. rename it to ' .. path .. '.bad) and restart'
-          .. ' Neovim: comments.json beside it, if any, is migrated again'
-      end
-      if too_new(ev) then
-        return nil, string.format('%s was written by a newer version of quickfix-review (format v%s, this'
-          .. ' version reads up to v%d); upgrade the plugin to read or change it', path, tostring(ev.v), M.VERSION)
-      end
-      result.header = ev
-    elseif ev then
-      table.insert(result.events, ev)
-    elseif line ~= '' and not (seen and seen[result.lines]) then
-      if seen then seen[result.lines] = true end
-      vim.notify(string.format('quickfix-review: skipping unreadable line %d of %s', result.lines, path),
-        vim.log.levels.WARN)
-    end
-  end
-  result.offset = from + pos - 1
+  from = from or 0
+  local snap, err = file.read(path, from)
+  if not snap then return nil, err end
+  local result, perr = M.parse(snap.data, from, lines, seen, path)
+  if not result then return nil, perr end
+  result.ino = snap.stat.ino
   return result
 end
 
--- The header of the log or segment at `path` (a complete first line that
--- is a header, of any version), or nil
+-- The header of the log or segment at `path` (a complete first line, within
+-- its first 4096 bytes, that is a header, of any version), or nil: also when
+-- the file can't be read
 function M.read_header(path)
-  local fd = uv.fs_open(path, 'r', 0)
-  if not fd then return nil end
-  local head = uv.fs_read(fd, 4096, 0)
-  uv.fs_close(fd)
-  local line = head and head:match('^([^\n]*)\n')
-  if not line then return nil end
-  local ok, ev = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
-  return ok and is_header(ev) and ev or nil
+  local snap = file.read(path, 0, 4096)
+  return snap and M.header_of(snap.data) or nil
 end
 
 -- Whether `data` (a log's bytes) starts with a header this version reads
