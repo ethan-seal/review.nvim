@@ -356,6 +356,37 @@ function M.git_toplevel(dir)
   return root or nil, false
 end
 
+local GIT_TIMEOUT_MS = 2000
+
+-- stdout lines of a finished git, or nil on non-zero exit or timeout
+local function git_lines(result)
+  if not result or result.code ~= 0 or not result.stdout then return nil end
+  local out = vim.split(result.stdout, '\n', { plain = true })
+  if out[#out] == '' then table.remove(out) end
+  return out
+end
+
+-- Run git in `dir` (argv form: no shell quoting, no shell rc). Returns stdout
+-- lines, or nil on non-zero exit, timeout, or failure to spawn. `env` is
+-- merged into the inherited environment. With `on_done`, git runs in the
+-- background and on_done(lines or nil) is called on the main loop once it
+-- exits (straight away when it can't be spawned); nothing is returned.
+function M.git(dir, args, env, on_done)
+  local cmd = { 'git', '-C', dir }
+  vim.list_extend(cmd, args)
+  local opts = { text = true, timeout = GIT_TIMEOUT_MS, env = env }
+  if on_done then
+    local ok = pcall(vim.system, cmd, opts, function(result)
+      vim.schedule(function() on_done(git_lines(result)) end)
+    end)
+    if not ok then vim.schedule(function() on_done(nil) end) end
+    return
+  end
+  local ok, result = pcall(function() return vim.system(cmd, opts):wait() end)
+  if not ok then return nil end
+  return git_lines(result)
+end
+
 -- Resolve `rel` against the repo containing `root` (or cwd when root is nil)
 local function resolve_repo_path(root, rel)
   local base
