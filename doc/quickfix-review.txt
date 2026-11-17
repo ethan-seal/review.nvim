@@ -694,9 +694,11 @@ press `dd` to delete the comment under cursor.
                         characters of the sha). When several commits name
                         the comment, you pick one (`<short sha> <subject>`,
                         newest first); when several comments cover the
-                        line, you pick the comment first. Commits more
-                        than a day older than the comment are not looked
-                        at. With no fix commit it only says so; when git
+                        line, you pick the comment first. Only commits
+                        near the comment are looked at: within a week of it
+                        either way, or among the 1000 commits on either
+                        side of it, whichever reaches further. With no fix
+                        commit it only says so; when git
                         fails (for example outside a git repo) it warns.
                         Fixes are looked up only when this runs. Not
                         mapped by default; set `keymaps.fix` to map it.
@@ -933,7 +935,9 @@ fixes {id}              Print the commits that fix comment {id} as one JSON
                         is `{ sha, subject, ids }`, with `ids` every comment
                         id the commit names. A fix commit is one reachable
                         from `HEAD` whose `Review-Comment` trailers name the
-                        comment, made no more than a day before the comment.
+                        comment, made near the comment: within a week of it
+                        either way, or among the 1000 commits on either side
+                        of it, whichever reaches further.
 
                                                      *quickfix-review-qfr-clear*
 clear                   Remove every comment, as |:ReviewClear| does.

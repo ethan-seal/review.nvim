@@ -168,6 +168,71 @@ fixes_test('after a rebase the new commit is returned, not the old one', functio
   assert.equals(vim.inspect(shas(fixes.commits(A))), vim.inspect({ new }), 'only the rebased commit')
 end)
 
+-- The window around the comment ------------------------------------------------
+
+local DAY = 86400
+
+-- Run fn() with fixes.WINDOW_COMMITS set to n, restoring it afterwards
+local function with_commit_window(n, fn)
+  local saved = fixes.WINDOW_COMMITS
+  fixes.WINDOW_COMMITS = n
+  local ok, err = pcall(fn)
+  fixes.WINDOW_COMMITS = saved
+  if not ok then error(err, 0) end
+end
+
+-- The shas commits(A) finds for a comment made at `at`
+local function found_at(at)
+  local list, err = fixes.commits(A, { at = at })
+  assert.equals(err, nil, 'no error')
+  return vim.inspect(shas(list))
+end
+
+fixes_test('a fix more than a week after the comment, within 1000 commits, is found', function(repo)
+  local at = clock
+  clock = clock + 8 * DAY
+  local sha = commit(repo, 'Late fix\n\nReview-Comment: ' .. A)
+  assert.equals(found_at(at), vim.inspect({ sha }), 'the commit window reaches it')
+end)
+
+fixes_test('a fix within a week after the comment, beyond the commit window, is found', function(repo)
+  with_commit_window(2, function()
+    local at = clock
+    for i = 1, 3 do commit(repo, 'Filler ' .. i) end
+    local sha = commit(repo, 'Fix\n\nReview-Comment: ' .. A)
+    assert.equals(found_at(at), vim.inspect({ sha }), 'the week reaches it')
+  end)
+end)
+
+fixes_test('a fix beyond both a week and the commit window after the comment is not found', function(repo)
+  with_commit_window(2, function()
+    local at = clock
+    clock = clock + 8 * DAY
+    for i = 1, 2 do commit(repo, 'Filler ' .. i) end
+    commit(repo, 'Too late\n\nReview-Comment: ' .. A)
+    assert.equals(found_at(at), vim.inspect({}), 'out of both windows')
+    assert.length(fixes.commits(A), 1, 'found with no window')
+  end)
+end)
+
+fixes_test('a fix more than a week before the comment, within the commit window, is found', function(repo)
+  with_commit_window(2, function()
+    local sha = commit(repo, 'Early fix\n\nReview-Comment: ' .. A)
+    clock = clock + 8 * DAY
+    commit(repo, 'Filler')
+    assert.equals(found_at(clock + 1), vim.inspect({ sha }), 'the commit window reaches back to it')
+  end)
+end)
+
+fixes_test('a fix beyond both a week and the commit window before the comment is not found', function(repo)
+  with_commit_window(2, function()
+    commit(repo, 'Too early\n\nReview-Comment: ' .. A)
+    clock = clock + 8 * DAY
+    for i = 1, 2 do commit(repo, 'Filler ' .. i) end
+    assert.equals(found_at(clock + 1), vim.inspect({}), 'out of both windows')
+  end)
+end)
+
 fixes_test('outside any git repo the lookup fails with git log failed', function(dir)
   local root = store.root()
   assert.truthy(root, 'the review has a root')
@@ -187,7 +252,7 @@ end)
 local qf = require('quickfix-review')
 
 -- Open a file in `dir` and add comments with these ids on its line 1, made
--- before every clocked commit (since = created_at - 1 day keeps them all)
+-- just before every clocked commit, so the window around it keeps them all
 local function commented_file(dir, ids)
   local file = dir .. '/code.txt'
   vim.fn.writefile({ 'one', 'two' }, file)

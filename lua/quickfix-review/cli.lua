@@ -123,7 +123,7 @@ local function respond(id, text)
 end
 
 -- Print the commits whose Review-Comment trailers name comment `id`, as
--- fixes.commits finds them, from a day before the comment was made
+-- fixes.commits finds them near when the comment was made
 -- Returns: the exit code
 local function fixes(id)
   local store = read_store()
@@ -133,7 +133,7 @@ local function fixes(id)
     err('quickfix-review: no comment with id ' .. id)
     return 1
   end
-  local commits, e = require('quickfix-review.fixes').commits(id, { since = c.created_at - 86400 })
+  local commits, e = require('quickfix-review.fixes').commits(id, { at = c.created_at })
   if not commits then
     err('quickfix-review: could not look up fixes: ' .. tostring(e))
     return 1

@@ -777,11 +777,11 @@ end
 
 -- Open the fix commit of the comment covering the cursor line (a choice is
 -- offered when several cover it): the commit whose Review-Comment trailer
--- names it, from a day before the comment was made on. Several commits are
+-- names it, near when the comment was made (see fixes.commits). Several are
 -- offered newest first. Fixes are looked up only here, never on a redraw.
 function M.fix()
   pick_at_cursor({ prompt = 'Fix for which comment?' }, function(comment)
-    local list, err = fixes.commits(comment.id, { since = comment.created_at - 86400 })
+    local list, err = fixes.commits(comment.id, { at = comment.created_at })
     if not list then
       vim.notify('quickfix-review: could not look up fixes: ' .. err, vim.log.levels.WARN)
     elseif #list == 0 then
