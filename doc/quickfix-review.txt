@@ -13,6 +13,7 @@ CONTENTS                                              *quickfix-review-contents*
     5. Commands .............................. |quickfix-review-commands|
     6. Keymaps ............................... |quickfix-review-keymaps|
     7. Functions ............................. |quickfix-review-functions|
+    8. qfr.lua ............................... |quickfix-review-qfr|
 
 ==============================================================================
 1. INTRODUCTION                                   *quickfix-review-introduction*
@@ -486,10 +487,11 @@ Other quickfix lists, and the |:ReviewTrash| list, never show it.
 
 Replies and approval:~
                                                       *quickfix-review-replies*
-A comment holds a conversation: every answer an agent gives and every
-reply or approval of yours is kept as a turn, in order. The comment float
-(|:ReviewView|) and the markdown export show one line per turn, after the
-comment's text (the export joins them to it with ` | `):
+A comment holds a conversation: every answer an agent gives (see
+|quickfix-review-qfr|) and every reply or approval of yours is kept as a
+turn, in order. The comment float (|:ReviewView|) and the markdown export
+show one line per turn, after the comment's text (the export joins them to
+it with ` | `):
 - `Agent: <text>` for an agent's answer
 - `You: <text>` for a reply of yours
 - `You: approved` when you approved the agent's last answer
@@ -849,6 +851,72 @@ require('quickfix-review').jump_comment({direction})
 
 require('quickfix-review').goto_real_file()       *quickfix-review.goto_real_file()*
     Jump from a diff buffer to the actual file.
+
+==============================================================================
+8. QFR.LUA                                                 *quickfix-review-qfr*
+
+Tools outside Neovim (a review exporter, an agent answering the comments)
+should not read or write the journal themselves. They run the plugin
+headless, from inside the project: >
+
+    nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua export
+    nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua approved
+    nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua respond <id> '<text>'
+    nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear
+<
+The review is the one for the working directory's project, found and locked
+as an interactive Neovim finds and locks it; a running Neovim shows a
+change on its next sync. Only results go to stdout; every message goes to
+stderr. Exit codes: 0 on success, 1 on failure (such as an unknown id), 2
+on a usage error. `--clean` keeps your config out, so |quickfix-review.setup()|
+is never called and the default `storage_dir` is used: with a custom
+`storage_dir` or `storage_file`, these commands see a different review
+than your Neovim does.
+
+                                                    *quickfix-review-qfr-export*
+export                  Print the review's comments as one JSON array (`[]`
+                        when there are none). Each comment has:
+                          `id`         its id
+                          `filename`   absolute
+                          `kind`       the lowercase comment type
+                          `body`       its text
+                          `response`   the agent's newest answer; absent
+                                       until there is one
+                          `replies`    its turns, oldest first; `[]` when
+                                       it has none
+                          `approved`   `true` or `false`
+                          `lnum`, `end_lnum`
+                                       the lines it is displayed at now
+                        Each of `replies` is `{ author, kind, text, ts }`:
+                        `author` is `agent` or `user`, `kind` is `reply`,
+                        `approve` or `unapprove`, and `ts` is the time in
+                        milliseconds. `text` is absent for an approve or
+                        unapprove without text, and `ts` for an answer
+                        stored before turns were kept.
+
+                                                  *quickfix-review-qfr-approved*
+approved                Print, in the shape `export` prints, only the
+                        comments that are approved now (`[]` when none):
+                        those whose last turn is the reviewer's approval
+                        (see |:ReviewApprove|).
+
+                                                   *quickfix-review-qfr-respond*
+respond {id} {text}     Answer comment {id}: add an agent turn to it. Every
+                        earlier turn is kept, and an approval ends. The
+                        comment's `response` in `export` is then {text}.
+
+                                                     *quickfix-review-qfr-clear*
+clear                   Remove every comment, as |:ReviewClear| does.
+
+                                                  *quickfix-review-qfr-workflow*
+An agent working through a review:
+1. answers each comment with `respond <id> '<what it proposes>'`;
+2. waits for the reviewer, who reads the answers in Neovim (see
+   |quickfix-review-replies|) and approves the ones to act on with
+   |:ReviewApprove|;
+3. fixes what `approved` lists;
+4. reports each with `respond <id> 'Done: <what changed>'`, which ends the
+   approval, so the comment leaves `approved`.
 
 ==============================================================================
 vim:tw=78:ts=8:ft=help:norl:

@@ -59,6 +59,17 @@ local function add(dir, data, item)
   assert.equals(r.code, 0, 'add exits 0: ' .. tostring(r.stderr))
 end
 
+-- Approve comment `id` in another headless Neovim in `dir`, as
+-- :ReviewApprove does (qfr.lua has no approve command: approving is the
+-- reviewer's)
+local function approve(dir, data, id)
+  local code = string.format("local res = require('quickfix-review.store').set_approve(%q, true) "
+    .. "if res ~= 'replied' then vim.cmd('cquit 3') end", id)
+  local r = vim.system({ vim.v.progpath, '--clean', '--headless', '--cmd', 'set rtp^=' .. test_helper.root,
+    '-c', 'lua ' .. code, '-c', 'qall!' }, { cwd = dir, env = { XDG_DATA_HOME = data }, text = true }):wait()
+  assert.equals(r.code, 0, 'approve exits 0: ' .. tostring(r.stderr))
+end
+
 -- The journal of the repo `dir`: in the repo (`data` is not used: the
 -- review of a git repo is not under stdpath('data'))
 local function events_path(dir, data)
@@ -78,9 +89,13 @@ assert.run_test('export prints every comment with its fields', function()
   local data = fresh_data()
   add(dir, data, { filename = file, lnum = 2, end_lnum = 4, kind = 'issue', body = 'range one' })
   add(dir, data, { filename = file, lnum = 5, end_lnum = 5, kind = 'note', body = 'multi\nline' })
-  local list = export(dir, data)
+  local list, run = export(dir, data)
   assert.length(list, 2, 'two comments')
   local a, b = list[1], list[2]
+  local _, empty_replies = run.stdout:gsub('"replies":%[%]', '')
+  assert.equals(empty_replies, 2, 'no turns: "replies":[] for each comment: ' .. run.stdout)
+  assert.equals(a.approved, false, 'not approved')
+  assert.equals(b.approved, false, 'not approved')
   assert.truthy(type(a.id) == 'string' and a.id ~= '', 'id exported')
   assert.equals(a.filename, file, 'absolute filename')
   assert.equals(a.kind, 'issue', 'kind')
@@ -118,13 +133,64 @@ assert.run_test('respond adds an agent turn each time; export shows the newest',
   assert.equals(turns[2].text, 'Fixed', 'then the second')
   assert.equals(export(dir, data)[1].response, 'Fixed', 'export shows the second text')
 
+  local c = export(dir, data)[1]
+  assert.length(c.replies, 2, 'two replies exported')
+  assert.equals(c.approved, false, 'not approved yet')
+  approve(dir, data, id)
+  c = export(dir, data)[1]
+  assert.length(c.replies, 3, 'two agent turns and an approve')
+  local shown = vim.tbl_map(function(t) return t.author .. ' ' .. t.kind .. ' ' .. tostring(t.text) end, c.replies)
+  assert.equals(table.concat(shown, '|'), 'agent reply Will fix: it\'s "quoted"|agent reply Fixed|user approve nil',
+    'replies in turn order')
+  for i, t in ipairs(c.replies) do
+    assert.equals(type(t.ts), 'number', 'reply ' .. i .. ' has its ts')
+    assert.equals(t.eid, nil, 'reply ' .. i .. ' has no eid')
+  end
+  assert.equals(c.approved, true, 'approved')
+  assert.equals(c.response, 'Fixed', 'response is still the second text')
+
   r = qfr(dir, data, 'respond', id, 'Fixed')
   assert.equals(r.code, 0, 'the same text again exits 0: ' .. tostring(r.stderr))
   assert.equals(r.stdout, '', 'and prints nothing')
   assert.length(agent_turns(dir, data, id), 3, 'and adds a third turn')
   assert.equals(export(dir, data)[1].response, 'Fixed', 'export still shows it')
-  assert.length(test_helper.log_ops(events_path(dir, data), 'reply'), 3, 'three reply events in all')
+  assert.equals(export(dir, data)[1].approved, false, 'a new answer ends the approval')
+  assert.length(test_helper.log_ops(events_path(dir, data), 'reply'), 4, 'four reply events in all')
   assert.length(test_helper.log_ops(events_path(dir, data), 'update'), 0, 'no update logged')
+end)
+
+assert.run_test('approved prints only the approved comments', function()
+  local dir, file = make_repo('approved')
+  local data = fresh_data()
+  add(dir, data, { filename = file, lnum = 2, end_lnum = 2, kind = 'issue', body = 'fix me' })
+  add(dir, data, { filename = file, lnum = 4, end_lnum = 4, kind = 'note', body = 'not this one' })
+  local list = export(dir, data)
+  local id = list[1].id
+
+  local r = qfr(dir, data, 'approved')
+  assert.equals(r.code, 0, 'approved exits 0: ' .. tostring(r.stderr))
+  assert.equals(r.stdout, '[]\n', 'nothing approved yet: an empty array')
+
+  assert.equals(qfr(dir, data, 'respond', id, 'Will rename it').code, 0, 'respond')
+  assert.equals(qfr(dir, data, 'respond', list[2].id, 'Noted').code, 0, 'respond to the other')
+  assert.equals(qfr(dir, data, 'approved').stdout, '[]\n', 'answered is not approved')
+
+  approve(dir, data, id)
+  r = qfr(dir, data, 'approved')
+  assert.equals(r.code, 0, 'approved exits 0: ' .. tostring(r.stderr))
+  local ok, got = pcall(vim.json.decode, r.stdout, { luanil = { object = true } })
+  assert.truthy(ok, 'approved stdout is JSON alone: ' .. tostring(r.stdout))
+  assert.length(got, 1, 'that comment alone')
+  assert.equals(got[1].id, id, 'the approved comment')
+  assert.equals(got[1].approved, true, 'marked approved')
+  assert.equals(got[1].response, 'Will rename it', 'with the fields export prints')
+  assert.length(got[1].replies, 2, 'and its replies')
+  assert.length(export(dir, data), 2, 'export still prints both')
+
+  assert.equals(qfr(dir, data, 'respond', id, 'Done: renamed it').code, 0, 'respond again')
+  r = qfr(dir, data, 'approved')
+  assert.equals(r.code, 0, 'approved exits 0: ' .. tostring(r.stderr))
+  assert.equals(r.stdout, '[]\n', 'a new answer ends the approval')
 end)
 
 assert.run_test('respond to an unknown id fails on stderr', function()
@@ -223,7 +289,8 @@ end)
 assert.run_test('usage errors exit 2 with usage on stderr', function()
   local dir = make_repo('usage')
   local data = fresh_data()
-  for _, args in ipairs({ {}, { 'bogus' }, { 'respond' }, { 'respond', 'id' }, { 'export', 'extra' } }) do
+  for _, args in ipairs({ {}, { 'bogus' }, { 'respond' }, { 'respond', 'id' }, { 'export', 'extra' },
+    { 'approved', 'extra' } }) do
     local r = qfr(dir, data, unpack(args))
     local label = table.concat(args, ' ')
     assert.equals(r.code, 2, 'exit 2 for "' .. label .. '"')

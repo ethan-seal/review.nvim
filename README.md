@@ -218,19 +218,28 @@ Tools outside Neovim (a review exporter, an agent answering the comments) should
 
 ```bash
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua export
+nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua approved
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua respond <id> '<text>'
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear
 ```
 
-- `export` prints the review's comments to stdout as one JSON array: `id`, `filename` (absolute), `kind`, `body`, `response` (absent until there is one) and the lines it is displayed at now, `lnum` and `end_lnum` (followed through edits to the file, as in the quickfix list).
-- `respond <id> <text>` sets the comment's response, replacing any earlier one. The earlier one stays in the journal (`:ReviewHistory`).
+- `export` prints the review's comments to stdout as one JSON array: `id`, `filename` (absolute), `kind`, `body`, `response` (the agent's newest answer, absent until there is one), `replies`, `approved` (`true` or `false`) and the lines it is displayed at now, `lnum` and `end_lnum` (followed through edits to the file, as in the quickfix list). `replies` is the comment's turns, oldest first (`[]` when it has none), each `{ author, kind, text, ts }`: `author` is `agent` or `user`, `kind` is `reply`, `approve` or `unapprove`, and `ts` is the time in milliseconds. `text` is absent for an approve or unapprove without text, and `ts` for an answer stored before turns were kept.
+- `approved` prints, in the same shape, only the comments that are approved now (`[]` when none): those whose last turn is the reviewer's approval.
+- `respond <id> <text>` answers the comment: it adds an agent turn, keeping every earlier one, and ends an approval. `response` in `export` is then this text.
 - `clear` removes every comment, as `:ReviewClear` does.
+
+An agent working through a review:
+
+1. answers each comment with `respond <id> '<what it proposes>'`;
+2. waits for the reviewer, who reads the answers in Neovim and approves the ones to act on with `:ReviewApprove`;
+3. fixes what `approved` lists;
+4. reports each with `respond <id> 'Done: <what changed>'`, which ends the approval, so the comment leaves `approved`.
 
 The review is the one for the working directory's project, found and locked as an interactive Neovim finds and locks it. A running Neovim shows a change on its next sync (focus or `CursorHold`). Only results go to stdout; messages (such as the one-time import notice) go to stderr. Exit codes: 0 on success, 1 on failure (such as an unknown id), 2 on a usage error. `--clean` keeps your config out, so `setup()` is never called and the default `storage_dir` is used: with a custom `storage_dir` or `storage_file`, these commands see a different review than your Neovim does.
 
 ### Replies and approval
 
-A comment holds a conversation: every answer an agent gives (see `respond` above) and every reply or approval of yours is kept as a turn, in order. The comment float (`:ReviewView`) and the markdown export show one line per turn, after the comment's text (the export joins them to it with ` | `):
+A comment holds a conversation: every answer an agent gives (see `respond` in [Using a review from outside Neovim](#using-a-review-from-outside-neovim)) and every reply or approval of yours is kept as a turn, in order. The comment float (`:ReviewView`) and the markdown export show one line per turn, after the comment's text (the export joins them to it with ` | `):
 
 - `Agent: <text>` for an agent's answer
 - `You: <text>` for a reply of yours

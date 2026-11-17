@@ -36,6 +36,12 @@ quickfix-review-keymaps	quickfix-review.txt	/*quickfix-review-keymaps*
 quickfix-review-log	quickfix-review.txt	/*quickfix-review-log*
 quickfix-review-migration	quickfix-review.txt	/*quickfix-review-migration*
 quickfix-review-outdated	quickfix-review.txt	/*quickfix-review-outdated*
+quickfix-review-qfr	quickfix-review.txt	/*quickfix-review-qfr*
+quickfix-review-qfr-approved	quickfix-review.txt	/*quickfix-review-qfr-approved*
+quickfix-review-qfr-clear	quickfix-review.txt	/*quickfix-review-qfr-clear*
+quickfix-review-qfr-export	quickfix-review.txt	/*quickfix-review-qfr-export*
+quickfix-review-qfr-respond	quickfix-review.txt	/*quickfix-review-qfr-respond*
+quickfix-review-qfr-workflow	quickfix-review.txt	/*quickfix-review-qfr-workflow*
 quickfix-review-relative-paths	quickfix-review.txt	/*quickfix-review-relative-paths*
 quickfix-review-replies	quickfix-review.txt	/*quickfix-review-replies*
 quickfix-review-segments	quickfix-review.txt	/*quickfix-review-segments*

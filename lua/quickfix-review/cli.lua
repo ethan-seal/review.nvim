@@ -5,7 +5,8 @@
 -- way an interactive Neovim finds and locks it.
 --
 --   export              print the review's comments as a JSON array
---   respond <id> <text> set the response of comment <id>
+--   approved            print the approved comments as a JSON array
+--   respond <id> <text> answer comment <id>: add an agent turn to it
 --   clear               remove every comment
 --
 -- Only the result goes to stdout; every message (including the store's
@@ -19,7 +20,8 @@ local M = {}
 local USAGE = table.concat({
   'usage: nvim --clean -l scripts/qfr.lua <command> [args]',
   '  export              print the current project\'s comments as JSON',
-  '  respond <id> <text> set the response of comment <id>',
+  '  approved            print the approved comments as JSON',
+  '  respond <id> <text> answer comment <id> (adds a turn to it)',
   '  clear               remove every comment',
 }, '\n')
 
@@ -53,34 +55,58 @@ local function read_store()
   return require('quickfix-review.store')
 end
 
--- A comment as every command printing comments shows it
+-- A comment as every command printing comments shows it. `replies` is its
+-- turns, oldest first, each { author, kind, text, ts }: text is absent for a
+-- textless approve or unapprove, ts for the answer of a record from before
+-- turns were kept. `response` is the newest agent text.
 local function comment_row(store, c)
   local lnum, end_lnum = store.range(c)
+  local replies = {}
+  for i, t in ipairs(store.turns(c)) do
+    replies[i] = { author = t.author, kind = t.kind, text = t.text, ts = t.ts }
+  end
   return {
     id = c.id,
     filename = c.filename,
     kind = c.kind,
     body = c.body,
     response = store.last_agent_text(c),
+    replies = replies,
+    approved = store.is_approved(c),
     lnum = lnum,
     end_lnum = end_lnum,
   }
 end
 
--- Print `list` to stdout as a JSON array on one line
+-- Print `list` (comment rows) to stdout as a JSON array on one line
 local function write_json_array(list)
   -- vim.json.encode({}) has encoded as '{}': an empty list must still be an
-  -- array
-  io.stdout:write(#list == 0 and '[]' or vim.json.encode(list), '\n')
+  -- array, and so must a row's empty replies. '"replies":{}' can only be
+  -- that key: inside a JSON string the quotes would be escaped.
+  local json = #list == 0 and '[]' or vim.json.encode(list):gsub('"replies":{}', '"replies":[]')
+  io.stdout:write(json, '\n')
 end
 
-local function export()
+-- Print the comments `keep` accepts (all without it), read as read_store
+-- reads them
+-- Returns: the exit code
+local function print_comments(keep)
   local store = read_store()
   if not store then return 1 end
   local out = {}
-  for _, c in ipairs(store.all()) do table.insert(out, comment_row(store, c)) end
+  for _, c in ipairs(store.all()) do
+    if not keep or keep(store, c) then table.insert(out, comment_row(store, c)) end
+  end
   write_json_array(out)
   return 0
+end
+
+local function export()
+  return print_comments()
+end
+
+local function approved()
+  return print_comments(function(store, c) return store.is_approved(c) end)
 end
 
 local function respond(id, text)
@@ -108,6 +134,7 @@ function M.main(args)
   local cmd = args[1]
   local ok, code = pcall(function()
     if cmd == 'export' and #args == 1 then return export() end
+    if cmd == 'approved' and #args == 1 then return approved() end
     if cmd == 'clear' and #args == 1 then return clear() end
     if cmd == 'respond' and #args == 3 and args[2] ~= '' and args[3] ~= '' then
       return respond(args[2], args[3])
