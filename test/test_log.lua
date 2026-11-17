@@ -118,6 +118,150 @@ assert.run_test('a file without a header is not a log; reading past its end fail
   os.remove(path)
 end)
 
+-- Run `fn` with vim.uv[name] replaced by `wrap(original, ...)`, restoring it
+-- whether or not `fn` throws: every test file shares this Neovim
+local function with_uv(name, wrap, fn)
+  local original = vim.uv[name]
+  vim.uv[name] = function(...) return wrap(original, ...) end
+  local ok, err = pcall(fn)
+  vim.uv[name] = original
+  if not ok then error(err, 0) end
+end
+
+-- An fs_read that returns half the bytes asked for the first time, then
+-- `after(original, ...)` (default: the real read)
+local function half_once(after)
+  local calls = 0
+  return function(original, fd, size, offset)
+    calls = calls + 1
+    if calls == 1 then return original(fd, math.floor(size / 2), offset) end
+    if after then return after(original, fd, size, offset) end
+    return original(fd, size, offset)
+  end
+end
+
+local function failing_fstat() return nil, 'EIO: i/o error', 'EIO' end
+
+local function read_bytes(path)
+  local fh = io.open(path, 'rb')
+  assert.truthy(fh, 'can open ' .. path)
+  local data = fh:read('*a')
+  fh:close()
+  return data
+end
+
+assert.run_test('parse matches read', function()
+  local torn = line('b')
+  local fixtures = {
+    { name = 'a torn line in the middle', bytes = HEADER .. line('a') .. '{"op":"add","comm\n' .. line('b') },
+    { name = 'trailing bytes', bytes = HEADER .. line('a') .. torn:sub(1, 20) },
+    { name = 'read on from an offset', bytes = HEADER .. line('a') .. torn, from = #(HEADER .. line('a')), lines = 2 },
+    { name = 'a torn tail, then an append', bytes = HEADER .. '{"op":"add","torn\n' .. line('c') },
+    { name = 'a header and two events', bytes = HEADER .. line('a') .. line('b') },
+    { name = 'no header', bytes = line('a') },
+    { name = 'an empty file', bytes = '' },
+    { name = 'no newline', bytes = HEADER:sub(1, 10) },
+  }
+  for _, fx in ipairs(fixtures) do
+    local path = fresh()
+    write_bytes(path, fx.bytes)
+    local read, read_err, parsed, parse_err
+    local read_calls = capture_notify(function() read, read_err = log.read(path, fx.from, fx.lines, {}) end)
+    local parse_calls = capture_notify(function()
+      parsed, parse_err = log.parse(read_bytes(path):sub((fx.from or 0) + 1), fx.from, fx.lines, {}, path)
+    end)
+    assert.truthy(vim.deep_equal(parse_calls, read_calls), fx.name .. ': the same warnings')
+    assert.equals(parse_err, read_err, fx.name .. ': the same error')
+    assert.equals(parsed == nil, read == nil, fx.name .. ': both succeed or both fail')
+    if read then
+      for _, key in ipairs({ 'events', 'offset', 'lines', 'header' }) do
+        assert.truthy(vim.deep_equal(parsed[key], read[key]), fx.name .. ': the same ' .. key)
+      end
+      assert.truthy(vim.deep_equal(log.header_of(fx.bytes), log.read_header(path)), fx.name .. ': the same header_of')
+    end
+    os.remove(path)
+  end
+  -- The warning is made once per line number, through `seen`
+  local seen = {}
+  local bytes = HEADER .. '{"torn\n'
+  local calls = capture_notify(function()
+    log.parse(bytes, 0, 0, seen, 'here')
+    log.parse(bytes, 0, 0, seen, 'here')
+  end)
+  assert.length(calls, 1, 'warned once')
+  assert.truthy(calls[1].msg:find('line 2 of here', 1, true), 'names `where`: ' .. calls[1].msg)
+end)
+
+assert.run_test('a range is read whole', function()
+  local file = require('quickfix-review.file')
+  local path = fresh()
+  write_bytes(path, '0123456789')
+  local snap = file.read(path, 3, 7)
+  assert.equals(snap.data, '3456', 'bytes 3..6')
+  assert.equals(snap.from, 3, 'from kept')
+  local stat = vim.uv.fs_stat(path)
+  assert.equals(snap.stat.ino, stat.ino, "the file's inode")
+  assert.equals(snap.id, file.id(stat), 'the id of the file')
+  assert.equals(file.id(nil), nil, 'no id without a stat')
+
+  assert.equals(file.read(path).data, '0123456789', 'the whole file by default')
+  assert.equals(file.read(path, 8, 100).data, '89', 'upto clamped to the size')
+  assert.equals(file.read(path, 10).data, '', 'an empty range at the end')
+  local reads = 0
+  with_uv('fs_read', function(original, ...)
+    reads = reads + 1
+    return original(...)
+  end, function() snap = file.read(path, 4, 4) end)
+  assert.equals(snap.data, '', 'an empty range')
+  assert.equals(reads, 0, 'reads nothing')
+
+  -- A change to the file changes its id
+  write_bytes(path, 'x', 'ab')
+  assert.not_equals(file.read(path).id, snap.id, 'the id follows the size')
+  os.remove(path)
+end)
+
+assert.run_test('a short read is continued', function()
+  local file = require('quickfix-review.file')
+  local path = fresh()
+  write_bytes(path, '0123456789')
+  local snap, err
+  with_uv('fs_read', half_once(), function() snap, err = file.read(path, 2, 10) end)
+  assert.truthy(snap, 'read: ' .. tostring(err))
+  assert.equals(snap.data, '23456789', 'the whole range')
+  os.remove(path)
+end)
+
+assert.run_test('a read that cannot be whole is refused', function()
+  local file = require('quickfix-review.file')
+  local path = fresh()
+  local snap, err, code = file.read(path)
+  assert.equals(snap, nil, 'a missing file is refused')
+  assert.equals(code, 'ENOENT', 'with the libuv error name')
+  assert.truthy(err:find('Could not read ' .. path .. ': ', 1, true), 'says so: ' .. tostring(err))
+
+  write_bytes(path, '0123456789')
+  snap, err = file.read(path, 11)
+  assert.equals(snap, nil, 'from past the end is refused')
+  assert.equals(err, path .. ' is shorter than what was read of it', 'says so')
+
+  with_uv('fs_fstat', failing_fstat, function() snap, err = file.read(path) end)
+  assert.equals(snap, nil, 'a failed stat is refused')
+  assert.equals(err, 'Could not stat ' .. path, 'says so')
+
+  with_uv('fs_read', half_once(function() return '' end), function() snap, err = file.read(path) end)
+  assert.equals(snap, nil, 'a file that ends early is refused')
+  assert.equals(err, 'Could not read ' .. path .. ': short read', 'says so')
+
+  with_uv('fs_read', function() return nil, 'EIO: i/o error', 'EIO' end, function()
+    snap, err, code = file.read(path)
+  end)
+  assert.equals(snap, nil, 'a failed read is refused')
+  assert.equals(err, 'Could not read ' .. path .. ': EIO: i/o error', 'says so')
+  assert.equals(code, 'EIO', 'with the libuv error name')
+  os.remove(path)
+end)
+
 test_helper.cleanup_test_environment()
 
 return assert

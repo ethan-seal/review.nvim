@@ -127,6 +127,60 @@ function M.at_line_start(path, offset)
   return byte == '\n'
 end
 
+-- The complete lines of `data`, the bytes of a log from byte `from` (default
+-- 0, the start of a line; `lines` is how many lines precede it, for
+-- messages), with no IO. `where` names the log in messages (its path). Every
+-- line that fails to decode is skipped with a warning naming its line number.
+-- Bytes after the last \n are not consumed. From 0, the first line must be a
+-- header. `seen`, a table the caller keeps, makes the warning once per line
+-- number: lines warned about are recorded in it.
+-- Returns: { events, offset, lines, header (from 0 only) }, or nil and an
+-- error when the first line is not a header this version reads
+function M.parse(data, from, lines, seen, where)
+  from, lines = from or 0, lines or 0
+  local result = { events = {}, offset = from, lines = lines }
+  local pos = 1
+  while true do
+    local nl = data:find('\n', pos, true)
+    if not nl then break end
+    local line = data:sub(pos, nl - 1)
+    pos = nl + 1
+    result.lines = result.lines + 1
+    local ok, ev = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
+    if not ok or type(ev) ~= 'table' or type(ev.op) ~= 'string' then ev = nil end
+
+    if from == 0 and result.lines == 1 then
+      if not is_header(ev) then
+        return nil, where .. ' is not a quickfix-review log (its first line is not a header, possibly torn by an'
+          .. ' interrupted write); to rebuild it, move it aside (e.g. rename it to ' .. where .. '.bad) and restart'
+          .. ' Neovim: comments.json beside it, if any, is migrated again'
+      end
+      if too_new(ev) then
+        return nil, string.format('%s was written by a newer version of quickfix-review (format v%s, this'
+          .. ' version reads up to v%d); upgrade the plugin to read or change it', where, tostring(ev.v), M.VERSION)
+      end
+      result.header = ev
+    elseif ev then
+      table.insert(result.events, ev)
+    elseif line ~= '' and not (seen and seen[result.lines]) then
+      if seen then seen[result.lines] = true end
+      vim.notify(string.format('quickfix-review: skipping unreadable line %d of %s', result.lines, where),
+        vim.log.levels.WARN)
+    end
+  end
+  result.offset = from + pos - 1
+  return result
+end
+
+-- The header that `data` (a log's first bytes) starts with: a complete first
+-- line that is a header, of any version; or nil
+function M.header_of(data)
+  local line = data:match('^([^\n]*)\n')
+  if not line then return nil end
+  local ok, ev = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
+  return ok and is_header(ev) and ev or nil
+end
+
 -- Read the complete lines of the log at `path` from byte `from` (default 0,
 -- the start of a line; `lines` is how many lines precede it, for messages).
 -- Every line that fails to decode is skipped with a warning naming its line
