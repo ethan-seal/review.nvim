@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-1cz5
 title: Replay through the reader, so a load and a sync read the journal the same way
-status: draft
+status: todo
 type: task
 priority: normal
 created_at: 2026-11-15T03:59:00Z
-updated_at: 2026-11-16T22:23:30Z
+updated_at: 2026-11-17T02:19:35Z
 parent: quickfix-review-nvim-xeal
 blocked_by:
     - quickfix-review-nvim-giyp

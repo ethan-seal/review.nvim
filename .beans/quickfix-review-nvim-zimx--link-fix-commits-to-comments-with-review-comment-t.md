@@ -1,10 +1,11 @@
 ---
 # quickfix-review-nvim-zimx
 title: Link fix commits to comments with Review-Comment trailers
-status: draft
+status: todo
 type: epic
+priority: normal
 created_at: 2026-11-16T22:29:01Z
-updated_at: 2026-11-16T22:29:01Z
+updated_at: 2026-11-16T22:59:03Z
 ---
 
 ## Review

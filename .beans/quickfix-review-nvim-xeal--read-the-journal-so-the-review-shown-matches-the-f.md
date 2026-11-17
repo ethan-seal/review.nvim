@@ -1,10 +1,11 @@
 ---
 # quickfix-review-nvim-xeal
 title: Read the journal so the review shown matches the files on disk while git rewrites them
-status: draft
+status: todo
 type: epic
+priority: normal
 created_at: 2026-11-16T22:23:30Z
-updated_at: 2026-11-16T22:23:30Z
+updated_at: 2026-11-17T02:23:33Z
 ---
 
 ## Review

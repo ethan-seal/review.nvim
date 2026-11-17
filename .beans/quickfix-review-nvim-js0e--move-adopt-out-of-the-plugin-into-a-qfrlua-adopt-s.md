@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-js0e
 title: Add a qfr.lua adopt subcommand
-status: draft
+status: todo
 type: task
 priority: normal
 created_at: 2026-11-08T05:17:14Z
-updated_at: 2026-11-16T22:29:02Z
+updated_at: 2026-11-16T23:00:24Z
 parent: quickfix-review-nvim-e143
 blocked_by:
     - quickfix-review-nvim-45i7

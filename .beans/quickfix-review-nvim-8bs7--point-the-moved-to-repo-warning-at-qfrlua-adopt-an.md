@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-8bs7
 title: Point the moved-to-repo warning at qfr.lua adopt and remove :ReviewAdopt
-status: draft
+status: todo
 type: task
 priority: normal
 created_at: 2026-11-14T19:21:22Z
-updated_at: 2026-11-16T22:29:02Z
+updated_at: 2026-11-17T02:07:44Z
 parent: quickfix-review-nvim-e143
 blocked_by:
     - quickfix-review-nvim-js0e

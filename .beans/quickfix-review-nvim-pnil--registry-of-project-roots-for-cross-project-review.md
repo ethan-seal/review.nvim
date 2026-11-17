@@ -1,10 +1,11 @@
 ---
 # quickfix-review-nvim-pnil
 title: Registry of project roots for cross-project review lookup
-status: draft
+status: todo
 type: feature
+priority: normal
 created_at: 2026-11-07T20:54:55Z
-updated_at: 2026-11-07T20:54:55Z
+updated_at: 2026-11-17T02:26:21Z
 blocked_by:
     - quickfix-review-nvim-8w27
 ---

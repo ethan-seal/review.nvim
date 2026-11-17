@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-25nl
 title: Share the buffer snapshot step and skip it for git-ignored files on save and :ReviewReanchor
-status: draft
+status: todo
 type: feature
 priority: normal
 created_at: 2026-11-14T19:01:32Z
-updated_at: 2026-11-14T19:01:47Z
+updated_at: 2026-11-17T02:27:23Z
 blocked_by:
     - quickfix-review-nvim-tsfm
 ---

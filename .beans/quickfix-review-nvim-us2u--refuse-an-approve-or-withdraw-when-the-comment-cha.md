@@ -1,10 +1,11 @@
 ---
 # quickfix-review-nvim-us2u
 title: Refuse an approve or withdraw when the comment changed since the picker drew it
-status: draft
+status: todo
 type: bug
+priority: normal
 created_at: 2026-11-17T00:47:03Z
-updated_at: 2026-11-17T00:47:03Z
+updated_at: 2026-11-17T02:24:45Z
 ---
 
 ## Review

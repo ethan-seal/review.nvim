@@ -1,10 +1,11 @@
 ---
 # quickfix-review-nvim-e143
 title: Adopt from the command line, safely on an in-repo source
-status: draft
+status: todo
 type: epic
+priority: normal
 created_at: 2026-11-16T22:29:01Z
-updated_at: 2026-11-16T22:29:01Z
+updated_at: 2026-11-17T02:07:53Z
 ---
 
 ## Review
