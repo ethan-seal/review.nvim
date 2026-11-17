@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-f4bv
 title: Read journal files through one snapshot read that is whole or an error
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-15T03:59:00Z
-updated_at: 2026-11-16T22:23:30Z
+updated_at: 2026-11-17T00:39:59Z
 parent: quickfix-review-nvim-xeal
 ---
 
