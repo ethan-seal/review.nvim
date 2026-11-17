@@ -864,6 +864,7 @@ headless, from inside the project: >
     nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua export
     nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua approved
     nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua respond <id> '<text>'
+    nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua fixes <id>
     nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear
 <
 The review is the one for the working directory's project, found and locked
@@ -907,9 +908,32 @@ respond {id} {text}     Answer comment {id}: add an agent turn to it. Every
                         earlier turn is kept, and an approval ends. The
                         comment's `response` in `export` is then {text}.
 
+                                                     *quickfix-review-qfr-fixes*
+fixes {id}              Print the commits that fix comment {id} as one JSON
+                        array, newest first (`[]` when there are none). Each
+                        is `{ sha, subject, ids }`, with `ids` every comment
+                        id the commit names. A fix commit is one reachable
+                        from `HEAD` whose `Review-Comment` trailers name the
+                        comment, made no more than a day before the comment.
+
                                                      *quickfix-review-qfr-clear*
 clear                   Remove every comment, as |:ReviewClear| does.
 
+                                                  *quickfix-review-qfr-trailer*
+A fix commit names each comment it answers in a `Review-Comment: <id>`
+trailer, in the last paragraph of its message (where git reads trailers),
+one per id (what `git commit --trailer 'Review-Comment: <id>'` writes,
+repeated per id): >
+
+    Fix the off-by-one in segment rollover
+
+    Review-Comment: 3f9a1c0e5b7d2a48
+    Review-Comment: 9c2e77a01b4d6f13
+<
+Several ids on one line, separated by commas or spaces, are also accepted: >
+
+    Review-Comment: 3f9a1c0e5b7d2a48, 9c2e77a01b4d6f13
+<
                                                   *quickfix-review-qfr-workflow*
 An agent working through a review:
 1. answers each comment with `respond <id> '<what it proposes>'`;
@@ -917,7 +941,9 @@ An agent working through a review:
    |quickfix-review-replies|) and approves the ones to act on with
    |:ReviewApprove|;
 3. fixes what `approved` lists;
-4. reports each with `respond <id> 'Done: <what changed>'`, which ends the
+4. commits each fix with one `Review-Comment: <id>` trailer per comment it
+   answers, in the last paragraph of the message;
+5. reports each with `respond <id> 'Done: <what changed>'`, which ends the
    approval, so the comment leaves `approved`.
 
 ==============================================================================

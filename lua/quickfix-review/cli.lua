@@ -7,6 +7,7 @@
 --   export              print the review's comments as a JSON array
 --   approved            print the approved comments as a JSON array
 --   respond <id> <text> answer comment <id>: add an agent turn to it
+--   fixes <id>          print comment <id>'s fix commits as a JSON array
 --   clear               remove every comment
 --
 -- Only the result goes to stdout; every message (including the store's
@@ -22,6 +23,7 @@ local USAGE = table.concat({
   '  export              print the current project\'s comments as JSON',
   '  approved            print the approved comments as JSON',
   '  respond <id> <text> answer comment <id> (adds a turn to it)',
+  '  fixes <id>          print comment <id>\'s fix commits as JSON',
   '  clear               remove every comment',
 }, '\n')
 
@@ -78,7 +80,7 @@ local function comment_row(store, c)
   }
 end
 
--- Print `list` (comment rows) to stdout as a JSON array on one line
+-- Print `list` (comment rows or fix commits) to stdout as a JSON array on one line
 local function write_json_array(list)
   -- vim.json.encode({}) has encoded as '{}': an empty list must still be an
   -- array, and so must a row's empty replies. '"replies":{}' can only be
@@ -120,6 +122,26 @@ local function respond(id, text)
   return 1
 end
 
+-- Print the commits whose Review-Comment trailers name comment `id`, as
+-- fixes.commits finds them, from a day before the comment was made
+-- Returns: the exit code
+local function fixes(id)
+  local store = read_store()
+  if not store then return 1 end
+  local c = store.get(id)
+  if not c then
+    err('quickfix-review: no comment with id ' .. id)
+    return 1
+  end
+  local commits, e = require('quickfix-review.fixes').commits(id, { since = c.created_at - 86400 })
+  if not commits then
+    err('quickfix-review: could not look up fixes: ' .. tostring(e))
+    return 1
+  end
+  write_json_array(commits)
+  return 0
+end
+
 local function clear()
   if require('quickfix-review.store').clear() then return 0 end
   err('quickfix-review: could not clear the review')
@@ -136,6 +158,7 @@ function M.main(args)
     if cmd == 'export' and #args == 1 then return export() end
     if cmd == 'approved' and #args == 1 then return approved() end
     if cmd == 'clear' and #args == 1 then return clear() end
+    if cmd == 'fixes' and #args == 2 and args[2] ~= '' then return fixes(args[2]) end
     if cmd == 'respond' and #args == 3 and args[2] ~= '' and args[3] ~= '' then
       return respond(args[2], args[3])
     end

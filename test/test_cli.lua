@@ -286,11 +286,79 @@ assert.run_test('in a git repo the review is <repo>/.quickfix-review/events, whi
   assert.equals(list[1].body, 'in the repo', 'the comment')
 end)
 
+-- Commit everything in `dir` with message `msg`, with no user or system git
+-- config; returns the commit's sha
+local function commit(dir, msg)
+  local env = { GIT_CONFIG_GLOBAL = '/dev/null', GIT_CONFIG_NOSYSTEM = '1' }
+  local git = { 'git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-C', dir }
+  local r = vim.system(vim.list_extend(vim.deepcopy(git), { 'add', '-A' }), { text = true, env = env }):wait()
+  assert.equals(r.code, 0, 'git add: ' .. tostring(r.stderr))
+  r = vim.system(vim.list_extend(vim.deepcopy(git), { 'commit', '-q', '-m', msg }), { text = true, env = env }):wait()
+  assert.equals(r.code, 0, 'git commit: ' .. tostring(r.stderr))
+  r = vim.system(vim.list_extend(vim.deepcopy(git), { 'rev-parse', 'HEAD' }), { text = true, env = env }):wait()
+  return vim.trim(r.stdout)
+end
+
+assert.run_test('fixes prints the commits whose trailers name the comment', function()
+  local dir, file = make_repo('fixes')
+  local data = fresh_data()
+  add(dir, data, { filename = file, lnum = 2, end_lnum = 2, kind = 'issue', body = 'fix me' })
+  local id = export(dir, data)[1].id
+  vim.fn.writefile({ 'line 1', 'fixed', 'line 3', 'line 4', 'line 5' }, file)
+  local sha = commit(dir, 'Fix line two\n\nReview-Comment: ' .. id)
+  local r = qfr(dir, data, 'fixes', id)
+  assert.equals(r.code, 0, 'fixes exits 0: ' .. tostring(r.stderr))
+  local ok, list = pcall(vim.json.decode, r.stdout)
+  assert.truthy(ok, 'fixes stdout is JSON alone: ' .. tostring(r.stdout))
+  assert.length(list, 1, 'one fix commit')
+  assert.equals(list[1].sha, sha, 'its sha')
+  assert.equals(list[1].subject, 'Fix line two', 'its subject')
+  assert.equals(vim.inspect(list[1].ids), vim.inspect({ id }), 'its ids')
+end)
+
+assert.run_test('fixes of a comment no commit names prints []', function()
+  local dir, file = make_repo('nofix')
+  local data = fresh_data()
+  add(dir, data, { filename = file, lnum = 1, end_lnum = 1, kind = 'note', body = 'x' })
+  commit(dir, 'Unrelated')
+  local r = qfr(dir, data, 'fixes', export(dir, data)[1].id)
+  assert.equals(r.code, 0, 'fixes exits 0: ' .. tostring(r.stderr))
+  assert.equals(r.stdout, '[]\n', 'an empty array')
+end)
+
+assert.run_test('fixes of an unknown id fails on stderr', function()
+  local dir, file = make_repo('fixesmissing')
+  local data = fresh_data()
+  add(dir, data, { filename = file, lnum = 1, end_lnum = 1, kind = 'note', body = 'x' })
+  local r = qfr(dir, data, 'fixes', 'ffffffffffffffff')
+  assert.equals(r.code, 1, 'exit 1')
+  assert.equals(r.stdout, '', 'nothing on stdout')
+  assert.truthy(r.stderr:find('quickfix-review: no comment with id ffffffffffffffff', 1, true),
+    'stderr names the id: ' .. tostring(r.stderr))
+end)
+
+assert.run_test('fixes outside a git repo fails on stderr', function()
+  -- tempname() is outside any repo, so the review's root is the dir itself
+  -- and git log fails there
+  local dir = vim.fn.tempname() .. '-nogit'
+  vim.fn.mkdir(dir, 'p')
+  dir = vim.uv.fs_realpath(dir)
+  local file = dir .. '/nogit.txt'
+  vim.fn.writefile({ 'line 1', 'line 2' }, file)
+  local data = fresh_data()
+  add(dir, data, { filename = file, lnum = 1, end_lnum = 1, kind = 'note', body = 'x' })
+  local r = qfr(dir, data, 'fixes', export(dir, data)[1].id)
+  assert.equals(r.code, 1, 'exit 1: ' .. tostring(r.stderr))
+  assert.equals(r.stdout, '', 'nothing on stdout')
+  assert.truthy(r.stderr:find('quickfix-review: could not look up fixes: git log failed', 1, true),
+    'the lookup error on stderr: ' .. tostring(r.stderr))
+end)
+
 assert.run_test('usage errors exit 2 with usage on stderr', function()
   local dir = make_repo('usage')
   local data = fresh_data()
   for _, args in ipairs({ {}, { 'bogus' }, { 'respond' }, { 'respond', 'id' }, { 'export', 'extra' },
-    { 'approved', 'extra' } }) do
+    { 'approved', 'extra' }, { 'fixes' }, { 'fixes', '' }, { 'fixes', 'a', 'b' } }) do
     local r = qfr(dir, data, unpack(args))
     local label = table.concat(args, ' ')
     assert.equals(r.code, 2, 'exit 2 for "' .. label .. '"')

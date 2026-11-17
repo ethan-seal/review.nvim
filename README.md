@@ -220,20 +220,38 @@ Tools outside Neovim (a review exporter, an agent answering the comments) should
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua export
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua approved
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua respond <id> '<text>'
+nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua fixes <id>
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear
 ```
 
 - `export` prints the review's comments to stdout as one JSON array: `id`, `filename` (absolute), `kind`, `body`, `response` (the agent's newest answer, absent until there is one), `replies`, `approved` (`true` or `false`) and the lines it is displayed at now, `lnum` and `end_lnum` (followed through edits to the file, as in the quickfix list). `replies` is the comment's turns, oldest first (`[]` when it has none), each `{ author, kind, text, ts }`: `author` is `agent` or `user`, `kind` is `reply`, `approve` or `unapprove`, and `ts` is the time in milliseconds. `text` is absent for an approve or unapprove without text, and `ts` for an answer stored before turns were kept.
 - `approved` prints, in the same shape, only the comments that are approved now (`[]` when none): those whose last turn is the reviewer's approval.
 - `respond <id> <text>` answers the comment: it adds an agent turn, keeping every earlier one, and ends an approval. `response` in `export` is then this text.
+- `fixes <id>` prints the commits that fix the comment as one JSON array, newest first (`[]` when there are none): each `{ sha, subject, ids }`, with `ids` every comment id the commit names. A fix commit is one reachable from `HEAD` whose `Review-Comment` trailers name the comment, made no more than a day before the comment.
 - `clear` removes every comment, as `:ReviewClear` does.
+
+A fix commit names each comment it answers in a `Review-Comment: <id>` trailer, in the last paragraph of its message (where git reads trailers), one per id (what `git commit --trailer 'Review-Comment: <id>'` writes, repeated per id):
+
+```
+Fix the off-by-one in segment rollover
+
+Review-Comment: 3f9a1c0e5b7d2a48
+Review-Comment: 9c2e77a01b4d6f13
+```
+
+Several ids on one line, separated by commas or spaces, are also accepted:
+
+```
+Review-Comment: 3f9a1c0e5b7d2a48, 9c2e77a01b4d6f13
+```
 
 An agent working through a review:
 
 1. answers each comment with `respond <id> '<what it proposes>'`;
 2. waits for the reviewer, who reads the answers in Neovim and approves the ones to act on with `:ReviewApprove`;
 3. fixes what `approved` lists;
-4. reports each with `respond <id> 'Done: <what changed>'`, which ends the approval, so the comment leaves `approved`.
+4. commits each fix with one `Review-Comment: <id>` trailer per comment it answers, in the last paragraph of the message;
+5. reports each with `respond <id> 'Done: <what changed>'`, which ends the approval, so the comment leaves `approved`.
 
 The review is the one for the working directory's project, found and locked as an interactive Neovim finds and locks it. A running Neovim shows a change on its next sync (focus or `CursorHold`). Only results go to stdout; messages (such as the one-time import notice) go to stderr. Exit codes: 0 on success, 1 on failure (such as an unknown id), 2 on a usage error. `--clean` keeps your config out, so `setup()` is never called and the default `storage_dir` is used: with a custom `storage_dir` or `storage_file`, these commands see a different review than your Neovim does.
 
