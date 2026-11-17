@@ -200,11 +200,13 @@ function M.read(path, from, lines, seen)
 end
 
 -- The header of the log or segment at `path` (a complete first line, within
--- its first 4096 bytes, that is a header, of any version), or nil: also when
--- the file can't be read
+-- its first 4096 bytes, that is a header, of any version), or nil when it has
+-- none. A file that can't be read is not one without a header: nil, the
+-- read's error and its libuv error name (file.read)
 function M.read_header(path)
-  local snap = file.read(path, 0, 4096)
-  return snap and M.header_of(snap.data) or nil
+  local snap, err, code = file.read(path, 0, 4096)
+  if not snap then return nil, err, code end
+  return M.header_of(snap.data)
 end
 
 -- Whether `data` (a log's bytes) starts with a header this version reads

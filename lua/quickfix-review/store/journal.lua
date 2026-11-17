@@ -132,7 +132,8 @@ function M.inspect(events)
   for i, n in ipairs(segs) do
     local path = segment.path(events, n)
     if n ~= i then return nil, string.format('%s is missing (the journal has a gap)', segment.path(events, i)) end
-    local h = log.read_header(path)
+    local h, rerr = log.read_header(path)
+    if rerr then return nil, rerr end
     if h and log.too_new(h) then
       return nil, string.format('%s was written by a newer version of quickfix-review (format v%s, this'
         .. ' version reads up to v%d); upgrade the plugin to read or change it', path, tostring(h.v), log.VERSION)
@@ -294,7 +295,10 @@ function M.read_tail(loc)
   while has_next do
     -- The segment read to its end is sealed: its hash, for checkpoints
     synced.sealed[synced.seg] = hash_read(synced.path, synced.ino, synced.offset)
-    local h = log.read_header(next_path)
+    local h, herr, hcode = log.read_header(next_path)
+    -- Gone since its stat: load again, as for any file that vanished
+    if herr and hcode == 'ENOENT' then return true, nil, changed, true end
+    if herr then return false, herr, changed, false end
     -- Created complete (see segment.create): no header is another journal's
     if not h or h.journal_id ~= synced.journal_id then return true, nil, changed, true end
     local nst = uv.fs_stat(next_path)

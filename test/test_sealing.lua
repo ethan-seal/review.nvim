@@ -610,6 +610,32 @@ assert.run_test('a segment from a newer version is refused, not shown empty', fu
   assert.length(segs(), 1, 'no segment added')
 end)
 
+assert.run_test('a new segment that cannot be read is an error, not another journal', function()
+  reset()
+  add_at(1)
+  local store
+  qf, store = restart()
+  assert.length(store.all(), 1, 'loaded')
+  local header = vim.json.decode(vim.fn.readfile(test_helper.segment_path(1))[1])
+  header.seg = 2
+  local seg2 = test_helper.segment_path(2)
+  vim.fn.writefile({ vim.json.encode(header) }, seg2, 'b')
+  local original = uv.fs_open
+  local calls = capture_notify(function()
+    uv.fs_open = function(path, ...)
+      if path == seg2 then return nil, 'EACCES: permission denied', 'EACCES' end
+      return original(path, ...)
+    end
+    local ok, err = pcall(store.all)
+    uv.fs_open = original
+    if not ok then error(err, 0) end
+  end)
+  local errors = mentioning(calls, 'Could not read ' .. seg2)
+  assert.truthy(#errors >= 1, 'the read error is shown: ' .. vim.inspect(calls))
+  assert.length(mentioning(calls, 'another journal'), 0, 'not taken for another journal')
+  os.remove(seg2)
+end)
+
 test_helper.remove_storage()
 qf = restart({}, true)
 test_helper.cleanup_test_environment()

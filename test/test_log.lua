@@ -270,9 +270,36 @@ assert.run_test('a failed stat refuses the segment', function()
   assert.equals(result, nil, 'refused, not read as empty')
   assert.equals(err, 'Could not stat ' .. path, 'says so')
   local header = true
-  with_uv('fs_fstat', failing_fstat, function() header = log.read_header(path) end)
+  with_uv('fs_fstat', failing_fstat, function() header, err = log.read_header(path) end)
   assert.equals(header, nil, 'no header from a file that cannot be stat\'d')
+  assert.equals(err, 'Could not stat ' .. path, 'with the stat\'s error')
   os.remove(path)
+end)
+
+assert.run_test('inspect refuses a segment it cannot read with the read\'s error, not as headerless', function()
+  local journal = require('quickfix-review.store.journal')
+  local dir = vim.fn.tempname() .. '-events'
+  vim.fn.mkdir(dir, 'p')
+  local path = dir .. '/000001.jsonl'
+  write_bytes(path, HEADER .. line('a'))
+  local info, err = journal.inspect(dir)
+  assert.truthy(info, 'a readable segment: ' .. tostring(err))
+
+  with_uv('fs_fstat', failing_fstat, function() info, err = journal.inspect(dir) end)
+  assert.equals(info, nil, 'a failed stat is refused')
+  assert.equals(err, 'Could not stat ' .. path, 'says the stat failed')
+
+  with_uv('fs_read', function() return nil, 'EIO: i/o error', 'EIO' end, function()
+    info, err = journal.inspect(dir)
+  end)
+  assert.equals(info, nil, 'a failed read is refused')
+  assert.equals(err, 'Could not read ' .. path .. ': EIO: i/o error', 'says the read failed')
+
+  write_bytes(path, line('a'))
+  info, err = journal.inspect(dir)
+  assert.equals(info, nil, 'a readable segment without a header is refused')
+  assert.equals(err, path .. ' has no header line', 'says it has none')
+  vim.fn.delete(dir, 'rf')
 end)
 
 assert.run_test('a short read loses nothing', function()
