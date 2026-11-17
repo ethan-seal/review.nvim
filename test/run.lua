@@ -75,6 +75,8 @@ local default_files = {
   'test/test_qf_window.lua',
   -- Headless entry point for external tools
   'test/test_cli.lua',
+  -- Fix commits named by Review-Comment trailers
+  'test/test_fixes.lua',
 }
 
 -- scripts/test.sh passes any file arguments through QFR_TEST_FILES
