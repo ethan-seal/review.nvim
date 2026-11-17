@@ -87,6 +87,7 @@ assert.run_test('options hold the defaults before setup()', function()
   assert.matches(fresh.options.export.type_legend, '^Comment types: ISSUE', 'legend derived')
   assert.equals(fresh.options.keymaps.add_issue, '<leader>ci', 'type keymaps derived')
   assert.equals(fresh.options.keymaps.edit, '<leader>cm', 'edit keymap')
+  assert.equals(fresh.options.keymaps.approve, '<leader>cA', 'approve keymap')
   local lhs_of = {}
   for name, lhs in pairs(fresh.options.keymaps) do
     if lhs then
