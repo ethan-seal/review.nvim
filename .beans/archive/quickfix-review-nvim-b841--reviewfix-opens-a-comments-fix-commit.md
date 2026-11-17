@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-b841
 title: :ReviewFix opens a comment's fix commit
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-14T16:46:35Z
-updated_at: 2026-11-16T22:29:02Z
+updated_at: 2026-11-17T16:43:59Z
 parent: quickfix-review-nvim-zimx
 blocked_by:
     - quickfix-review-nvim-k62w
