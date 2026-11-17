@@ -424,19 +424,19 @@ end
 -- back: a user approve or unapprove turn (see M.reply). Approval is never
 -- stored: it is read from the turns (see is_approved), and the check here
 -- runs under the lock, on the turns as they are then. Nothing is logged
--- when there is nothing to approve (the last turn is not the agent's: no
--- answer yet, or the comment is already approved) or to take back (the
--- comment is not approved).
--- Returns: 'replied', 'no_reply' (on: the last turn is not the agent's),
--- 'unchanged' (off: not approved), 'missing' (no live comment with this
--- id), or nil if the change was refused, and then the reason (a string,
--- when one is known)
+-- when there is nothing to approve (the agent has not answered yet), when
+-- the comment is already approved, or when there is nothing to take back
+-- (the comment is not approved). Approving again after taking the approval
+-- back needs no new answer: it approves the same last answer.
+-- Returns: 'replied', 'no_reply' (on: the agent has not answered),
+-- 'unchanged' (on: already approved; off: not approved), 'missing' (no
+-- live comment with this id), or nil if the change was refused, and then
+-- the reason (a string, when one is known)
 function M.set_approve(id, on)
   if on then
     return append_turn(id, 'user', 'approve', nil, function(c)
-      local turns = record.turns(c)
-      local last = turns[#turns]
-      if not last or last.author ~= 'agent' then return 'no_reply' end
+      if record.is_approved(c) then return 'unchanged' end
+      if not record.last_agent_text(c) then return 'no_reply' end
       return nil
     end)
   end

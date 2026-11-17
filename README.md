@@ -248,7 +248,7 @@ A comment holds a conversation: every answer an agent gives (see `respond` in [U
 
 The last two end `: <text>` when the turn has text. The quickfix row shows only the first line of the newest answer, as ` | Response: <first line>`.
 
-`:ReviewApprove` (`<leader>cA`) approves the agent's last answer to the comment at the cursor, or takes the approval back when the comment is approved. A comment is approved exactly while its last turn is your approval, so a new answer ends it. There is nothing to approve until the agent has answered. An approved comment gets:
+`:ReviewApprove` (`<leader>cA`) approves the agent's last answer to the comment at the cursor, or takes the approval back when the comment is approved. A comment is approved exactly while its last turn is your approval, so a new answer ends it. There is nothing to approve until the agent has answered; once it has, you can take the approval back and approve again without a new answer. An approved comment gets:
 
 - `[approved] ` in front of its quickfix row (after `[outdated] `, if it is outdated too)
 - ` (approved)` after its location in the export (after ` (outdated)`)

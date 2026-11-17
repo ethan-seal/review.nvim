@@ -1613,7 +1613,7 @@ assert.run_test('approve cycle: any turn after a user approve ends the approval'
   assert.equals(approved(), false, 'an answer is not an approval')
   assert.equals(store.set_approve(id, true), 'replied', 'approve')
   assert.equals(approved(), true, 'approved')
-  assert.equals(store.set_approve(id, true), 'no_reply', 'approving an approved comment')
+  assert.equals(store.set_approve(id, true), 'unchanged', 'approving an approved comment')
   assert.equals(#replies(), n + 2, 'which writes nothing')
   assert.equals(store.respond(id, 'Fixed another way'), 'responded', 'respond again')
   assert.equals(approved(), false, 'a later answer ends the approval')
@@ -1624,21 +1624,24 @@ assert.run_test('approve cycle: any turn after a user approve ends the approval'
   assert.equals(store.set_approve(id, false), 'replied', 'unapprove')
   assert.equals(approved(), false, 'not approved')
   assert.equals(store.set_approve(id, false), 'unchanged', 'unapproving twice')
-  assert.equals(store.set_approve(id, true), 'no_reply', 'the last turn is the user\'s: nothing to approve')
+  assert.equals(store.set_approve(id, true), 'replied', 'approving again after taking it back needs no new answer')
+  assert.equals(approved(), true, 'approved once more')
 
   local evs = vim.list_slice(replies(), n + 1)
   local got = vim.tbl_map(function(ev)
     assert.equals(ev.id, id, 'the event names the comment')
     return ev.author .. ':' .. ev.kind
   end, evs)
-  assert.equals(table.concat(got, ' '), 'agent:reply user:approve agent:reply user:approve user:unapprove',
+  assert.equals(table.concat(got, ' '),
+    'agent:reply user:approve agent:reply user:approve user:unapprove user:approve',
     'the journal holds every one of these events, in order')
   assert.equals(turn_list(store.get(id)),
-    'agent:reply:Will fix user:approve:nil agent:reply:Fixed another way user:approve:nil user:unapprove:nil',
+    'agent:reply:Will fix user:approve:nil agent:reply:Fixed another way user:approve:nil user:unapprove:nil'
+      .. ' user:approve:nil',
     'and the comment every turn')
   for _, c in ipairs(store.all()) do assert.equals(c.approved, nil, 'no approved field on a record') end
   assert.equals(store.reload(), true, 'journal replays')
-  assert.equals(approved(), false, 'the same after a full replay')
+  assert.equals(approved(), true, 'the same after a full replay')
 end)
 
 assert.run_test('approve: no agent turn returns no_reply and writes nothing', function()
