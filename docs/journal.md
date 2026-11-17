@@ -98,6 +98,19 @@ position.
   `from_root` already recorded is a no-op. Versions from before rebase events
   skip it as an unknown op, and show those comments at the old path. The
   state shape change bumped `STATE_VERSION` to 2.
+- **Reply events.** `{"op":"reply","id":"<comment id>","author":"agent",
+  "kind":"reply","text":"…"}` appends one turn to a live comment's
+  conversation. `author` is `user` or `agent`. `kind` is `reply` (`text` a
+  non-empty string) or, for a user only, `approve` or `unapprove` (`text`
+  optional). The reducer stores the turn in the record's `replies` field, a
+  list of `{ eid, ts, author, kind, text }` in event order, where `eid` and
+  `ts` are the reply event's own. `replies` only grows: no event edits or
+  removes a turn, and a reply to an unknown or deleted id is ignored. Whether
+  a comment is approved is never stored: it is approved exactly when its last
+  turn is a user's `approve`. An answer is no longer an `update` setting
+  `response`; a record written before reply events may still carry
+  `response`, which is read as an agent turn before those in `replies` and
+  never written. The `replies` field bumped `STATE_VERSION` to 4.
 - **No checkpoint events in segments.** Checkpoints are only files, loaded
   via `reduce.load_state`.
 - **Append** takes the lock, appends to the highest-numbered segment, fsyncs

@@ -199,7 +199,7 @@ assert.run_test('view_comment shows a body and response containing newlines', fu
     local set = {}
     for _, l in ipairs(lines) do set[l] = true end
     assert.truthy(set['second'], 'second body line on its own line')
-    assert.truthy(set['Response: r1'], 'first response line')
+    assert.truthy(set['Agent: r1'], 'first response line')
     assert.truthy(set['r2'], 'second response line on its own line')
     -- The quickfix row shows only the body's first line
     qf.show_list()

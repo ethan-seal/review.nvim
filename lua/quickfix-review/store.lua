@@ -58,7 +58,7 @@ function M.is_approved(c)
   return record.is_approved(c)
 end
 
--- One turn as display text, or nil for one not displayed (see record.turn_line)
+-- One turn as display text (see record.turn_line)
 function M.turn_line(t)
   return record.turn_line(t)
 end

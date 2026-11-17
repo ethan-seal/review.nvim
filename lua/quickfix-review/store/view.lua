@@ -34,8 +34,9 @@ end
 
 -- The quickfix row for a comment, whose pos is `p` (from track.positions;
 -- nil when it has none): its headline, with " | Response: reply" when it has
--- one. The row carries only the comment's id in user_data; the context stays
--- in the store.
+-- one, after "[approved] " when it is approved and, before that, "[outdated] "
+-- when it is outdated. The row carries only the comment's id in user_data;
+-- the context stays in the store.
 local function view_item(c, p)
   -- As record.range and record.is_outdated read a pos
   local r = p or c.anchor or c
@@ -47,6 +48,8 @@ local function view_item(c, p)
   if reply then
     text = text .. ' | Response: ' .. reply:match('^[^\n]*')
   end
+  -- record, not the store: the store requires this module
+  if record.is_approved(c) then text = '[approved] ' .. text end
   if p ~= nil and p.state == 'outdated' then text = '[outdated] ' .. text end
   return {
     filename = c.filename,

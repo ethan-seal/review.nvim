@@ -1439,6 +1439,22 @@ assert.run_test('history of one comment shows add, update, delete in order', fun
   qf.clear_review()
 end)
 
+assert.run_test('history shows a reply as its author and kind, with its text cut short', function()
+  local rows = require('quickfix-review.history').rows({
+    { op = 'add', comment = { id = 'x', kind = 'note', filename = '/f', lnum = 1 }, ts = 0 },
+    { op = 'reply', id = 'x', author = 'agent', kind = 'reply', text = 'renamed it', ts = 0 },
+    { op = 'reply', id = 'x', author = 'user', kind = 'approve', ts = 0 },
+    { op = 'reply', id = 'x', author = 'user', kind = 'reply', text = string.rep('long ', 10) .. '\nnext', ts = 0 },
+  }, 'x')
+  assert.length(rows, 4, 'a row per event')
+  assert.equals(rows[2].op, 'reply', 'the op')
+  assert.truthy(vim.endswith(rows[2].text, '  agent reply: renamed it'), 'agent reply: ' .. rows[2].text)
+  assert.truthy(vim.endswith(rows[3].text, '  user approve'), 'textless approve: ' .. rows[3].text)
+  assert.truthy(vim.endswith(rows[4].text, '  user reply: ' .. string.rep('long ', 5) .. 'lo...'),
+    'a long text cut to 30 bytes: ' .. rows[4].text)
+  assert.falsy(rows[1].text:find('reply', 1, true), 'nothing added to another op: ' .. rows[1].text)
+end)
+
 assert.run_test('history without an id is the last 50 events', function()
   local events = {}
   for i = 1, 60 do
@@ -1601,7 +1617,7 @@ local function float_lines()
   return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(open[1]), 0, -1, false)
 end
 
-assert.run_test('views show each agent turn as a Response and nothing for a user turn', function()
+assert.run_test('the float and the markdown export show every turn, in order', function()
   reset()
   vim.cmd('edit ' .. test_file)
   vim.fn.cursor(2, 1)
@@ -1609,31 +1625,39 @@ assert.run_test('views show each agent turn as a Response and nothing for a user
   local store = require('quickfix-review.store')
   local id = qf.comments()[1].id
   assert.equals(store.reply(id, 'agent', 'reply', 'first answer'), 'replied', 'agent reply')
+  assert.equals(store.reply(id, 'user', 'reply', 'why not both'), 'replied', 'user reply')
   assert.equals(store.reply(id, 'user', 'approve', 'looks right'), 'replied', 'user approve')
-  assert.equals(store.reply(id, 'agent', 'reply', 'second answer\nits second line'), 'replied', 'agent reply')
+  assert.equals(store.reply(id, 'user', 'unapprove'), 'replied', 'user unapprove')
+  local want = { 'Agent: first answer', 'You: why not both', 'You: approved: looks right', 'You: approval withdrawn' }
 
   local ok, err = pcall(function()
     vim.fn.cursor(2, 1)
     qf.view_comment()
     local lines = float_lines()
-    local responses = vim.tbl_filter(function(l) return vim.startswith(l, 'Response: ') end, lines)
-    assert.equals(table.concat(responses, '|'), 'Response: first answer|Response: second answer',
-      'two Response: lines, in order: ' .. vim.inspect(lines))
-    assert.falsy(table.concat(lines, '\n'):find('looks right', 1, true), 'nothing for the user turn')
-    assert.falsy(table.concat(lines, '\n'):find('\n\n\n', 1, true), 'no blank line left for the user turn')
+    local turns = vim.tbl_filter(function(l)
+      return vim.startswith(l, 'Agent: ') or vim.startswith(l, 'You: ')
+    end, lines)
+    assert.equals(table.concat(turns, '|'), table.concat(want, '|'),
+      'the four turn lines, in order: ' .. vim.inspect(lines))
+    assert.falsy(table.concat(lines, '\n'):find('Response:', 1, true), 'no Response: label')
+    assert.falsy(table.concat(lines, '\n'):find('\n\n\n', 1, true), 'one blank line between turns')
   end)
   vim.api.nvim_exec_autocmds('CursorMoved', {})
   if not ok then error(err, 0) end
 
   local md = export_markdown()
-  local _, parts = md:gsub(' | Response: ', '')
-  assert.equals(parts, 2, 'two | Response: parts in the markdown: ' .. md)
-  assert.truthy(md:find(' | Response: first answer | Response: second answer', 1, true), 'in order: ' .. md)
-  assert.falsy(md:find('looks right', 1, true), 'nothing for the user turn in the markdown')
+  assert.truthy(md:find(' | ' .. table.concat(want, ' | ') .. '\n', 1, true), 'four | parts, in order: ' .. md)
+  assert.falsy(md:find('Response:', 1, true), 'no Response: label in the markdown: ' .. md)
 
+  -- A textless approve, then a later answer: the quickfix row shows the
+  -- newest agent text only
+  assert.equals(store.reply(id, 'agent', 'reply', 'second answer\nits second line'), 'replied', 'agent reply')
+  assert.equals(store.reply(id, 'user', 'approve'), 'replied', 'textless approve')
+  assert.truthy(export_markdown():find(' | You: approved\n', 1, true), 'a textless approve ends at approved')
+  assert.equals(store.reply(id, 'agent', 'reply', 'third answer\nits second line'), 'replied', 'agent reply')
   qf.show_list()
   local text = vim.fn.getqflist()[1].text
-  assert.truthy(text:find('Response: second answer', 1, true), 'the quickfix row shows the second answer: ' .. text)
+  assert.truthy(text:find(' | Response: third answer', 1, true), 'the quickfix row shows the newest answer: ' .. text)
   assert.falsy(text:find('first answer', 1, true), 'not the first: ' .. text)
   assert.falsy(text:find('its second line', 1, true), 'only its first line: ' .. text)
   assert.falsy(text:find('looks right', 1, true), 'nothing for the user turn: ' .. text)

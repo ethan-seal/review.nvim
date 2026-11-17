@@ -7,6 +7,7 @@
 :ReviewAddQuestion	quickfix-review.txt	/*:ReviewAddQuestion*
 :ReviewAddSuggestion	quickfix-review.txt	/*:ReviewAddSuggestion*
 :ReviewAdopt	quickfix-review.txt	/*:ReviewAdopt*
+:ReviewApprove	quickfix-review.txt	/*:ReviewApprove*
 :ReviewClear	quickfix-review.txt	/*:ReviewClear*
 :ReviewDelete	quickfix-review.txt	/*:ReviewDelete*
 :ReviewEdit	quickfix-review.txt	/*:ReviewEdit*
@@ -28,6 +29,7 @@ quickfix-review-contents	quickfix-review.txt	/*quickfix-review-contents*
 quickfix-review-disable-keymaps	quickfix-review.txt	/*quickfix-review-disable-keymaps*
 quickfix-review-export	quickfix-review.txt	/*quickfix-review-export*
 quickfix-review-functions	quickfix-review.txt	/*quickfix-review-functions*
+quickfix-review-in-repo	quickfix-review.txt	/*quickfix-review-in-repo*
 quickfix-review-installation	quickfix-review.txt	/*quickfix-review-installation*
 quickfix-review-introduction	quickfix-review.txt	/*quickfix-review-introduction*
 quickfix-review-keymaps	quickfix-review.txt	/*quickfix-review-keymaps*
@@ -35,6 +37,7 @@ quickfix-review-log	quickfix-review.txt	/*quickfix-review-log*
 quickfix-review-migration	quickfix-review.txt	/*quickfix-review-migration*
 quickfix-review-outdated	quickfix-review.txt	/*quickfix-review-outdated*
 quickfix-review-relative-paths	quickfix-review.txt	/*quickfix-review-relative-paths*
+quickfix-review-replies	quickfix-review.txt	/*quickfix-review-replies*
 quickfix-review-segments	quickfix-review.txt	/*quickfix-review-segments*
 quickfix-review-signs	quickfix-review.txt	/*quickfix-review-signs*
 quickfix-review-snapshots	quickfix-review.txt	/*quickfix-review-snapshots*

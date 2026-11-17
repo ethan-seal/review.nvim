@@ -104,6 +104,13 @@ local function changes(ev)
   return table.concat(out, ', ')
 end
 
+-- A reply event as "<author> <kind>", plus ": <short text>" when it has text
+local function reply_text(ev)
+  local s = tostring(ev.author) .. ' ' .. tostring(ev.kind)
+  if type(ev.text) == 'string' then s = s .. ': ' .. short(ev.text, 30) end
+  return s
+end
+
 -- The rows for `events` (in log order): every event about comment `id`, or,
 -- without an id, the last `limit` (default M.LIMIT) events. Each row is
 -- { ts, op, id, kind, where, changes, text }, `text` being the line shown.
@@ -129,7 +136,7 @@ function M.rows(events, id, limit, resolve)
           ts = ev.ts, op = tostring(ev.op), id = subject_id,
           kind = type(r) == 'table' and r.kind or nil,
           where = r and where(r, resolve) or (#recs > 1 and (#recs .. ' comments') or '?'),
-          changes = ev.op == 'update' and changes(ev) or '',
+          changes = ev.op == 'update' and changes(ev) or ev.op == 'reply' and reply_text(ev) or '',
         }
         local time = type(ev.ts) == 'number' and os.date('%Y-%m-%d %H:%M:%S', math.floor(ev.ts / 1000)) or '?'
         row.text = string.format('%s  %-7s %-10s %s%s%s', time, row.op,

@@ -330,7 +330,7 @@ assert.run_test('export indents a multi-line body under its list item', function
   assert.equals(lines[3], '1. **[NOTE]** `/tmp/x.lua:1` - first', 'item line')
   assert.equals(lines[4], '   second', 'continuation indented')
   assert.equals(lines[5], '', 'blank line kept blank')
-  assert.equals(lines[6], '   third | Response: r1', 'later line indented')
+  assert.equals(lines[6], '   third | Agent: r1', 'later line indented')
   assert.equals(lines[7], '   r2', 'response continuation indented')
   assert.length(lines, 7, 'nothing else')
 end)

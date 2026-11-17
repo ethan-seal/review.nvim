@@ -96,7 +96,8 @@ local V1 = string.format(table.concat({
 }), abs, abs, abs, abs)
 
 -- What the plugin exported for V1 before the schema change (generated with
--- the version 1 code, not written by hand)
+-- the version 1 code, not written by hand, except the label of the agent's
+-- answer, which that code wrote as "Response:" and is "Agent:" now)
 local GOLDEN = table.concat({
   '# Review',
   'Types: ISSUE',
@@ -108,7 +109,7 @@ local GOLDEN = table.concat({
   '   -old line',
   '   +new line',
   '   ```',
-  '2. **[SUGGESTION]** `test_file.txt:3-5` - extract this | Response: done in abc123',
+  '2. **[SUGGESTION]** `test_file.txt:3-5` - extract this | Agent: done in abc123',
   '',
   '   ```diff',
   '      3  line 3',
@@ -398,7 +399,7 @@ assert.run_test('view_comment shows the response on its own line', function()
     local lines = float_lines(3)
     assert.equals(lines[1], '[SUGGESTION:L3-5] extract this', 'headline without the response')
     assert.equals(lines[2], '', 'blank separator')
-    assert.equals(lines[3], 'Response: done in abc123', 'response line')
+    assert.equals(lines[3], 'Agent: done in abc123', 'response line')
   end)
 end)
 
@@ -407,7 +408,7 @@ assert.run_test('view_comment shows no response line for a comment without one',
     qf = restart(path)
     local lines = float_lines(2)
     assert.equals(lines[1], '[ISSUE] off by one', 'headline')
-    assert.falsy(table.concat(lines, '\n'):find('Response:', 1, true), 'no response line')
+    assert.falsy(table.concat(lines, '\n'):find('Agent:', 1, true), 'no response line')
     assert.length(lines, 1, 'the headline alone')
   end)
 end)
@@ -432,7 +433,7 @@ assert.run_test('a legacy text field in a v2 record is merged and dropped', func
     local on_disk = logged(path)
     assert.equals(on_disk[1].text, nil, 'text dropped from the logged record')
     assert.equals(on_disk[1].response, 'fixed', 'response logged')
-    assert.truthy(export(list):find(' | Response: fixed', 1, true), 'export shows the response')
+    assert.truthy(export(list):find(' | Agent: fixed', 1, true), 'export shows the response')
     assert.equals(read_bytes(path .. '.pre-log.bak'), json, 'original kept as it was')
 
     local bytes = read_bytes(test_helper.segment_path(1, path))

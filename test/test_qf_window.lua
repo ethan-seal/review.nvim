@@ -268,6 +268,44 @@ assert.run_test('review rows carry the comment id; export keeps the context', fu
   close_lists()
 end)
 
+assert.run_test('an approved comment is marked in the quickfix row and the markdown line reference', function()
+  add_two_comments()
+  local store = require('quickfix-review.store')
+  local config = require('quickfix-review.config')
+  local export = require('quickfix-review.export')
+  local id = qf.comments()[1].id
+  assert.equals(store.respond(id, 'renamed it'), 'responded', 'answered')
+
+  -- The row and the markdown item of the comment on line 1
+  local function shown()
+    qf.show_list()
+    local row = vim.fn.getqflist()[1].text
+    close_lists()
+    local md = export.to_markdown(qf.comments(), config.options)
+    return row, md:match('[^\n]*test_file%.txt:1[^\n]*')
+  end
+
+  local row, item = shown()
+  assert.truthy(vim.startswith(row, '[NOTE] '), 'no mark before approval: ' .. row)
+  assert.falsy(item:find('(approved)', 1, true), 'no mark before approval: ' .. item)
+
+  assert.equals(store.set_approve(id, true), 'replied', 'approved')
+  row, item = shown()
+  assert.truthy(vim.startswith(row, '[approved] [NOTE] '), 'row starts [approved]: ' .. row)
+  assert.truthy(row:find(' | Response: renamed it', 1, true), 'the response stays: ' .. row)
+  assert.truthy(item:find('test_file.txt:1 (approved)`', 1, true), 'line reference ends (approved): ' .. item)
+  qf.show_list()
+  local other = vim.fn.getqflist()[2].text
+  close_lists()
+  assert.truthy(vim.startswith(other, '[ISSUE] '), 'the other comment has no mark: ' .. other)
+
+  assert.equals(store.set_approve(id, false), 'replied', 'approval withdrawn')
+  row, item = shown()
+  assert.truthy(vim.startswith(row, '[NOTE] '), 'no mark after it is withdrawn: ' .. row)
+  assert.falsy(item:find('(approved)', 1, true), 'no mark after it is withdrawn: ' .. item)
+  qf.clear_review()
+end)
+
 assert.run_test('show_list maps dd when the quickfix window already shows another list', function()
   add_two_comments()
   -- Push enough lists that the review view falls off the quickfix stack

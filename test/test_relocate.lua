@@ -415,6 +415,16 @@ assert.run_test('a commented line changed on disk: outdated everywhere', functio
   local md = export.to_markdown(qf.comments(), qf.config.options)
   assert.truthy(md:find('test_file.txt:5 (outdated)', 1, true), 'export marks it: ' .. md)
   assert.equals(log_size(), logged, 'nothing logged')
+
+  -- Approved as well: the outdated mark comes first
+  assert.equals(store.respond(c.id, 'fixed'), 'responded', 'answered')
+  assert.equals(store.set_approve(c.id, true), 'replied', 'approved')
+  qf.show_list()
+  row = vim.fn.getqflist()[1]
+  vim.fn.setqflist({}, 'f')
+  assert.truthy(vim.startswith(row.text, '[outdated] [approved] [ISSUE] '), 'outdated first in the row: ' .. row.text)
+  md = export.to_markdown(qf.comments(), qf.config.options)
+  assert.truthy(md:find('test_file.txt:5 (outdated) (approved)`', 1, true), 'outdated first in the export: ' .. md)
 end)
 
 assert.run_test('a diff buffer holding the snapshot shows the comment as current in the float', function()

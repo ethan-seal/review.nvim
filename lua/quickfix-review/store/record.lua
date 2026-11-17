@@ -308,11 +308,17 @@ function M.is_approved(c)
   return last ~= nil and last.author == 'user' and last.kind == 'approve'
 end
 
--- One turn as display text, or nil for a turn that is not displayed (a
--- user's); the reader puts its own separator before it
+-- One turn as display text; the reader puts its own separator before it.
+-- "Agent: <text>" or "You: <text>" for a reply; "You: approved" or "You:
+-- approval withdrawn" for a user's approve or unapprove, ending ": <text>"
+-- when the turn has text.
 function M.turn_line(t)
-  if t.author ~= 'agent' then return nil end
-  return 'Response: ' .. t.text
+  local who = t.author == 'agent' and 'Agent' or 'You'
+  if t.kind == 'approve' or t.kind == 'unapprove' then
+    local line = who .. (t.kind == 'approve' and ': approved' or ': approval withdrawn')
+    return t.text and (line .. ': ' .. t.text) or line
+  end
+  return who .. ': ' .. (t.text or '')
 end
 
 return M

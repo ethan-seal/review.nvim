@@ -119,6 +119,7 @@ options are optional; defaults are shown below.
         delete_comment = '<leader>cd',
         view = '<leader>cv',
         edit = '<leader>cm',
+        approve = '<leader>cA',  -- |:ReviewApprove|
         export = '<leader>ce',
         clear = '<leader>cc',
         summary = '<leader>cS',
@@ -483,6 +484,26 @@ Landing on a review entry with `:cnext`, `:cprev`, `:cc`, `:cfirst` or
 `:clast` shows its comment float (set `auto_show = false` to turn this off).
 Other quickfix lists, and the |:ReviewTrash| list, never show it.
 
+Replies and approval:~
+                                                      *quickfix-review-replies*
+A comment holds a conversation: every answer an agent gives and every
+reply or approval of yours is kept as a turn, in order. The comment float
+(|:ReviewView|) and the markdown export show one line per turn, after the
+comment's text (the export joins them to it with ` | `):
+- `Agent: <text>` for an agent's answer
+- `You: <text>` for a reply of yours
+- `You: approved` when you approved the agent's last answer
+- `You: approval withdrawn` when you took the approval back
+The last two end `: <text>` when the turn has text. The quickfix row shows
+only the first line of the newest answer, as ` | Response: <first line>`.
+
+|:ReviewApprove| (`<leader>cA`) approves the agent's last answer, or takes
+the approval back. A comment is approved exactly while its last turn is
+your approval, so a new answer ends it. An approved comment is shown with:
+- `[approved] ` in front of its quickfix row (after `[outdated] `, if it
+  is outdated too)
+- ` (approved)` after its location in the export (after ` (outdated)`)
+
 Deleting comments:~
 
 Use `<leader>cd` to delete the comment at the current line; when several
@@ -575,6 +596,18 @@ press `dd` to delete the comment under cursor.
                         with the old and new values; it is not undone by
                         |:ReviewRestore|.
 
+                                                          *:ReviewApprove*
+:ReviewApprove          Approve the agent's last answer to the comment at
+                        the current line, or take the approval back when
+                        the comment is approved. If several comments cover
+                        the line, you pick one first; each is listed with
+                        its state (approved, awaiting approval, no reply).
+                        There is nothing to approve until the agent has
+                        answered, or once the comment is approved. Each
+                        change is one `reply` event (a user `approve` or
+                        `unapprove` turn), shown by |:ReviewHistory|. See
+                        |quickfix-review-replies|.
+
                                                            *:ReviewExport*
 :ReviewExport           Export all comments to markdown format.
                         Copies to clipboard and optionally writes to file.
@@ -630,8 +663,10 @@ press `dd` to delete the comment under cursor.
 :ReviewHistory [id]     Show the logged events of comment {id} in order
                         (completes over live and deleted ids), or, without
                         an id, the last 50 events of the review: time,
-                        op, kind, file:line, and for an update the fields
-                        it changed.
+                        op, kind, file:line, for an update the fields
+                        it changed, and for a reply its author and kind
+                        (such as `agent reply` or `user approve`), plus
+                        its text, cut short, when it has one.
 
                                                          *:ReviewReanchor*
 :ReviewReanchor         Accept where the outdated comment at the cursor is
@@ -681,6 +716,8 @@ Default keymaps (normal and visual mode where applicable):
                   selection
   `<leader>cv`    View comment at cursor
   `<leader>cm`    Edit comment at cursor (text and type) in a float
+  `<leader>cA`    Approve or unapprove the comment at cursor
+                  (|:ReviewApprove|)
   `<leader>ce`    Export review to markdown
   `<leader>cc`    Clear all comments
   `<leader>cS`    Show review summary
@@ -762,12 +799,19 @@ require('quickfix-review').load_review()             *quickfix-review.load_revie
 
 require('quickfix-review').comments()                 *quickfix-review.comments()*
     All review comments, in creation order, as copies. Each is a
-    record `{ id, filename, kind, body, response, lnum, end_lnum, context,
-    anchor, pos, created_at }`: `filename` is absolute (a repo-relative
-    path in the journal is resolved against the project root, see
-    |quickfix-review-relative-paths|), `kind` is the lowercase comment type, `body`
-    the text without any `[KIND]` prefix, and `response` and `context` (the
-    captured commit and snippet) may be nil. `anchor` is
+    record `{ id, filename, kind, body, response, replies, lnum, end_lnum,
+    context, anchor, pos, created_at }`: `filename` is absolute (a
+    repo-relative path in the journal is resolved against the project root,
+    see |quickfix-review-relative-paths|), `kind` is the lowercase comment
+    type, `body` the text without any `[KIND]` prefix, and `response`,
+    `replies` and `context` (the captured commit and snippet) may be nil.
+    `replies` is the comment's conversation (see
+    |quickfix-review-replies|), oldest turn first, each
+    `{ eid, ts, author, kind, text }`: `author` is `'user'` or `'agent'`,
+    `kind` `'reply'`, `'approve'` or `'unapprove'`, and `text` may be nil
+    for the last two. A new answer is a turn in `replies`, not `response`:
+    `response` is only the answer of a record written before turns were
+    kept, and is never written now. `anchor` is
     `{ sha, lnum, end_lnum, lines, before, after }`, written when the
     comment was made and rewritten when its file is saved while it is
     current or shifted, or by |:ReviewReanchor|: `sha` names a snapshot of the commented buffer (as the

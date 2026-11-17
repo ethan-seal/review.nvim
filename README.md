@@ -149,6 +149,7 @@ require('quickfix-review').setup({
     delete_comment = '<leader>cd',  -- Delete the comment at cursor (pick one when several), or all in the selection
     view = '<leader>cv',
     edit = '<leader>cm',  -- Edit the text and type of the comment at cursor (or on the quickfix row) in a float
+    approve = '<leader>cA',  -- Approve or unapprove the comment at cursor (:ReviewApprove)
     export = '<leader>ce',
     clear = '<leader>cc',
     summary = '<leader>cS',
@@ -226,6 +227,24 @@ nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear
 - `clear` removes every comment, as `:ReviewClear` does.
 
 The review is the one for the working directory's project, found and locked as an interactive Neovim finds and locks it. A running Neovim shows a change on its next sync (focus or `CursorHold`). Only results go to stdout; messages (such as the one-time import notice) go to stderr. Exit codes: 0 on success, 1 on failure (such as an unknown id), 2 on a usage error. `--clean` keeps your config out, so `setup()` is never called and the default `storage_dir` is used: with a custom `storage_dir` or `storage_file`, these commands see a different review than your Neovim does.
+
+### Replies and approval
+
+A comment holds a conversation: every answer an agent gives (see `respond` above) and every reply or approval of yours is kept as a turn, in order. The comment float (`:ReviewView`) and the markdown export show one line per turn, after the comment's text (the export joins them to it with ` | `):
+
+- `Agent: <text>` for an agent's answer
+- `You: <text>` for a reply of yours
+- `You: approved` when you approved the agent's last answer
+- `You: approval withdrawn` when you took the approval back
+
+The last two end `: <text>` when the turn has text. The quickfix row shows only the first line of the newest answer, as ` | Response: <first line>`.
+
+`:ReviewApprove` (`<leader>cA`) approves the agent's last answer to the comment at the cursor, or takes the approval back when the comment is approved. A comment is approved exactly while its last turn is your approval, so a new answer ends it. There is nothing to approve until the agent has answered. An approved comment gets:
+
+- `[approved] ` in front of its quickfix row (after `[outdated] `, if it is outdated too)
+- ` (approved)` after its location in the export (after ` (outdated)`)
+
+`:ReviewHistory` shows each turn as a `reply` row ending `<author> <kind>` (such as `agent reply` or `user approve`), plus `: <text>` (cut short) when it has text.
 
 ### When the code changes
 
@@ -314,6 +333,7 @@ A pattern that doesn't accept those four values falls back to the default with a
 | `:[range]ReviewDelete` | Delete the comment at the cursor (you pick one when several cover the line), or all comments overlapping the range |
 | `:ReviewView` | View comment at cursor |
 | `:ReviewEdit` | Edit the text and type of the comment at cursor, or of the row under the cursor in the review's quickfix window, in a float: `<CR>` or `:w` saves, `q` cancels, `+`/`-` (the cycle keys) change the type; the change shows in `:ReviewHistory` |
+| `:ReviewApprove` | Approve the agent's last answer to the comment at cursor, or take the approval back when it is approved (you pick one when several cover the line) |
 | `:ReviewExport` | Export to markdown and clipboard |
 | `:ReviewClear` | Clear all comments (asks first; `:ReviewClear!` doesn't) |
 | `:ReviewTrash` | List deleted and cleared comments, newest first, in a quickfix list titled "Review trash" |
