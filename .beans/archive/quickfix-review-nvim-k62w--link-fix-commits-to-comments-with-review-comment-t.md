@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-k62w
 title: Move the git runner into utils.git and find fix commits by Review-Comment trailers
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-14T02:06:13Z
-updated_at: 2026-11-16T22:29:02Z
+updated_at: 2026-11-17T02:39:38Z
 parent: quickfix-review-nvim-zimx
 ---
 
