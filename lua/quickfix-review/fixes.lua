@@ -20,8 +20,9 @@ local store = require('quickfix-review.store')
 local utils = require('quickfix-review.utils')
 
 -- sha, subject and the Review-Comment trailer values (joined by commas),
--- one commit per line
-local FORMAT = '--format=%H%x1f%s%x1f%(trailers:key=Review-Comment,valueonly,separator=%x2C)%x1e'
+-- one commit per line. unfold joins a value wrapped onto continuation lines,
+-- whose newline would otherwise split the record across two lines.
+local FORMAT = '--format=%H%x1f%s%x1f%(trailers:key=Review-Comment,valueonly,unfold,separator=%x2C)%x1e'
 
 -- The ids a Review-Comment trailer value names: pieces separated by commas
 -- and/or whitespace, empty ones dropped

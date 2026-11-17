@@ -110,6 +110,13 @@ fixes_test('ids separated by mixed commas and whitespace', function(repo)
   finds_one(C, sha, { A, B, C }, 'Fix mixed')
 end)
 
+fixes_test('a trailer value wrapped onto a continuation line', function(repo)
+  local sha = commit(repo, 'Fix wrapped\n\nReview-Comment: ' .. A .. ',\n  ' .. B .. '\nReview-Comment: ' .. C)
+  finds_one(A, sha, { A, B, C }, 'Fix wrapped')
+  finds_one(B, sha, { A, B, C }, 'Fix wrapped')
+  finds_one(C, sha, { A, B, C }, 'Fix wrapped')
+end)
+
 fixes_test('a lowercase review-comment key', function(repo)
   local sha = commit(repo, 'Fix lower\n\nreview-comment: ' .. A)
   finds_one(A, sha, { A }, 'Fix lower')
