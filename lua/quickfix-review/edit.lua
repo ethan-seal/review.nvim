@@ -7,6 +7,7 @@ local utils = require('quickfix-review.utils')
 local store = require('quickfix-review.store')
 local context = require('quickfix-review.context')
 local jump = require('quickfix-review.jump')
+local fixes = require('quickfix-review.fixes')
 
 -- State for comment type cycling
 local cycle_state = {
@@ -730,6 +731,70 @@ function M.approve()
       vim.notify('no reply to approve')
     else
       vim.notify('quickfix-review: the approval was not changed', vim.log.levels.WARN)
+    end
+  end)
+end
+
+local FIX_PREFIX = 'quickfix-review://fix/'
+
+-- Open the commit `sha` as `git show --stat --patch` output in a read-only
+-- scratch buffer in a split, named FIX_PREFIX .. its first 7 characters.
+-- A commit already shown in a window is focused instead. When git show
+-- fails, warns and opens nothing.
+local function open_fix(sha)
+  local short = sha:sub(1, 7)
+  local name = FIX_PREFIX .. short
+  -- By exact name: bufnr() would also take a unique partial match
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_get_name(b) == name then
+      local win = vim.fn.bufwinid(b)
+      if win ~= -1 then
+        vim.api.nvim_set_current_win(win)
+        return
+      end
+      vim.api.nvim_buf_delete(b, { force = true })
+      break
+    end
+  end
+
+  local root = store.root()
+  local lines = root and utils.git(root, { 'show', '--stat', '--patch', sha })
+  if not lines then
+    vim.notify('quickfix-review: could not show ' .. short .. ': git show failed', vim.log.levels.WARN)
+    return
+  end
+
+  vim.cmd('split')
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = 'wipe'
+  vim.bo[buf].buftype = 'nofile'
+  vim.api.nvim_buf_set_name(buf, name)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].filetype = 'git'
+  vim.bo[buf].modifiable = false
+  vim.api.nvim_win_set_buf(0, buf)
+end
+
+-- Open the fix commit of the comment covering the cursor line (a choice is
+-- offered when several cover it): the commit whose Review-Comment trailer
+-- names it, from a day before the comment was made on. Several commits are
+-- offered newest first. Fixes are looked up only here, never on a redraw.
+function M.fix()
+  pick_at_cursor({ prompt = 'Fix for which comment?' }, function(comment)
+    local list, err = fixes.commits(comment.id, { since = comment.created_at - 86400 })
+    if not list then
+      vim.notify('quickfix-review: could not look up fixes: ' .. err, vim.log.levels.WARN)
+    elseif #list == 0 then
+      vim.notify('no commit names this comment (Review-Comment: ' .. comment.id .. ')')
+    elseif #list == 1 then
+      open_fix(list[1].sha)
+    else
+      vim.ui.select(list, {
+        prompt = 'Which fix commit?',
+        format_item = function(c) return c.sha:sub(1, 7) .. ' ' .. c.subject end,
+      }, function(c)
+        if c then open_fix(c.sha) end
+      end)
     end
   end)
 end

@@ -51,6 +51,10 @@ vim.api.nvim_create_user_command('ReviewReanchor', function()
   require('quickfix-review').reanchor()
 end, { desc = 'Re-anchor the outdated comment on current line to its current lines' })
 
+vim.api.nvim_create_user_command('ReviewFix', function()
+  require('quickfix-review').fix()
+end, { desc = 'Open the fix commit of the comment on current line' })
+
 vim.api.nvim_create_user_command('ReviewSave', function()
   require('quickfix-review').save_review()
 end, { desc = 'Checkpoint the review (every change is already on disk)' })

@@ -175,6 +175,119 @@ end, function()
   return vim.uv.fs_realpath(dir)
 end)
 
+-- :ReviewFix ------------------------------------------------------------------
+
+local qf = require('quickfix-review')
+
+-- Open a file in `dir` and add comments with these ids on its line 1, made
+-- before every clocked commit (since = created_at - 1 day keeps them all)
+local function commented_file(dir, ids)
+  local file = dir .. '/code.txt'
+  vim.fn.writefile({ 'one', 'two' }, file)
+  vim.cmd('edit ' .. vim.fn.fnameescape(file))
+  for _, id in ipairs(ids) do
+    assert.truthy(store.add({ id = id, filename = file, lnum = 1, kind = 'note', body = 'Body ' .. id,
+      created_at = 1700000000 }), 'comment ' .. id .. ' added')
+  end
+  vim.fn.cursor(1, 1)
+end
+
+-- Run fn with vim.notify and vim.ui.select stubbed: notify calls are
+-- recorded as { msg, level }; each select is recorded as { prompt, items }
+-- and answered with choose(items, opts). Returns notes, pickers.
+local function stubbed(fn, choose)
+  local notes, pickers = {}, {}
+  local orig_notify, orig_select = vim.notify, vim.ui.select
+  vim.notify = function(msg, level) table.insert(notes, { msg = msg, level = level }) end
+  vim.ui.select = function(items, opts, on_choice)
+    table.insert(pickers, { prompt = opts.prompt, items = items, opts = opts })
+    on_choice(choose and choose(items, opts) or nil)
+  end
+  local ok, err = pcall(fn)
+  vim.notify, vim.ui.select = orig_notify, orig_select
+  if not ok then error(err, 0) end
+  return notes, pickers
+end
+
+-- Close every window but one and wipe the buffers this test opened
+local function reset_windows()
+  vim.cmd('silent! only')
+  vim.cmd('enew')
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if b ~= vim.api.nvim_get_current_buf() then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
+  end
+  qf.clear_review()
+end
+
+fixes_test(':ReviewFix with one fix opens it read-only in a git scratch buffer', function(repo)
+  commented_file(repo, { A })
+  local sha = commit(repo, 'Fix the thing\n\nReview-Comment: ' .. A)
+  local wins = #vim.api.nvim_list_wins()
+  vim.cmd('ReviewFix')
+  assert.equals(#vim.api.nvim_list_wins(), wins + 1, 'a split opened')
+  assert.equals(vim.bo.filetype, 'git', 'filetype')
+  assert.equals(vim.bo.buftype, 'nofile', 'buftype')
+  assert.equals(vim.bo.modifiable, false, 'not modifiable')
+  assert.equals(vim.api.nvim_buf_get_name(0), 'quickfix-review://fix/' .. sha:sub(1, 7), 'buffer name')
+  local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\n')
+  assert.truthy(text:find('Fix the thing', 1, true), 'text has the subject')
+  reset_windows()
+end)
+
+fixes_test(':ReviewFix with no fix notifies and opens nothing', function(repo)
+  commented_file(repo, { A })
+  commit(repo, 'Unrelated\n\nReview-Comment: ' .. B)
+  local wins, bufs = vim.api.nvim_list_wins(), vim.api.nvim_list_bufs()
+  local notes = stubbed(function() vim.cmd('ReviewFix') end)
+  assert.length(notes, 1, 'one notification')
+  assert.equals(notes[1].msg, 'no commit names this comment (Review-Comment: ' .. A .. ')', 'message')
+  assert.equals(vim.inspect(vim.api.nvim_list_wins()), vim.inspect(wins), 'windows unchanged')
+  assert.equals(vim.inspect(vim.api.nvim_list_bufs()), vim.inspect(bufs), 'buffers unchanged')
+  reset_windows()
+end)
+
+fixes_test(':ReviewFix with two fixes offers both, newest first, and opens the chosen one', function(repo)
+  commented_file(repo, { A })
+  local first = commit(repo, 'First fix\n\nReview-Comment: ' .. A)
+  local second = commit(repo, 'Second fix\n\nReview-Comment: ' .. A)
+  local _, pickers = stubbed(function() vim.cmd('ReviewFix') end, function(items) return items[2] end)
+  assert.length(pickers, 1, 'one picker')
+  assert.equals(vim.inspect(shas(pickers[1].items)), vim.inspect({ second, first }), 'newest first')
+  assert.equals(pickers[1].opts.format_item(pickers[1].items[1]), second:sub(1, 7) .. ' Second fix', 'row')
+  assert.equals(vim.api.nvim_buf_get_name(0), 'quickfix-review://fix/' .. first:sub(1, 7), 'chosen one opened')
+  reset_windows()
+end)
+
+fixes_test(':ReviewFix with two comments on the line asks which, and looks up the chosen one', function(repo)
+  commented_file(repo, { A, B })
+  local sha = commit(repo, 'Fix B\n\nReview-Comment: ' .. B)
+  local _, pickers = stubbed(function() vim.cmd('ReviewFix') end, function(items, opts)
+    if opts.prompt ~= 'Fix for which comment?' then return items[1] end
+    for _, m in ipairs(items) do
+      if m.comment.id == B then return m end
+    end
+  end)
+  assert.length(pickers, 1, 'only the comment picker (one fix)')
+  assert.equals(pickers[1].prompt, 'Fix for which comment?', 'comment picker title')
+  assert.equals(vim.api.nvim_buf_get_name(0), 'quickfix-review://fix/' .. sha:sub(1, 7), 'B\'s fix opened')
+  reset_windows()
+end)
+
+fixes_test(':ReviewFix outside any git repo warns once and opens nothing', function(dir)
+  commented_file(dir, { A })
+  local wins = #vim.api.nvim_list_wins()
+  local notes = stubbed(function() vim.cmd('ReviewFix') end)
+  assert.length(notes, 1, 'one notification')
+  assert.equals(notes[1].msg, 'quickfix-review: could not look up fixes: git log failed', 'message')
+  assert.equals(notes[1].level, vim.log.levels.WARN, 'a warning')
+  assert.equals(#vim.api.nvim_list_wins(), wins, 'no window opened')
+  reset_windows()
+end, function()
+  local dir = vim.fn.tempname() .. '-nofixes'
+  vim.fn.mkdir(dir, 'p')
+  return vim.uv.fs_realpath(dir)
+end)
+
 cd(original_cwd)
 config.options.storage_file = original_file
 test_helper.cleanup_test_environment()

@@ -131,6 +131,7 @@ options are optional; defaults are shown below.
         prev_comment = '[r',
         goto_real_file = '<leader>cg',
         reanchor = false,  -- |:ReviewReanchor|, not mapped by default
+        fix = false,  -- |:ReviewFix|, not mapped by default
       },
     })
 <
@@ -683,6 +684,23 @@ press `dd` to delete the comment under cursor.
                         itself, not a diff buffer. Not mapped by default;
                         set `keymaps.reanchor` to map it.
 
+                                                              *:ReviewFix*
+:ReviewFix              Open the fix commit of the comment at the cursor:
+                        the commit whose Review-Comment trailer names it
+                        (see |quickfix-review-qfr-trailer|), shown as
+                        `git show --stat --patch` output in a read-only
+                        scratch buffer in a split, named
+                        `quickfix-review://fix/<short sha>` (the first 7
+                        characters of the sha). When several commits name
+                        the comment, you pick one (`<short sha> <subject>`,
+                        newest first); when several comments cover the
+                        line, you pick the comment first. Commits more
+                        than a day older than the comment are not looked
+                        at. With no fix commit it only says so; when git
+                        fails (for example outside a git repo) it warns.
+                        Fixes are looked up only when this runs. Not
+                        mapped by default; set `keymaps.fix` to map it.
+
                                                              *:ReviewSave*
 :ReviewSave             Write a checkpoint of the review. Every change
                         is already in the journal as it is made, so this
@@ -732,7 +750,8 @@ Default keymaps (normal and visual mode where applicable):
   `[r`            Previous review comment
   `<leader>cg`    Go to real file from diff
 
-`keymaps.reanchor` (|:ReviewReanchor|) is not mapped by default.
+`keymaps.reanchor` (|:ReviewReanchor|) and `keymaps.fix` (|:ReviewFix|) are
+not mapped by default.
 
 Quickfix window keymaps:
   `dd`            Delete comment under cursor

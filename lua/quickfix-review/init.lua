@@ -30,6 +30,7 @@ M.delete_comment_visual = edit.delete_comment_visual
 M.delete_comment_from_qf = edit.delete_comment_from_qf
 M.edit_comment = edit.edit_comment
 M.approve = edit.approve
+M.fix = edit.fix
 M.history_rows = history_view.history_rows
 M.history = history_view.history
 M.jump_comment = navigate.jump_comment
@@ -365,6 +366,10 @@ local function setup_keymaps()
 
   if keymaps.reanchor then
     map('n', keymaps.reanchor, M.reanchor, 'Re-anchor the outdated comment on current line')
+  end
+
+  if keymaps.fix then
+    map('n', keymaps.fix, M.fix, 'Open the fix commit of the comment on current line')
   end
 end
 

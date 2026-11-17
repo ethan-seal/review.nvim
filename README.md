@@ -160,6 +160,7 @@ require('quickfix-review').setup({
     prev_comment = '[r',
     goto_real_file = '<leader>cg',
     reanchor = false,  -- :ReviewReanchor (not mapped by default)
+    fix = false,  -- :ReviewFix (not mapped by default)
   },
 })
 ```
@@ -368,6 +369,7 @@ A pattern that doesn't accept those four values falls back to the default with a
 | `:ReviewRestore [id]` | Restore a deleted comment; with no id, the last one deleted, or every comment of the last `:ReviewClear` (asks first) |
 | `:ReviewHistory [id]` | Show the logged history of one comment, or the last 50 events |
 | `:ReviewReanchor` | Accept the current lines of the outdated comment at cursor: re-anchor it there, no longer outdated |
+| `:ReviewFix` | Open the fix commit of the comment at cursor (the commit whose `Review-Comment: <id>` trailer names it) as `git show` output in a split (you pick one when several commits or comments match) |
 | `:ReviewSave` | Write a checkpoint (every change is already in the journal as it is made) |
 | `:ReviewLoad` | Replay the review's journal from disk, ignoring checkpoints, and show it in the quickfix list |
 | `:ReviewSummary` | Show comment summary |
