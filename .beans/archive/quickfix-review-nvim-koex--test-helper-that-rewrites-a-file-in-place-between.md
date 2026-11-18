@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-koex
 title: Test helper that rewrites a file in place between two calls, keeping its inode
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-15T02:01:47Z
-updated_at: 2026-11-16T22:23:30Z
+updated_at: 2026-11-18T01:33:11Z
 parent: quickfix-review-nvim-xeal
 ---
 
