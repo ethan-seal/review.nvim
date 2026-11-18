@@ -216,6 +216,55 @@ function M.create_test_file(content)
   return nil
 end
 
+-- Replace `file`'s whole content with `bytes` in place: the file is opened
+-- (never created), truncated and written, so it keeps its inode number and
+-- gets a new size, mtime and ctime. Raises on failure.
+local function rewrite_in_place(file, bytes)
+  local uv = vim.uv or vim.loop
+  local function fail(err)
+    error('rewrite_before: could not rewrite ' .. file .. ': ' .. tostring(err), 0)
+  end
+  local fd, err = uv.fs_open(file, 'r+', 438)
+  if not fd then fail(err) end
+  local ok
+  ok, err = uv.fs_ftruncate(fd, 0)
+  if ok then
+    local written
+    written, err = uv.fs_write(fd, bytes, 0)
+    ok = written == #bytes
+    if written and not ok then err = 'short write' end
+  end
+  uv.fs_close(fd)
+  if not ok then fail(err) end
+end
+
+-- Wrap mod[name] (a loaded module's function) so that its `nth` call (default
+-- 1) whose first argument equals `on` (an absolute path) first rewrites
+-- `file` in place with `bytes` (rewrite_in_place), then runs as usual. Every
+-- call returns all of the original's results. One-shot: later calls never
+-- rewrite. Returns a handle: handle.fired is true once the rewrite happened;
+-- handle.restore() puts the original back (safe to call twice).
+-- Install it after any restart that clears package.loaded: a fresh module
+-- table would not carry the wrapper.
+function M.rewrite_before(mod, name, on, file, bytes, nth)
+  nth = nth or 1
+  local original = mod[name]
+  local count = 0
+  local handle = { fired = false }
+  mod[name] = function(...)
+    if select(1, ...) == on and not handle.fired then
+      count = count + 1
+      if count == nth then
+        rewrite_in_place(file, bytes)
+        handle.fired = true
+      end
+    end
+    return original(...)
+  end
+  function handle.restore() mod[name] = original end
+  return handle
+end
+
 function M.print_comments()
   local list = quickfix_review.comments()
   print('Review (' .. #list .. ' comments):')

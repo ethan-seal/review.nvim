@@ -636,6 +636,83 @@ assert.run_test('a new segment that cannot be read is an error, not another jour
   os.remove(seg2)
 end)
 
+-- test_helper.rewrite_before, on scratch files and segment.read_fd
+local function scratch(bytes)
+  local path = vim.fn.tempname()
+  local fh = io.open(path, 'wb')
+  assert.truthy(fh, 'scratch file opened')
+  fh:write(bytes)
+  fh:close()
+  return path
+end
+
+assert.run_test('rewrite_before fires on the nth call', function()
+  local segment = require('quickfix-review.store.segment')
+  local path = scratch('old bytes\n')
+  local ino = uv.fs_stat(path).ino
+  local h = test_helper.rewrite_before(segment, 'read_fd', path, path, 'new bytes, longer\n', 2)
+  local ok, err = pcall(function()
+    assert.equals((segment.read_fd(path)), 'old bytes\n', '1st call reads the old bytes')
+    assert.falsy(h.fired, 'not fired after the 1st call')
+    local data, st = segment.read_fd(path)
+    assert.equals(data, 'new bytes, longer\n', '2nd call reads the new bytes')
+    assert.truthy(st, 'the stat is returned too')
+    assert.truthy(h.fired, 'fired after the 2nd call')
+    assert.equals(uv.fs_stat(path).ino, ino, 'the inode number is unchanged')
+    assert.equals((segment.read_fd(path)), 'new bytes, longer\n', 'later calls do not rewrite')
+  end)
+  h.restore()
+  os.remove(path)
+  if not ok then error(err, 0) end
+end)
+
+assert.run_test('rewrite_before ignores other paths and restores', function()
+  local segment = require('quickfix-review.store.segment')
+  local original = segment.read_fd
+  local on = scratch('on\n')
+  local file = scratch('file old\n')
+  local other = scratch('other\n')
+  local h = test_helper.rewrite_before(segment, 'read_fd', on, file, 'file new\n')
+  local ok, err = pcall(function()
+    assert.equals((segment.read_fd(other)), 'other\n', 'another file reads unchanged')
+    assert.equals((segment.read_fd(file)), 'file old\n', 'a call on file itself does not fire')
+    assert.falsy(h.fired, 'not fired by other paths')
+    assert.equals((segment.read_fd(on)), 'on\n', 'the call on on reads on')
+    assert.truthy(h.fired, 'fired by the call on on')
+    assert.equals(read_bytes(file), 'file new\n', 'file is rewritten')
+  end)
+  h.restore()
+  h.restore()
+  for _, p in ipairs({ on, file, other }) do os.remove(p) end
+  if not ok then error(err, 0) end
+  assert.equals(segment.read_fd, original, 'restore() puts the original back')
+end)
+
+assert.run_test('rewrite_before shrinks a file', function()
+  local segment = require('quickfix-review.store.segment')
+  local path = scratch('a much longer original content\n')
+  local h = test_helper.rewrite_before(segment, 'read_fd', path, path, 'short\n')
+  local ok, data = pcall(segment.read_fd, path)
+  h.restore()
+  os.remove(path)
+  if not ok then error(data, 0) end
+  assert.equals(data, 'short\n', 'exactly the new bytes, nothing of the old tail')
+end)
+
+assert.run_test('rewrite_before on a missing file raises and creates nothing', function()
+  local segment = require('quickfix-review.store.segment')
+  local on = scratch('on\n')
+  local file = vim.fn.tempname()
+  local h = test_helper.rewrite_before(segment, 'read_fd', on, file, 'bytes\n')
+  local ok, err = pcall(segment.read_fd, on)
+  h.restore()
+  os.remove(on)
+  assert.falsy(ok, 'the call raises')
+  assert.truthy(tostring(err):find('rewrite_before: could not rewrite ' .. file, 1, true),
+    'names the file: ' .. tostring(err))
+  assert.falsy(uv.fs_stat(file), 'file still does not exist')
+end)
+
 test_helper.remove_storage()
 qf = restart({}, true)
 test_helper.cleanup_test_environment()
