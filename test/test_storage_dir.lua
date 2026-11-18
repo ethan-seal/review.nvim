@@ -1995,11 +1995,13 @@ storage_test('two branches that each seal a new segment still merge by union wit
   note(file, 'b1')
   note(file, 'b2')
   assert.truthy(vim.uv.fs_stat(seg2), 'b started segment 2')
-  -- A header written by another process can order its keys differently, so
-  -- the two branches' segment 2 headers differ and the merge keeps both
+  -- A header written by another process can be formatted differently, so
+  -- the two branches' segment 2 headers differ and the merge keeps both.
+  -- Spaced, as vim.json.encode never writes it: a fixed key order alone
+  -- could match main's header, whose order changes from process to process.
   local lines = vim.fn.readfile(seg2, 'b')
   local h = vim.json.decode(lines[1])
-  lines[1] = string.format('{"seg":%d,"journal_id":%q,"v":%d,"op":"header"}', h.seg, h.journal_id, h.v)
+  lines[1] = string.format('{"seg": %d, "journal_id": %q, "v": %d, "op": "header"}', h.seg, h.journal_id, h.v)
   vim.fn.writefile(lines, seg2, 'b')
   git(a, 'add', '-A')
   git(a, 'commit', '-q', '-m', 'b')
