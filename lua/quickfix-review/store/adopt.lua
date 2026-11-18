@@ -1,4 +1,4 @@
--- Adopting an orphaned review (:ReviewAdopt): the review of another storage
+-- Adopting an orphaned review (qfr.lua adopt): the review of another storage
 -- dir, e.g. the dir the project had before it was moved or renamed (the
 -- dir is keyed on the realpath of the project root), copied into the
 -- current project's dir. The event segments and snapshots are copied

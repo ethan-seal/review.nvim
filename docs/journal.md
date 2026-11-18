@@ -88,7 +88,7 @@ position.
   copied in from another review.
 - **Event shape.** `op`, `eid`, `ts`, payload, with the reducer's rules.
 - **Rebase events.** `{"op":"rebase","from_root":"/old/root",…}` is the one
-  event that `:ReviewAdopt` appends. It goes on the end of the copied active
+  event that `qfr.lua adopt` appends. It goes on the end of the copied active
   segment, before the journal is moved into place; segments are never
   rewritten. It records the project root of the adopted review. Reading
   resolves an absolute filename that is strictly under a recorded
@@ -212,7 +212,7 @@ checkpoint write, never on a timer):
    - Delete invalid ones. That covers files that fail to parse, have the
      wrong `journal_id`, a stale `state_v`, or a position past the end of
      the journal (restored from a backup of a different history).
-3. **Never delete anything in `events/`.** One exception: `:ReviewAdopt` replaces a target journal that never held a comment (only a header and an empty import, from before fgb6), since it holds no history to lose.
+3. **Never delete anything in `events/`.** One exception: `qfr.lua adopt` replaces a target journal that never held a comment (only a header and an empty import, from before fgb6), since it holds no history to lose.
 
 ## Locking
 
@@ -328,7 +328,7 @@ snapshots that were written but whose event never landed (a crash between
   layer, and existing segments are never rewritten. *Downgrade:* an older
   plugin makes a relative name absolute against the cwd (`:p`), so it
   misplaces those comments unless Neovim runs at the project root.
-- **Adopting a review (`:ReviewAdopt`, store/adopt.lua).** The dir key
+- **Adopting a review (`qfr.lua adopt`, store/adopt.lua).** The dir key
   stays the realpath hash of the root. A moved project adopts its old dir:
   under the lock of the current dir and the lock of the old
   one, every `events/NNNNNN.jsonl` is copied (read and write, fsync'ed,

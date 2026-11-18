@@ -240,9 +240,10 @@ runs at the project root.
 Outside git, the storage directory is named after the root's real path, so
 a project that is moved or renamed (or opened as a clone or another worktree) starts
 with an empty review, and its old review stays in the old directory. Copy
-it over with |:ReviewAdopt|:
+it over with |quickfix-review-qfr-adopt|, run from the project root:
 >
-    :ReviewAdopt ~/.local/share/nvim/quickfix-review/app-3f9a1c0b7d2e
+    nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua adopt \
+        ~/.local/share/nvim/quickfix-review/app-3f9a1c0b7d2e
 <
 Only comments logged with relative paths follow the move. A comment logged
 before this version still names its old absolute path, so after adopting
@@ -327,9 +328,9 @@ whose path is inside the project are imported ("imported N comments from
 with `storage_file` pointing at the global file), that copy is read
 instead. The import happens once per project: once its journal exists,
 nothing is imported again. When nothing in the file is inside the project,
-no journal is started, so the storage dir stays empty (and |:ReviewAdopt|
-can still fill it) until the project's first change. A project rooted at
-your home directory or at `/` (Neovim started outside any git repo, in `~`)
+no journal is started, so the storage dir stays empty (and
+|quickfix-review-qfr-adopt| can still fill it) until the project's first
+change. A project rooted at your home directory or at `/` (Neovim started outside any git repo, in `~`)
 imports nothing, since nearly every comment is inside it: you get one
 warning naming the global file, and its first change starts its journal,
 so it never imports later. Open Neovim inside the project to import its
@@ -637,23 +638,6 @@ press `dd` to delete the comment under cursor.
                         the log and in |:ReviewHistory|, but can no longer
                         be listed, completed or restored by id.
 
-                                                            *:ReviewAdopt*
-:ReviewAdopt {dir}      Copy the review in the storage directory {dir}
-                        into the current project's (completes over
-                        directories; `~` is expanded). For a project that
-                        was moved, renamed or cloned, whose review is left
-                        in the old directory: see
-                        |quickfix-review-relative-paths|. The event
-                        segments and snapshots are copied, never
-                        hard-linked, checkpoints are rebuilt, and {dir} is
-                        only read. Refused when the current project already
-                        has a review (any segment or
-                        `comments.json` in its directory, so also one that
-                        was cleared), when {dir} holds no journal (open
-                        an older review in its own project first, to
-                        migrate it), and with |quickfix-review-storage_file|
-                        or `storage_dir` set.
-
                                                           *:ReviewRestore*
 :ReviewRestore [id]     Restore the deleted comment {id}, with the same id
                         and content (completes over the ids in the trash).
@@ -852,9 +836,6 @@ require('quickfix-review').comments()                 *quickfix-review.comments(
     (written by other tools), preserved and logged at the top level of the
     record.
 
-require('quickfix-review').adopt({dir})                  *quickfix-review.adopt()*
-    Copy the review in storage directory {dir} into the current project,
-    as |:ReviewAdopt| does, and report the outcome. Returns `ok, message`.
 
 require('quickfix-review').summary()                   *quickfix-review.summary()*
     Print a summary of comment counts.
@@ -946,9 +927,19 @@ fixes {id}              Print the commits that fix comment {id} as one JSON
 clear                   Remove every comment, as |:ReviewClear| does.
 
                                                      *quickfix-review-qfr-adopt*
-adopt {dir}             Copy the review in {dir} into this project, which
-                        must have none yet, as |:ReviewAdopt| does. The
-                        message is on stderr.
+adopt {dir}             Copy the review in the storage directory {dir}
+                        into this project's. For a project that was moved,
+                        renamed or cloned, whose review is left in the old
+                        directory: see |quickfix-review-relative-paths|.
+                        The event segments and snapshots are copied, never
+                        hard-linked, checkpoints are rebuilt, and {dir} is
+                        only read. Refused when this project already has a
+                        review (any segment or `comments.json` in its
+                        directory, so also one that was cleared), when
+                        {dir} holds no journal (open an older review in its
+                        own project first, to migrate it), and with
+                        |quickfix-review-storage_file| or `storage_dir`
+                        set. The message is on stderr.
 
                                                   *quickfix-review-qfr-trailer*
 A fix commit names each comment it answers in a `Review-Comment: <id>`

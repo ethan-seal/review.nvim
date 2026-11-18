@@ -151,8 +151,8 @@ local function clear()
 end
 
 -- Copy the review in storage dir `dir` into the current project's, which
--- must hold none, then load it, reporting as :ReviewAdopt does (store/adopt.lua
--- does the copy, its checks and its locking)
+-- must hold none, then load it and report the outcome (store/adopt.lua does
+-- the copy, its checks and its locking)
 -- Returns: the exit code
 local function adopt(dir)
   local ok, res = require('quickfix-review.store.adopt').adopt(dir)

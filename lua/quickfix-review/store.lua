@@ -19,7 +19,6 @@
 -- those run in for a sync or a change).
 local M = {}
 
-local adopt = require('quickfix-review.store.adopt')
 local journal = require('quickfix-review.store.journal')
 local location = require('quickfix-review.store.location')
 local log = require('quickfix-review.log')
@@ -487,19 +486,6 @@ function M.reload()
   local ok, err = sync.sync({ full = true })
   if not ok then return false, err end
   return true, string.format('Review loaded: %d comments', #view.comments())
-end
-
--- Copy the review in storage dir `dir` (an orphaned one: the dir of the
--- project before it was moved, see store/adopt.lua) into the current
--- project's storage dir, which must hold no review, then load it.
--- Returns: ok (boolean), message (string)
-function M.adopt(dir)
-  local ok, res = adopt.adopt(dir)
-  if not ok then return false, 'Not adopting ' .. tostring(dir) .. ': ' .. tostring(res) end
-  local sok, serr = sync.sync({ full = true })
-  if not sok then return false, 'Adopted ' .. dir .. ', but could not load it: ' .. tostring(serr) end
-  return true, string.format('Adopted the review in %s: %d comments (%d segments copied to %s)', dir,
-    #view.comments(), res, location.resolve().events)
 end
 
 -- Write a checkpoint at the end of the journal now. Every change is
