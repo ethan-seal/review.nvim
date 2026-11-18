@@ -905,6 +905,144 @@ assert.run_test('checkpoint.verify checks its segment against one read of it', f
   case('content changed', doc)
 end)
 
+-- Properties of a sync over generated histories (test/gen_journal.lua): the
+-- steps another Neovim and git take on the journal, with this instance
+-- syncing between them where the seed says
+
+local gen = dofile(test_helper.root .. '/test/gen_journal.lua')
+local COMMENT_KEYS = { 'id', 'filename', 'kind', 'body', 'response', 'lnum', 'end_lnum' }
+
+-- `list` (comment records) as the fields the generator writes, printed
+local function shape(list)
+  local out = {}
+  for i, c in ipairs(list) do
+    local o = {}
+    for _, k in ipairs(COMMENT_KEYS) do o[k] = c[k] end
+    out[i] = o
+  end
+  return vim.inspect(out)
+end
+
+-- The comments in memory, as shape prints them
+local function in_memory() return shape(require('quickfix-review.store.journal').comments()) end
+
+-- A fresh instance with no review on disk, for a history to write
+local function fresh_review()
+  vim.fn.setqflist({}, 'f')
+  test_helper.remove_storage()
+  qf = restart(nil, true)
+end
+
+-- One sync of this instance, with no Lua error: ok, err, and how many times
+-- it loaded the review again (migrate.open, which a sync calls only when
+-- what it read is stale)
+local function sync_once()
+  local migrate = require('quickfix-review.store.migrate')
+  local original = migrate.open
+  local reloads = 0
+  migrate.open = function(...)
+    reloads = reloads + 1
+    return original(...)
+  end
+  local ok, res, err
+  capture_notify(function()
+    ok, res, err = pcall(require('quickfix-review.store.sync').sync_data)
+  end)
+  migrate.open = original
+  if not ok then error('a sync raised: ' .. tostring(res), 0) end
+  return res, err, reloads
+end
+
+-- Run `steps` on the review's events dir, syncing after each step where
+-- `rng` says (always with every = true); after_sync(i) runs after each
+local function run_syncing(steps, rng, every, after_sync)
+  for i, step in ipairs(steps) do
+    step.run(events)
+    if every or rng:int(1, 2) == 1 then
+      sync_once()
+      if after_sync then after_sync(i) end
+    end
+  end
+end
+
+-- Sync up to twice; returns whether the comments in memory then are the
+-- oracle's, and both printed
+local function settles()
+  local want = shape(gen.oracle(events))
+  local got
+  for _ = 1, 2 do
+    sync_once()
+    got = in_memory()
+    if got == want then return true, got, want end
+  end
+  return false, got, want
+end
+
+local NEOVIM_ONLY = { kinds = gen.KINDS.neovim }
+
+assert.run_test('property: it settles: without git steps, at most two syncs reach the oracle\'s comments', function()
+  gen.check('it settles', function(seed)
+    fresh_review()
+    run_syncing(gen.history(seed, NEOVIM_ONLY), gen.rng(seed * 31 + 1))
+    local ok, got, want = settles()
+    if not ok then error('in memory ' .. got .. '\nthe oracle ' .. want, 0) end
+  end, NEOVIM_ONLY)
+end)
+
+assert.run_test('property: no needless reload: a sync with no outside change since the last does not reload', function()
+  gen.check('no needless reload', function(seed)
+    fresh_review()
+    run_syncing(gen.history(seed), gen.rng(seed * 31 + 2), false, function(i)
+      local ok = sync_once()
+      if not ok then return end
+      local _, _, reloads = sync_once()
+      if reloads ~= 0 then error(string.format('after step %d, a sync with nothing new reloaded', i), 0) end
+    end)
+  end)
+end)
+
+assert.run_test('property: a checkpoint written after a move-on loads at the next start with the same comments', function()
+  local moved_on = 0
+  gen.check('checkpoint after a move-on', function(seed)
+    fresh_review()
+    -- A sync after every step, so each new segment is moved on to, not
+    -- loaded with the rest
+    run_syncing(gen.history(seed, NEOVIM_ONLY), nil, true)
+    local ok, got, want = settles()
+    if not ok then error('in memory ' .. got .. '\nthe oracle ' .. want, 0) end
+    local journal = require('quickfix-review.store.journal')
+    if (journal.position().seg or 1) == 1 then return end
+    moved_on = moved_on + 1
+    local wrote, werr = journal.write_checkpoint(require('quickfix-review.store.location').resolve())
+    if not wrote then error('no checkpoint written: ' .. tostring(werr), 0) end
+    local where = journal.position()
+    -- setup() loads the review; it is loaded again with checkpoint.load
+    -- watched, as at a start
+    restart({}, true)
+    if in_memory() ~= got then error('after the restart ' .. in_memory() .. '\nbefore ' .. got, 0) end
+    local checkpoint = require('quickfix-review.store.checkpoint')
+    local original = checkpoint.load
+    local loaded = 0
+    checkpoint.load = function(...)
+      local r, why = original(...)
+      if r then loaded = loaded + 1 end
+      return r, why
+    end
+    require('quickfix-review.store.journal').switch(require('quickfix-review.store.location').resolve())
+    local sok, serr = pcall(sync_once)
+    checkpoint.load = original
+    if not sok then error(serr, 0) end
+    if loaded ~= 1 then error('the checkpoint was not loaded', 0) end
+    local after = require('quickfix-review.store.journal').position()
+    if after.seg ~= where.seg or after.offset ~= where.offset then
+      error(string.format('loaded to %s:%s, not %s:%s', tostring(after.seg), tostring(after.offset),
+        tostring(where.seg), tostring(where.offset)), 0)
+    end
+    if in_memory() ~= got then error('after the restart ' .. in_memory() .. '\nbefore ' .. got, 0) end
+  end, NEOVIM_ONLY)
+  assert.truthy(moved_on > 0, 'some history moved on to a new segment')
+end)
+
 test_helper.remove_storage()
 qf = restart({}, true)
 test_helper.cleanup_test_environment()
