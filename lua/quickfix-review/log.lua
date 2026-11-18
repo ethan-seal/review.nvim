@@ -116,19 +116,6 @@ function M.append(path, events, mode)
   return true, nil, #events
 end
 
--- Whether byte `offset` of the file at `path` starts a line: it is 0, or
--- the byte before it is a \n. A tail offset that does not is stale (the log
--- was rewritten in place), so the log must be replayed from the start. A
--- file that can't be read answers false.
-function M.at_line_start(path, offset)
-  if offset <= 0 then return true end
-  local fd = uv.fs_open(path, 'r', 0)
-  if not fd then return false end
-  local byte = uv.fs_read(fd, 1, offset - 1)
-  uv.fs_close(fd)
-  return byte == '\n'
-end
-
 -- The complete lines of `data`, the bytes of a log from byte `from` (default
 -- 0, the start of a line; `lines` is how many lines precede it, for
 -- messages), with no IO. `where` names the log in messages (its path). Every

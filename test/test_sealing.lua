@@ -821,6 +821,90 @@ assert.run_test('a same-size rewrite between two checkpoints at start-up is not 
   assert.truthy(vim.deep_equal(list, full_replay()), 'the same as a full replay')
 end)
 
+-- A one-segment journal with a checkpoint at its end: the checkpoint's path
+-- and its JSON
+local function one_checkpoint()
+  reset()
+  local store = require('quickfix-review.store')
+  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
+  assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = 'two' }), 'added two')
+  qf, store = restart() -- a checkpoint at the end of segment 1
+  local cp = test_helper.checkpoint_path()
+  assert.truthy(cp, 'a checkpoint')
+  return cp, read_bytes(cp)
+end
+
+assert.run_test('checkpoint.decode refuses what load refuses, for the same reason', function()
+  local cp, raw = one_checkpoint()
+  local checkpoint = require('quickfix-review.store.checkpoint')
+  local j = journal_ref()
+  local doc = checkpoint.decode(raw, j)
+  assert.truthy(doc, 'the checkpoint decodes')
+  assert.truthy(type(doc.prefix_sha) == 'string' and #doc.sealed == 0, 'with its content hashes')
+  local function with(fn)
+    local d = vim.json.decode(raw)
+    fn(d)
+    return vim.json.encode(d)
+  end
+  local cases = {
+    { 'does not parse', raw:sub(1, -10) },
+    { 'not v3', with(function(d) d.v = 2 end) },
+    { 'stale state_v', with(function(d) d.state_v = -1 end) },
+    { 'another journal', with(function(d) d.journal_id = 'other' end) },
+    { 'no position', with(function(d) d.offset = 0 end) },
+    { 'no content hash', with(function(d) d.prefix_sha = nil end) },
+    { 'no content hash', with(function(d) d.sealed = { { size = 1, sha = 'x' } } end) },
+    { 'bad state', with(function(d) d.state.comments = { x = 1 } end) },
+  }
+  for _, c in ipairs(cases) do
+    local got, why = checkpoint.decode(c[2], j)
+    assert.falsy(got, c[1] .. ': refused')
+    assert.equals(why, c[1], 'decode gives its reason')
+    write_bytes(cp, c[2])
+    local _, lwhy = checkpoint.load(cp, j)
+    assert.equals(lwhy, c[1], 'and so does load')
+  end
+end)
+
+assert.run_test('checkpoint.verify checks its segment against one read of it', function()
+  local _, raw = one_checkpoint()
+  local checkpoint = require('quickfix-review.store.checkpoint')
+  local file = require('quickfix-review.file')
+  local j = journal_ref()
+  local seg = test_helper.segment_path(1)
+  local doc = checkpoint.decode(raw, j)
+  assert.truthy(doc, 'decoded')
+  local function verify_counting(d, path)
+    local reads, restore_reads = count_calls(file, 'read', path)
+    local opens, restore_opens = count_calls(uv, 'fs_open', path)
+    local ok, got, why = pcall(checkpoint.verify, d, j)
+    restore_opens()
+    restore_reads()
+    if not ok then error(got, 0) end
+    assert.equals(reads.n, 1, 'one file.read of ' .. path)
+    assert.equals(opens.n, 1, 'one open of ' .. path)
+    return got, why
+  end
+  local at = verify_counting(doc, seg)
+  assert.truthy(at, 'valid as written')
+  assert.equals(at.prefix_sha, doc.prefix_sha, 'with its prefix hash')
+  assert.equals(at.snap.data, read_bytes(seg):sub(1, doc.offset), 'and the read it was checked on')
+
+  local function case(why, d, path)
+    local got, reason = verify_counting(d, path or seg)
+    assert.falsy(got, why .. ': refused')
+    assert.equals(reason, why, 'for its reason')
+  end
+  case('past the end of the journal', vim.tbl_extend('force', doc, { offset = doc.offset + 1 }))
+  case('past the end of the journal', vim.tbl_extend('force', doc, { seg = 7 }), test_helper.segment_path(7))
+  case('mid-line', vim.tbl_extend('force', doc, { offset = doc.offset - 1 }))
+  local before = read_bytes(seg)
+  local swapped = before:gsub('"body":"one"', '"body":"uno"')
+  assert.truthy(swapped ~= before and #swapped == #before, 'the same size, other bytes')
+  rewrite_in_place(seg, swapped)
+  case('content changed', doc)
+end)
+
 test_helper.remove_storage()
 qf = restart({}, true)
 test_helper.cleanup_test_environment()
