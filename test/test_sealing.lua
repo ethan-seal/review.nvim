@@ -1141,6 +1141,49 @@ assert.run_test('one read at a checkpoint: a restart reads the checkpoint\'s seg
   assert.equals(whole, 1, 'read whole once (and ' .. partial .. ' partial reads)')
 end)
 
+-- A start with checkpoint.load watched: how many checkpoints it accepted,
+-- and the bodies then shown
+local function start_counting_loads()
+  local loaded = 0
+  local ok, got = start_with(function()
+    local checkpoint = require('quickfix-review.store.checkpoint')
+    local original = checkpoint.load
+    checkpoint.load = function(...)
+      local r, why = original(...)
+      if r then loaded = loaded + 1 end
+      return r, why
+    end
+    return function() checkpoint.load = original end
+  end, function(s) return bodies(s.all()) end)
+  if not ok then error(got, 0) end
+  return loaded, got
+end
+
+assert.run_test('no rewrite: :ReviewSave, a quit and a move-on each write a checkpoint the next start loads', function()
+  local cases = {
+    { name = ':ReviewSave', opts = {}, act = function(store)
+      local ok, msg = store.save()
+      assert.truthy(ok, ':ReviewSave: ' .. tostring(msg))
+    end },
+    { name = 'a quit', opts = {}, act = function() restart() end },
+    -- Adding the second comment fills segment 1: it seals, moves on and
+    -- writes a checkpoint there
+    { name = 'a move-on', opts = { segment_max_bytes = 1 }, act = function() end },
+  }
+  for _, case in ipairs(cases) do
+    reset(case.opts)
+    local store = require('quickfix-review.store')
+    assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), case.name .. ': added one')
+    local before = #test_helper.checkpoint_files()
+    assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = 'two' }), case.name .. ': added two')
+    case.act(store)
+    assert.truthy(#test_helper.checkpoint_files() > before, case.name .. ': a checkpoint was written')
+    local loaded, shown = start_counting_loads()
+    assert.truthy(loaded >= 1, case.name .. ': the next start loads it')
+    assert.equals(shown, 'one,two', case.name .. ': the same comments')
+  end
+end)
+
 assert.run_test('a stale try leaves no ids: a replay with ids and records holds each comment once', function()
   local journal = require('quickfix-review.store.journal')
   local reader = require('quickfix-review.store.reader')
