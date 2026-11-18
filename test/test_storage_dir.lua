@@ -84,11 +84,13 @@ local function repo_dir(root)
 end
 
 -- Simulate quitting and reopening Neovim in the current cwd, with no
--- storage_file (the per-project mode)
-local function restart(opts)
+-- storage_file (the per-project mode). `before` (optional) runs once the
+-- modules are unloaded, before setup (its first sync): to wrap a fresh module.
+local function restart(opts, before)
   for name, _ in pairs(package.loaded) do
     if name:match('^quickfix%-review') then package.loaded[name] = nil end
   end
+  if before then before() end
   qf = require('quickfix-review')
   qf.setup(vim.tbl_extend('force', { keymaps = { add_issue = false } }, opts or {}))
   return qf
@@ -2139,6 +2141,204 @@ storage_test('a segment rewritten in place, same inode and longer, is reloaded, 
   restart({ checkpoint_every = 1 })
   _, store = mods()
   assert.equals(table.concat(bodies_of(store.all()), ","), table.concat({ 'one', 'xx', 'yy' }, ","), 'the same after a restart')
+end)
+
+-- Sealed segments rewritten under a running Neovim (git merge, checkout,
+-- reset, stash pop, or an edit in place). Another Neovim, or git, is
+-- simulated by writing segment bytes directly.
+
+-- The live comments' bodies, sorted and joined, after a sync
+local function synced_bodies(store)
+  return table.concat(bodies_of(store.all()), ',')
+end
+
+-- Write `bytes` to `path` as git does: a new file renamed over it (a new inode)
+local function replace_file(path, bytes)
+  local tmp = path .. '.new'
+  local fh = io.open(tmp, 'wb')
+  assert.truthy(fh, 'opened ' .. tmp)
+  fh:write(bytes)
+  fh:close()
+  assert.truthy(vim.uv.fs_rename(tmp, path), 'renamed over ' .. path)
+end
+
+-- An add event line like `line`, of another comment with this body
+local function add_variant(line, body)
+  local r = vim.json.decode(line)
+  r.comment.id = r.comment.id .. body
+  r.comment.body = body
+  r.eid = r.eid .. body
+  return vim.json.encode(r)
+end
+
+-- A header line of segment `seg` of the journal whose segment 1 is `seg1`
+local function header_line(seg1, seg)
+  local jid = vim.json.decode(vim.fn.readfile(seg1)[1]).journal_id
+  return vim.json.encode(require('quickfix-review.log').segment_header(jid, seg))
+end
+
+-- No notification at WARN or above
+local function assert_quiet(calls)
+  for _, c in ipairs(calls) do
+    assert.truthy((c.level or 0) < vim.log.levels.WARN, 'no warning or error: ' .. c.msg)
+  end
+end
+
+-- How many times journal.replay is called while fn runs
+local function counting_replays(fn)
+  local journal = require('quickfix-review.store.journal')
+  local original = journal.replay
+  local n = 0
+  journal.replay = function(...)
+    n = n + 1
+    return original(...)
+  end
+  local ok, err = pcall(fn)
+  journal.replay = original
+  if not ok then error(err, 0) end
+  return n
+end
+
+-- A review out of git with segment_max_bytes = 1 and the comment 'aaa',
+-- whose add sealed segment 1 (the reader is in segment 2).
+-- Returns: the events dir, the commented file, the store, segment 1's path
+-- and its bytes with 'aaa' changed to 'aab' (the same size)
+local function sealed_review(name)
+  local plain, file = make_plain(name)
+  cd(plain)
+  restart({ segment_max_bytes = 1 })
+  local _, store = mods()
+  note(file, 'aaa')
+  assert.equals(table.concat(segment_files(stdpath_dir(plain)), ','), '000001.jsonl,000002.jsonl', 'segment 1 sealed')
+  assert.equals(synced_bodies(store), 'aaa', 'synced')
+  assert.equals(require('quickfix-review.store.journal')._reader().seg, 2, 'the reader moved on to segment 2')
+  local events = stdpath_dir(plain) .. '/events'
+  local seg1 = events .. '/000001.jsonl'
+  local changed, n = read_bytes(seg1):gsub('"aaa"', '"aab"')
+  assert.equals(n, 1, 'one body to change')
+  return events, file, store, seg1, changed
+end
+
+storage_test('a sealed segment git rewrote under a running Neovim is loaded again on the next sync', function()
+  local _, _, store, seg1 = sealed_review('gitseal')
+  local data = read_bytes(seg1)
+  local lines = vim.split(data, '\n', { trimempty = true })
+  assert.length(lines, 2, 'a header and one add')
+  replace_file(seg1, data .. add_variant(lines[2], 'bbb') .. '\n')
+  local got
+  local calls = capture_notify(function() got = synced_bodies(store) end)
+  assert.equals(got, 'aaa,bbb', 'both comments, with no restart')
+  assert_quiet(calls)
+end)
+
+storage_test('a sealed segment edited in place, with only its ctime changed, is loaded again', function()
+  local _, _, store, seg1, changed = sealed_review('ctime')
+  local before = vim.uv.fs_stat(seg1)
+  local times = vim.fn.tempname()
+  vim.fn.writefile({}, times)
+  assert.equals(vim.system({ 'touch', '-r', seg1, times }):wait().code, 0, 'times saved')
+  vim.uv.sleep(20)
+  local fh = io.open(seg1, 'r+b')
+  assert.truthy(fh, 'opened in place')
+  fh:write(changed)
+  fh:close()
+  assert.equals(vim.system({ 'touch', '-r', times, seg1 }):wait().code, 0, 'atime and mtime restored')
+  local after = vim.uv.fs_stat(seg1)
+  assert.equals(after.ino, before.ino, 'the same inode')
+  assert.equals(after.size, before.size, 'the same size')
+  assert.equals(after.mtime.sec .. '.' .. after.mtime.nsec, before.mtime.sec .. '.' .. before.mtime.nsec,
+    'the same mtime')
+  assert.truthy(after.ctime.sec ~= before.ctime.sec or after.ctime.nsec ~= before.ctime.nsec, 'a new ctime')
+  assert.equals(synced_bodies(store), 'aab', 'the changed text')
+end)
+
+storage_test('a sealed segment rewritten right after the read that recorded its identity is loaded again', function()
+  local file_mod
+  -- At start-up from a checkpoint in segment 2: right after the load's read
+  -- of segment 1 (checkpoint.verify), the reader looks for segment 3
+  local events, _, _, seg1, changed = sealed_review('loadrace')
+  assert.truthy(#vim.fn.readdir(vim.fn.fnamemodify(events, ':h') .. '/checkpoints') > 0, 'a checkpoint')
+  local h, reader_mod, new
+  local starts = {}
+  restart({ segment_max_bytes = 1 }, function()
+    file_mod = require('quickfix-review.file')
+    h = test_helper.rewrite_before(file_mod, 'read', events .. '/000003.jsonl', seg1, changed)
+    reader_mod = require('quickfix-review.store.reader')
+    new = reader_mod.new
+    reader_mod.new = function(...)
+      local at = select(3, ...)
+      table.insert(starts, at and at.seg or 1)
+      return new(...)
+    end
+  end)
+  h.restore()
+  reader_mod.new = new
+  local _, store = mods()
+  assert.truthy(h.fired, 'rewritten during the load')
+  assert.equals(table.concat(starts, ','), '2', 'one load, from the checkpoint in segment 2')
+  assert.equals(table.concat(bodies_of(require('quickfix-review.store.journal').comments()), ','), 'aaa',
+    'the load read segment 1 before the rewrite')
+  assert.equals(synced_bodies(store), 'aab', 'the next sync shows the changed text')
+
+  -- In a running Neovim: right after the move-on's read of segment 1
+  local plain, file = make_plain('moverace')
+  cd(plain)
+  restart()
+  _, store = mods()
+  note(file, 'aaa')
+  assert.equals(synced_bodies(store), 'aaa', 'synced')
+  events = stdpath_dir(plain) .. '/events'
+  seg1 = events .. '/000001.jsonl'
+  changed = read_bytes(seg1):gsub('"aaa"', '"aab"')
+  -- Another Neovim seals segment 1
+  replace_file(events .. '/000002.jsonl', header_line(seg1, 2) .. '\n')
+  file_mod = require('quickfix-review.file')
+  h = test_helper.rewrite_before(file_mod, 'read', events .. '/000003.jsonl', seg1, changed)
+  assert.equals(synced_bodies(store), 'aaa', 'the move-on read segment 1 before the rewrite')
+  h.restore()
+  assert.truthy(h.fired, 'rewritten during the move-on')
+  assert.equals(require('quickfix-review.store.journal')._reader().seg, 2, 'moved on to segment 2')
+  assert.equals(synced_bodies(store), 'aab', 'the next sync shows the changed text')
+end)
+
+storage_test('a sealed segment missing mid-checkout is a gap until a copy of it is back', function()
+  local _, _, store, seg1 = sealed_review('gap')
+  local data = read_bytes(seg1)
+  os.remove(seg1)
+  local calls = capture_notify(function() store.all() end)
+  local gap = mentioning(calls, '000001.jsonl is missing (the journal has a gap)')
+  assert.length(gap, 1, 'the gap error')
+  assert.equals(gap[1].level, vim.log.levels.ERROR, 'an error')
+  -- A byte-identical copy: a new file
+  replace_file(seg1, data)
+  local got
+  local replays = counting_replays(function()
+    calls = capture_notify(function() got = store.all() end)
+  end)
+  assert.equals(replays, 1, 'one reload')
+  assert.equals(table.concat(bodies_of(got), ','), 'aaa', 'the same comments')
+  assert.length(got, 1, 'no duplicate')
+  assert_quiet(calls)
+end)
+
+storage_test('a sync reloads for no sealed segment that is unchanged, nor for one another Neovim sealed', function()
+  local events, _, store, seg1 = sealed_review('noreload')
+  local replays = counting_replays(function()
+    for _ = 1, 3 do assert.equals(synced_bodies(store), 'aaa', 'nothing changed') end
+  end)
+  assert.equals(replays, 0, 'no reload with nothing changed')
+  -- Another Neovim adds to segment 2 and seals it, then adds to 3 and seals it
+  local add = vim.fn.readfile(seg1)[2]
+  local fh = io.open(events .. '/000002.jsonl', 'ab')
+  fh:write(add_variant(add, 'bbb') .. '\n')
+  fh:close()
+  replace_file(events .. '/000003.jsonl', header_line(seg1, 3) .. '\n' .. add_variant(add, 'ccc') .. '\n')
+  replace_file(events .. '/000004.jsonl', header_line(seg1, 4) .. '\n')
+  local got
+  replays = counting_replays(function() got = synced_bodies(store) end)
+  assert.equals(replays, 0, 'no reload for segments another Neovim sealed')
+  assert.equals(got, 'aaa,bbb,ccc', 'the new comments')
+  assert.equals(require('quickfix-review.store.journal')._reader().seg, 4, 'moved on to segment 4')
 end)
 
 storage_test('a review left in stdpath gets one notice and no import; qfr.lua adopt brings it over', function()

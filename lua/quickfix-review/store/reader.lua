@@ -11,8 +11,9 @@
 --   move-on and M.prefix check the whole read against before hashing it),
 --   sealed (the { size, sha } of each segment before seg, by number, over
 --   its whole file as its bytes were read into the state: what a checkpoint
---   records, see store/checkpoint.lua; a step that moves on adds `id`,
---   the file.id of the read it hashed), seen (seen(path): the table of
+--   records, see store/checkpoint.lua; and `id`, the file.id of the read
+--   whose bytes were checked and hashed: checkpoint.verify's at a load, a
+--   move-on's after; sha is nil when it could not be hashed), seen (seen(path): the table of
 --   unreadable lines already warned about in `path`, see log.parse) }
 -- M.new makes one where a load starts (at a checkpoint, or segment 1), and
 -- M.read brings it up to date; M.prefix, once its checks pass, replaces
@@ -167,8 +168,9 @@ local function move_on_step(R, next_path, nsnap)
   return {
     seg = R.seg + 1, path = next_path, ino = nsnap.stat.ino, offset = nres.offset, lines = nres.lines,
     tail = tail_of(nsnap.data, nres.offset), stretches = { nst },
-    -- Missing when it can't be hashed: no checkpoint is written then
-    sealed_seg = R.seg, sealed = sha and { size = #snap.data, sha = sha, id = snap.id } or nil,
+    -- sha nil when it can't be hashed: no checkpoint is written then
+    -- (checkpoint.encode), but the id is kept for sealed_changed
+    sealed_seg = R.seg, sealed = { size = #snap.data, sha = sha, id = snap.id },
     sinks = { { res.events, R.path, R.offset, res.offset }, { nres.events, next_path, 0, nres.offset } },
   }
 end
@@ -194,6 +196,38 @@ local function commit(R, s)
     table.insert(R.stretches, s.stretch)
   end
   R.seg, R.path, R.ino, R.offset, R.lines, R.tail = s.seg, s.path, s.ino, s.offset, s.lines, s.tail
+end
+
+-- Whether a sealed segment (one below R.seg) is no longer the file R read:
+-- its stat identity (file.stat_id: device, inode, size, mtime and ctime)
+-- differs from the one R recorded for it, or it is missing. One fs_stat
+-- per sealed segment; no segment is read or hashed, as a sync runs on
+-- focus, CursorHold and BufEnter.
+--
+-- Property: after a sealed segment is rewritten (a git merge, checkout,
+-- reset or stash pop, or an edit in place), the next M.read is 'stale', so
+-- the next sync loads the review again. It assumes a rewrite changes the
+-- size, the inode number or the ctime: git can give the same inode number
+-- back, and a tool can set the mtime back, but the ctime still moves.
+-- - Rule A, the identity is of the bytes checked. Each recorded id is the
+--   fstat of the read whose bytes were checked against the review
+--   (checkpoint.verify's at a load, a move-on's after), taken before any
+--   byte of it was read (file.read). A change before that read fails its
+--   check; a change after it changes the identity.
+-- - Rule B, compare first. M.read runs this before its first step reads
+--   anything, and every sync that does not reload outright calls M.read
+--   (journal.read_tail): a change during a sync is seen by the next.
+-- - Rule C, a stale answer changes nothing. This assigns nothing and sinks
+--   nothing, so after a failed reload, or a stale read when sealing, the
+--   next call compares again.
+-- Not covered: a rewrite that leaves every stat field equal (the same size,
+-- within one timestamp tick, or a filesystem without a real change time).
+local function sealed_changed(R)
+  for n = 1, R.seg - 1 do
+    local e = R.sealed[n]
+    if not e or file.stat_id(segment.path(R.events, n)) ~= e.id then return true end
+  end
+  return false
 end
 
 -- Bring R up to date: move it to the end of the journal, handing each new
@@ -241,9 +275,13 @@ end
 -- segment, ends the call 'stale'; any other error ends it true, so what was
 -- read is shown (the next call meets the error again). Before any step
 -- moved R, an error is returned as it is.
+-- A sealed segment whose stat identity changed is 'stale' before any step
+-- (sealed_changed).
 -- Returns: true; 'stale' (R no longer matches the files: load the review
 -- again); or nil and an error
 function M.read(R, sink)
+  -- Before any step reads (sealed_changed, Rule B)
+  if sealed_changed(R) then return 'stale' end
   local moved = false
   while true do
     local s, err, where = look(R)

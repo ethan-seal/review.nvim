@@ -75,7 +75,9 @@ sides' lines. Their headers name the same journal and segment, so the merged
 file holds one header, or two when they differ in key order; a header line
 after the first is ignored on replay. Sealed segment N changes on such a
 merge, and its checkpoints and `.refs` are rejected by their content hashes
-and rebuilt.
+and rebuilt. A running Neovim compares each sealed segment's stat identity
+(device, inode, size, mtime and ctime, as of the read it checked) on every
+sync, and loads the review again when one changed.
 
 Segment and checkpoint names are zero-padded, so sorting by name sorts by
 position.
