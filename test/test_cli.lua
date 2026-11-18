@@ -354,11 +354,75 @@ assert.run_test('fixes outside a git repo fails on stderr', function()
     'the lookup error on stderr: ' .. tostring(r.stderr))
 end)
 
+-- A dir outside any repo holding `name`.txt with a comment, its review in
+-- stdpath('data') of `data`; returns its real path and that review's dir
+-- (location.stdpath_dir)
+local function make_plain_review(name, data)
+  local dir = vim.fn.tempname() .. '-' .. name
+  vim.fn.mkdir(dir, 'p')
+  dir = vim.uv.fs_realpath(dir)
+  local file = dir .. '/' .. name .. '.txt'
+  vim.fn.writefile({ 'line 1', 'line 2', 'line 3' }, file)
+  add(dir, data, { filename = file, lnum = 2, end_lnum = 2, kind = 'issue', body = 'from ' .. name })
+  local review = data .. '/nvim/quickfix-review/' .. vim.fn.fnamemodify(dir, ':t') .. '-' .. vim.fn.sha256(dir):sub(1, 12)
+  assert.truthy(vim.fn.isdirectory(review .. '/events') == 1, 'the review is in ' .. review)
+  return dir, review
+end
+
+-- Every file under `dir`, as { [relative path] = bytes }
+local function tree(dir)
+  local out = {}
+  for name, kind in vim.fs.dir(dir, { depth = math.huge }) do
+    if kind == 'file' then
+      local f = io.open(dir .. '/' .. name, 'rb')
+      assert.truthy(f, 'read ' .. name)
+      out[name] = f:read('*a')
+      f:close()
+    end
+  end
+  return out
+end
+
+assert.run_test('adopt copies a moved project\'s review into it', function()
+  local data = fresh_data()
+  local dir, old = make_plain_review('adoptmu', data)
+  local moved = dir .. '-moved'
+  assert.truthy(vim.uv.fs_rename(dir, moved), 'project moved')
+  assert.length(export(moved, data), 0, 'the moved project has no review')
+  local r = qfr(moved, data, 'adopt', old)
+  assert.equals(r.code, 0, 'exit 0: ' .. tostring(r.stderr))
+  assert.equals(r.stdout, '', 'nothing on stdout')
+  assert.truthy(r.stderr:find('Adopted the review in ' .. old .. ': 1 comments (', 1, true),
+    'the report on stderr: ' .. tostring(r.stderr))
+  local list = export(moved, data)
+  assert.length(list, 1, 'the comment is adopted')
+  assert.equals(list[1].body, 'from adoptmu', 'the old dir\'s comment')
+  assert.equals(list[1].filename, moved .. '/adoptmu.txt', 'at the file in its new place')
+  assert.equals(list[1].lnum, 2, 'at the same line')
+end)
+
+assert.run_test('adopt refuses a project that already has a review; both dirs unchanged', function()
+  local data = fresh_data()
+  local _, old = make_plain_review('adoptxi', data)
+  local dir, file = make_repo('adoptnu')
+  add(dir, data, { filename = file, lnum = 1, end_lnum = 1, kind = 'note', body = 'its own' })
+  local cur = dir .. '/.quickfix-review'
+  local old_before, cur_before = tree(old), tree(cur)
+  local r = qfr(dir, data, 'adopt', old)
+  assert.equals(r.code, 1, 'exit 1: ' .. tostring(r.stderr))
+  assert.equals(r.stdout, '', 'nothing on stdout')
+  assert.truthy(r.stderr:find('Not adopting ' .. old .. ': the current project already has a review', 1, true),
+    'the refusal on stderr: ' .. tostring(r.stderr))
+  assert.truthy(vim.deep_equal(tree(old), old_before), 'the old dir is unchanged')
+  assert.truthy(vim.deep_equal(tree(cur), cur_before), 'the current dir is unchanged')
+end)
+
 assert.run_test('usage errors exit 2 with usage on stderr', function()
   local dir = make_repo('usage')
   local data = fresh_data()
   for _, args in ipairs({ {}, { 'bogus' }, { 'respond' }, { 'respond', 'id' }, { 'export', 'extra' },
-    { 'approved', 'extra' }, { 'fixes' }, { 'fixes', '' }, { 'fixes', 'a', 'b' } }) do
+    { 'approved', 'extra' }, { 'fixes' }, { 'fixes', '' }, { 'fixes', 'a', 'b' },
+    { 'adopt' }, { 'adopt', '' }, { 'adopt', 'a', 'b' } }) do
     local r = qfr(dir, data, unpack(args))
     local label = table.concat(args, ' ')
     assert.equals(r.code, 2, 'exit 2 for "' .. label .. '"')

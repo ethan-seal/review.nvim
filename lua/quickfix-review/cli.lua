@@ -9,6 +9,7 @@
 --   respond <id> <text> answer comment <id>: add an agent turn to it
 --   fixes <id>          print comment <id>'s fix commits as a JSON array
 --   clear               remove every comment
+--   adopt <dir>         copy the review in <dir> into the current project
 --
 -- Only the result goes to stdout; every message (including the store's
 -- vim.notify, e.g. the one-time import notice) goes to stderr, so stdout
@@ -25,6 +26,7 @@ local USAGE = table.concat({
   '  respond <id> <text> answer comment <id> (adds a turn to it)',
   '  fixes <id>          print comment <id>\'s fix commits as JSON',
   '  clear               remove every comment',
+  '  adopt <dir>         copy the review in <dir> into the current project',
 }, '\n')
 
 local function err(msg)
@@ -148,6 +150,27 @@ local function clear()
   return 1
 end
 
+-- Copy the review in storage dir `dir` into the current project's, which
+-- must hold none, then load it, reporting as :ReviewAdopt does (store/adopt.lua
+-- does the copy, its checks and its locking)
+-- Returns: the exit code
+local function adopt(dir)
+  local ok, res = require('quickfix-review.store.adopt').adopt(dir)
+  if not ok then
+    err('Not adopting ' .. dir .. ': ' .. tostring(res))
+    return 1
+  end
+  local sok, serr = require('quickfix-review.store.sync').sync({ full = true })
+  if not sok then
+    err('Adopted ' .. dir .. ', but could not load it: ' .. tostring(serr))
+    return 1
+  end
+  err(string.format('Adopted the review in %s: %d comments (%d segments copied to %s)', dir,
+    #require('quickfix-review.store.view').comments(), res,
+    require('quickfix-review.store.location').resolve().events))
+  return 0
+end
+
 -- Run the command in `args` (argv after the script)
 -- Returns: the exit code: 0 on success, 1 on failure, 2 on a usage error
 function M.main(args)
@@ -159,6 +182,7 @@ function M.main(args)
     if cmd == 'approved' and #args == 1 then return approved() end
     if cmd == 'clear' and #args == 1 then return clear() end
     if cmd == 'fixes' and #args == 2 and args[2] ~= '' then return fixes(args[2]) end
+    if cmd == 'adopt' and #args == 2 and args[2] ~= '' then return adopt(args[2]) end
     if cmd == 'respond' and #args == 3 and args[2] ~= '' and args[3] ~= '' then
       return respond(args[2], args[3])
     end

@@ -887,6 +887,7 @@ headless, from inside the project: >
     nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua respond <id> '<text>'
     nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua fixes <id>
     nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear
+    nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua adopt <dir>
 <
 The review is the one for the working directory's project, found and locked
 as an interactive Neovim finds and locks it; a running Neovim shows a
@@ -941,6 +942,11 @@ fixes {id}              Print the commits that fix comment {id} as one JSON
 
                                                      *quickfix-review-qfr-clear*
 clear                   Remove every comment, as |:ReviewClear| does.
+
+                                                     *quickfix-review-qfr-adopt*
+adopt {dir}             Copy the review in {dir} into this project, which
+                        must have none yet, as |:ReviewAdopt| does. The
+                        message is on stderr.
 
                                                   *quickfix-review-qfr-trailer*
 A fix commit names each comment it answers in a `Review-Comment: <id>`

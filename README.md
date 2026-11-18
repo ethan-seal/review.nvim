@@ -223,6 +223,7 @@ nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua approved
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua respond <id> '<text>'
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua fixes <id>
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear
+nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua adopt <dir>
 ```
 
 - `export` prints the review's comments to stdout as one JSON array: `id`, `filename` (absolute), `kind`, `body`, `response` (the agent's newest answer, absent until there is one), `replies`, `approved` (`true` or `false`) and the lines it is displayed at now, `lnum` and `end_lnum` (followed through edits to the file, as in the quickfix list). `replies` is the comment's turns, oldest first (`[]` when it has none), each `{ author, kind, text, ts }`: `author` is `agent` or `user`, `kind` is `reply`, `approve` or `unapprove`, and `ts` is the time in milliseconds. `text` is absent for an approve or unapprove without text, and `ts` for an answer stored before turns were kept.
@@ -230,6 +231,7 @@ nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear
 - `respond <id> <text>` answers the comment: it adds an agent turn, keeping every earlier one, and ends an approval. `response` in `export` is then this text.
 - `fixes <id>` prints the commits that fix the comment as one JSON array, newest first (`[]` when there are none): each `{ sha, subject, ids }`, with `ids` every comment id the commit names. A fix commit is one reachable from `HEAD` whose `Review-Comment` trailers name the comment, made near the comment: within a week of it either way, or among the 1000 commits on either side of it, whichever reaches further.
 - `clear` removes every comment, as `:ReviewClear` does.
+- `adopt <dir>` copies the review in `<dir>` into this project, which must have none yet; the message is on stderr.
 
 A fix commit names each comment it answers in a `Review-Comment: <id>` trailer, in the last paragraph of its message (where git reads trailers), one per id (what `git commit --trailer 'Review-Comment: <id>'` writes, repeated per id):
 
