@@ -242,7 +242,8 @@ function M.load(loc, opts)
   local r, err = M.replay(loc.events, not (opts and opts.full) and loc.checkpoints or nil)
   if not r then return false, err end
   local R = reader.new({ events = loc.events, journal_id = r.journal_id, seg = r.seg, path = r.path, ino = r.ino,
-    offset = r.offset, lines = r.lines, sealed = r.sealed, tail = tail_at(r.path, r.offset) })
+    offset = r.offset, lines = r.lines, sealed = r.sealed, tail = tail_at(r.path, r.offset),
+    seen = function(path) return seen_lines(path, r.journal_id) end })
   if not R then return false, loc.events .. ' changed while it was read' end
   synced = fresh(loc, 'v3')
   synced.reader, synced.imports, synced.since = R, r.imports, r.since
@@ -451,6 +452,9 @@ function M.position()
   local R = synced.reader or {}
   return { mode = synced.mode, path = R.path, seg = R.seg, offset = R.offset, journal_id = R.journal_id }
 end
+
+-- Test hook: a copy of the reader (store/reader.lua), or nil
+function M._reader() return vim.deepcopy(synced.reader) end
 
 -- Views of the state. Treat every table returned as read-only.
 

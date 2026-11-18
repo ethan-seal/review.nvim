@@ -138,6 +138,161 @@ assert.run_test('a load whose tail cannot be read fails with changed while it wa
   assert.equals(ids_of(journal.comments()), comments .. ',other', 'and loads the review again')
 end)
 
+-- Properties over generated histories (test/gen_journal.lua)
+
+local gen = dofile(test_helper.root .. '/test/gen_journal.lua')
+local NEOVIM_ONLY = { kinds = gen.KINDS.neovim }
+
+-- One sync of this instance, with no Lua error: ok, err, and how many times
+-- it loaded the review again (migrate.open: only when what it read is stale)
+local function sync_once()
+  local migrate = require('quickfix-review.store.migrate')
+  local original = migrate.open
+  local reloads = 0
+  migrate.open = function(...)
+    reloads = reloads + 1
+    return original(...)
+  end
+  local ok, res, err
+  capture_notify(function() ok, res, err = pcall(sync_data) end)
+  migrate.open = original
+  if not ok then error('a sync raised: ' .. tostring(res), 0) end
+  return res, err, reloads
+end
+
+-- A sink that appends the events it is handed to `into`
+local function collect(into)
+  return function(evs)
+    for _, ev in ipairs(evs) do table.insert(into, ev) end
+  end
+end
+
+-- The fields of reader R that say where it is, printed
+local function where(R)
+  local sealed = {}
+  for n, h in pairs(R.sealed) do sealed[n] = { size = h.size, sha = h.sha } end
+  return vim.inspect({ seg = R.seg, path = R.path, ino = R.ino, offset = R.offset, lines = R.lines, tail = R.tail,
+    sealed = sealed })
+end
+
+-- Run fn with file.read replaced by wrap(original, ...)
+local function wrapping_read(wrap, fn)
+  local file = require('quickfix-review.file')
+  local original = file.read
+  file.read = function(...) return wrap(original, ...) end
+  local ok, a, b = pcall(fn)
+  file.read = original
+  if not ok then error(a, 0) end
+  return a, b
+end
+
+-- Run the steps of `seed`'s history (opts) on the review's events dir,
+-- calling at_sync(rng) where the seed says, then syncing
+local function run_history(seed, opts, at_sync)
+  local rng = gen.rng(seed * 31 + 3)
+  fresh_review()
+  for _, step in ipairs(gen.history(seed, opts)) do
+    step.run(events)
+    if rng:int(1, 2) == 1 then
+      capture_notify(function() at_sync(rng) end)
+    end
+  end
+  capture_notify(function() at_sync(rng) end)
+end
+
+assert.run_test('property: same as today: without git steps, reader.read sinks what a sync applies and ends there', function()
+  local compared = 0
+  gen.check('same as today', function(seed)
+    run_history(seed, NEOVIM_ONLY, function()
+      local journal = require('quickfix-review.store.journal')
+      local reader = require('quickfix-review.store.reader')
+      local R = journal._reader()
+      local sunk, ret = {}, nil
+      if R then ret = reader.read(R, collect(sunk)) end
+      -- The sync, the events it applies recorded
+      local reduce = require('quickfix-review.reduce')
+      local original = reduce.apply
+      local applied = {}
+      reduce.apply = function(state, ev)
+        table.insert(applied, ev)
+        return original(state, ev)
+      end
+      local ok, sres, serr, reloads = pcall(sync_once)
+      reduce.apply = original
+      if not ok then error(sres, 0) end
+      if not R then return end
+      if not sres then error('the sync failed: ' .. tostring(serr), 0) end
+      if reloads > 0 then error('a sync reloaded; reader.read returned ' .. tostring(ret), 0) end
+      if ret ~= true then error('reader.read returned ' .. tostring(ret) .. ', the sync read on', 0) end
+      if vim.inspect(sunk) ~= vim.inspect(applied) then
+        error('reader.read sank ' .. vim.inspect(sunk) .. '\nthe sync applied ' .. vim.inspect(applied), 0)
+      end
+      if where(R) ~= where(journal._reader()) then
+        error('reader.read ended at ' .. where(R) .. '\nthe sync at ' .. where(journal._reader()), 0)
+      end
+      compared = compared + 1
+    end)
+  end, NEOVIM_ONLY)
+  assert.truthy(compared > 0, 'some sync was compared')
+end)
+
+-- The ways a file.read call is made to fail: its error and code
+local FAILURES = {
+  { 'ENOENT: no such file or directory', 'ENOENT' },
+  { 'EIO: i/o error', 'EIO' },
+  { 'short read', nil },
+}
+
+assert.run_test('property: whole or nothing: a failed read leaves the reader where its last step moved it', function()
+  local failed = 0
+  gen.check('whole or nothing', function(seed)
+    run_history(seed, NEOVIM_ONLY, function(rng)
+      local journal = require('quickfix-review.store.journal')
+      local reader = require('quickfix-review.store.reader')
+      local R0 = journal._reader()
+      if R0 then
+        -- A clean read, its file.read calls counted
+        local clean, all = vim.deepcopy(R0), {}
+        local calls = 0
+        local cret = wrapping_read(function(original, ...)
+          calls = calls + 1
+          return original(...)
+        end, function() return reader.read(clean, collect(all)) end)
+        -- The same read with call c failing
+        local c, how = rng:int(1, calls), FAILURES[rng:int(1, #FAILURES)]
+        local B, sunk = vim.deepcopy(R0), {}
+        local last = vim.inspect(B)
+        local sink = collect(sunk)
+        local n = 0
+        local bret = wrapping_read(function(original, path, ...)
+          n = n + 1
+          if n == c then return nil, 'Could not read ' .. path .. ': ' .. how[1], how[2] end
+          return original(path, ...)
+        end, function()
+          return reader.read(B, function(...)
+            sink(...)
+            last = vim.inspect(B)
+          end)
+        end)
+        local said = string.format('call %d of %d failing with %s (returned %s)', c, calls, how[1], tostring(bret))
+        if vim.inspect(B) ~= last then
+          error(said .. ': the reader is not where its last step left it:\n' .. vim.inspect(B) .. '\nnot\n' .. last, 0)
+        end
+        -- Reading on from there gives the rest: nothing lost or read twice
+        local rret = reader.read(B, collect(sunk))
+        if rret ~= cret then error(said .. ': reading on returned ' .. tostring(rret), 0) end
+        if vim.inspect(sunk) ~= vim.inspect(all) then
+          error(said .. ': sank ' .. vim.inspect(sunk) .. '\nnot ' .. vim.inspect(all), 0)
+        end
+        if where(B) ~= where(clean) then error(said .. ': ended at ' .. where(B) .. '\nnot ' .. where(clean), 0) end
+        failed = failed + 1
+      end
+      sync_once()
+    end)
+  end, NEOVIM_ONLY)
+  assert.truthy(failed > 0, 'some read was made to fail')
+end)
+
 test_helper.remove_storage()
 restart()
 test_helper.cleanup_test_environment()

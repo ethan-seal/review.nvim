@@ -40,8 +40,9 @@ end
 -- #data is exactly the clamped range (an empty range reads nothing and gives
 -- ''). `stat` is the fstat of the fd, taken before any byte is read.
 -- Returns: { data, from, stat, id (M.id(stat)) }, or nil, an error and a
--- code: the libuv error name (e.g. 'ENOENT') when the OS gave one. Never
--- data with an error, and never data without a stat.
+-- code: the libuv error name (e.g. 'ENOENT') when the OS gave one, or
+-- 'ESHORT' when the file is shorter than `from`. Never data with an error,
+-- and never data without a stat.
 function M.read(path, from, upto)
   from = from or 0
   local fd, err, code = uv.fs_open(path, 'r', 0)
@@ -54,7 +55,7 @@ function M.read(path, from, upto)
   end
   if from > stat.size then
     uv.fs_close(fd)
-    return nil, path .. ' is shorter than what was read of it'
+    return nil, path .. ' is shorter than what was read of it', 'ESHORT'
   end
   upto = math.max(from, math.min(upto or stat.size, stat.size))
 
