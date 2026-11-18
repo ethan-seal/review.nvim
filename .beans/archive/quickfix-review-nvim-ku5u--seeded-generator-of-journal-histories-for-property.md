@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-ku5u
 title: Seeded generator of journal histories for property tests
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-15T15:56:21Z
-updated_at: 2026-11-17T02:14:59Z
+updated_at: 2026-11-18T02:04:38Z
 parent: quickfix-review-nvim-xeal
 ---
 
