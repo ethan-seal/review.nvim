@@ -1184,6 +1184,98 @@ assert.run_test('no rewrite: :ReviewSave, a quit and a move-on each write a chec
   end
 end)
 
+-- A body long enough that a comment before it is more than 256 bytes
+-- (reader.TAIL_BYTES) from the end of its segment
+local LONG = string.rep('x', 300)
+
+-- A review whose segment 1 holds "one" and then LONG, so "one" is more
+-- than 256 bytes back; returns the store, the path of segment 1 and its
+-- bytes with "one" rewritten as "ONE"
+local function one_far_back(opts)
+  reset(opts)
+  local store = require('quickfix-review.store')
+  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
+  assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = LONG }), 'added a long one')
+  local seg1 = test_helper.segment_path(1)
+  local before = read_bytes(seg1)
+  local at = before:find('"body":"one"', 1, true)
+  assert.truthy(at and #before - at > 256, 'precondition: "one" is more than 256 bytes before the end')
+  local swapped = before:gsub('"body":"one"', '"body":"ONE"')
+  return store, seg1, swapped
+end
+
+assert.run_test('Reproduction: a rewrite more than 256 bytes back before the move-on: the new comments show', function()
+  -- Measured, so segment 1 seals on the long comment, not before it
+  reset()
+  local store = require('quickfix-review.store')
+  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'measured')
+  local limit = #read_bytes(test_helper.segment_path(1)) + 50
+  reset({ segment_max_bytes = limit })
+  store = require('quickfix-review.store')
+  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
+  assert.length(segs(), 1, 'not sealed yet')
+  assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = LONG }), 'added a long one, sealing 1')
+  assert.length(segs(), 2, 'segment 1 sealed')
+  vim.fn.delete(checkpoints, 'rf')
+  local seg1 = test_helper.segment_path(1)
+  local before = read_bytes(seg1)
+  local at = before:find('"body":"one"', 1, true)
+  assert.truthy(at and #before - at > 256, 'precondition: "one" is more than 256 bytes before the end of segment 1')
+  local swapped = before:gsub('"body":"one"', '"body":"ONE"')
+  local h
+  local ok, shown = start_with(function()
+    h = test_helper.rewrite_before(require('quickfix-review.file'), 'read', seg1, seg1, swapped, 3)
+    return h.restore
+  end, function(s)
+    local loaded = bodies(require('quickfix-review.store.journal').comments())
+    return { loaded = loaded, shown = bodies(s.all()) }
+  end)
+  if not ok then error(shown, 0) end
+  assert.truthy(h.fired, 'segment 1 rewritten before its 3rd read')
+  assert.equals(shown.loaded, 'ONE,' .. LONG, 'the load holds the new comment')
+  assert.equals(shown.shown, 'ONE,' .. LONG, 'the new comment shows')
+  qf, store = restart() -- quitting writes a checkpoint
+  assert.equals(bodies(store.all()), 'ONE,' .. LONG, 'still after a restart')
+  qf, store = restart({}, true)
+  assert.equals(bodies(store.all()), 'ONE,' .. LONG, 'and from that checkpoint')
+end)
+
+assert.run_test(':ReviewSave after a rewrite more than 256 bytes back writes no checkpoint and says why', function()
+  local store, seg1, swapped = one_far_back()
+  rewrite_in_place(seg1, swapped)
+  local files = vim.inspect(test_helper.checkpoint_files())
+  local ok, msg
+  capture_notify(function() ok, msg = store.save() end)
+  assert.falsy(ok, ':ReviewSave fails')
+  assert.truthy(tostring(msg):find('Could not write a checkpoint in', 1, true), 'reported: ' .. tostring(msg))
+  assert.truthy(tostring(msg):find('no checkpoint written:', 1, true), 'no checkpoint: ' .. tostring(msg))
+  assert.truthy(tostring(msg):find('was rewritten', 1, true), 'and why: ' .. tostring(msg))
+  assert.equals(vim.inspect(test_helper.checkpoint_files()), files, 'no new checkpoint file')
+  assert.equals(bodies(store.all()), 'one,' .. LONG, 'the old comments are still listed')
+  qf, store = restart() -- a quit tries again
+  assert.equals(vim.inspect(test_helper.checkpoint_files()), files, 'the quit wrote none either')
+  assert.equals(bodies(store.all()), 'ONE,' .. LONG, 'a restart shows the rewritten comments')
+end)
+
+assert.run_test('sealing after a rewrite more than 256 bytes back warns, and the next sync shows the new comments', function()
+  local store, seg1, swapped = one_far_back()
+  rewrite_in_place(seg1, swapped)
+  require('quickfix-review.config').options.segment_max_bytes = 1
+  local calls = capture_notify(function()
+    assert.truthy(store.add({ filename = abs, lnum = 3, kind = 'note', body = 'three' }), 'added three')
+  end)
+  local warned = mentioning(calls, 'could not seal ' .. seg1 .. ': the new segment could not be read')
+  assert.length(warned, 1, 'the WARN: ' .. vim.inspect(calls))
+  assert.equals(warned[1].level, vim.log.levels.WARN, 'a WARN')
+  require('quickfix-review.config').options.segment_max_bytes = 4 * 1024 * 1024
+  local list
+  capture_notify(function()
+    require('quickfix-review.store.sync').sync_data()
+    list = store.all()
+  end)
+  assert.equals(bodies(list), 'ONE,' .. LONG .. ',three', 'the next sync shows the rewritten comments')
+end)
+
 assert.run_test('a stale try leaves no ids: a replay with ids and records holds each comment once', function()
   local journal = require('quickfix-review.store.journal')
   local reader = require('quickfix-review.store.reader')
@@ -1351,6 +1443,19 @@ assert.run_test('property: a checkpoint written after a move-on loads at the nex
     if in_memory() ~= got then error('after the restart ' .. in_memory() .. '\nbefore ' .. got, 0) end
   end, NEOVIM_ONLY)
   assert.truthy(moved_on > 0, 'some history moved on to a new segment')
+end)
+
+assert.run_test('property: after a rewrite in place anywhere before the read position, a quit and a restart show the oracle\'s comments', function()
+  local kinds = vim.list_extend(vim.list_extend({}, gen.KINDS.neovim), gen.KINDS.git)
+  table.insert(kinds, 'rewrite_back')
+  local opts = { kinds = kinds }
+  gen.check('rewrite back', function(seed)
+    fresh_review()
+    run_syncing(gen.history(seed, opts), gen.rng(seed * 31 + 3))
+    capture_notify(function() restart() end)
+    local want = shape(gen.oracle(events))
+    if in_memory() ~= want then error('after a restart ' .. in_memory() .. '\nthe oracle ' .. want, 0) end
+  end, opts)
 end)
 
 test_helper.remove_storage()

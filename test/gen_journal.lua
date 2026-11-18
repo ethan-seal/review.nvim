@@ -46,9 +46,14 @@ for by, kinds in pairs(M.KINDS) do
 end
 -- Every kind, in a fixed order (the draw order)
 local ALL_KINDS = vim.list_extend(vim.list_extend({}, M.KINDS.neovim), M.KINDS.git)
+-- Opt-in kinds: drawn only when opts.kinds names them, so the default
+-- histories stay as they were. rewrite_back rewrites bytes a sync alone
+-- does not notice (more than TAIL before the end), so a property that
+-- expects syncs to settle can't take it.
+BY.rewrite_back = 'git'
 
--- How many bytes at a segment's end rewrite_tail may change (journal.lua's
--- TAIL_BYTES: the bytes kept to tell a rewritten segment from an appended one)
+-- How many bytes at a segment's end rewrite_tail may change (reader.lua's
+-- M.TAIL_BYTES: the bytes kept to tell a rewritten segment from an appended one)
 local TAIL = 256
 
 ---------------------------------------------------------------------------
@@ -299,6 +304,9 @@ local function applies(m, kind)
   if kind == 'remove_next' then return m.next ~= nil end
   if kind == 'headerless_next' then return m.next == nil end
   if kind == 'rewrite_tail' then return m.body[m.cur] == true end
+  -- Only the last segment: a sealed one rewritten after a move-on is not
+  -- told (quickfix-review-nvim-wuij)
+  if kind == 'rewrite_back' then return m.body[m.cur] == true and m.next == nil end
   return true
 end
 
@@ -471,6 +479,34 @@ function make.rewrite_tail(m)
       local first_nl = data:find('\n', 1, true) or #data
       local eligible = {}
       for p = math.max(first_nl + 1, #data - TAIL + 1), #data do
+        if data:byte(p) ~= 10 then table.insert(eligible, p) end
+      end
+      if #eligible == 0 then return end
+      local r = M.rng(sub)
+      for _ = 1, r:int(1, 4) do
+        local p = r:pick(eligible)
+        local i = r:int(1, #ALPHABET)
+        rewrite_at(path, p - 1, ALPHABET:sub(i, i))
+      end
+    end,
+  }
+end
+
+-- Like rewrite_tail, but anywhere in segment cur after its header, which
+-- the reader may have read more than TAIL bytes back
+function make.rewrite_back(m)
+  local n = m.cur
+  local sub = m.rng:int(1, MOD - 1)
+  return {
+    describe = string.format('rewrite_back: rewrite bytes in place anywhere after the header of %s (sub-seed %d)',
+      seg_name(n), sub),
+    run = function(events)
+      local path = seg_path(events, n)
+      local data = read_all(path)
+      if not data then fail('read', path, 'missing') end
+      local first_nl = data:find('\n', 1, true) or #data
+      local eligible = {}
+      for p = first_nl + 1, #data do
         if data:byte(p) ~= 10 then table.insert(eligible, p) end
       end
       if #eligible == 0 then return end

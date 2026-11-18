@@ -274,6 +274,45 @@ assert.run_test('sealing by another Neovim leaves comments, signs and trash as t
   reset()
 end)
 
+assert.run_test('moving on after a rewrite more than 256 bytes back loads the review again, with the new comments', function()
+  reset()
+  local store = require('quickfix-review.store')
+  local long = string.rep('x', 300)
+  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
+  assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = long }), 'added a long one')
+  local fh = io.open(log_file, 'rb')
+  assert.truthy(fh, 'opened segment 1')
+  local data = fh:read('*a')
+  fh:close()
+  local at = data:find('"body":"one"', 1, true)
+  assert.truthy(at and #data - at > 256, 'precondition: "one" is more than 256 bytes before the end')
+  -- git rewrites the segment being written in place, far back
+  local fd = vim.uv.fs_open(log_file, 'r+', 438)
+  assert.truthy(fd, 'opened for writing')
+  assert.equals(vim.uv.fs_write(fd, '"body":"ONE"', at - 1), 12, 'rewritten in place')
+  vim.uv.fs_close(fd)
+
+  -- Another Neovim adds a comment and seals: 000002.jsonl appears
+  local seal = 'require("quickfix-review.config").options.segment_max_bytes = 1; '
+  other(seal .. string.format('assert(store.add({ filename = %q, lnum = 3, kind = "note", body = "three" }))', abs))
+  assert.truthy(vim.uv.fs_stat(test_helper.segment_path(2)) ~= nil, '000002.jsonl written')
+
+  local migrate = require('quickfix-review.store.migrate')
+  local original = migrate.open
+  local reloads = 0
+  migrate.open = function(...)
+    reloads = reloads + 1
+    return original(...)
+  end
+  local ok, err = pcall(vim.api.nvim_exec_autocmds, 'CursorHold', {})
+  migrate.open = original
+  if not ok then error(err, 0) end
+  assert.truthy(reloads > 0, 'the review was loaded again')
+  local bodies = vim.tbl_map(function(c) return c.body end, qf.comments())
+  assert.equals(table.concat(bodies, ','), 'ONE,' .. long .. ',three', 'the rewritten comments show')
+  reset()
+end)
+
 assert.run_test('a journal replaced by another one (a new segment 1) is loaded from the start', function()
   reset()
   vim.fn.cursor(1, 1)

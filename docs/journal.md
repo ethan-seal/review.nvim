@@ -144,7 +144,9 @@ position.
   256 bytes) before the position moves; a git checkout that replaced,
   removed or rewrote a segment fails the check, and so does a next segment
   whose header `journal_id` differs from the one in memory. Either way the
-  review is loaded again.
+  review is loaded again. A rewrite in place is told from an append by the
+  last 256 bytes read at each sync, and by every byte read at a checkpoint
+  and at a move-on.
 
 ## Checkpoints
 
