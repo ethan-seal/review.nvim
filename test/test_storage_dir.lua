@@ -578,7 +578,7 @@ storage_test('import happens once: a cleared review is not re-imported', functio
   calls = capture_notify(function() cd(c) end)
   assert.length(store.all(), 0, 'no comments for an unrelated project')
   assert.length(mentioning(calls, 'imported'), 0, 'no notice for 0 imported')
-  -- An empty import starts no journal: the dir stays empty (so :ReviewAdopt
+  -- An empty import starts no journal: the dir stays empty (so qfr.lua adopt
   -- can fill it)
   assert.equals(vim.fn.glob(store.events_dir() .. '/*.jsonl'), '', 'no journal for an empty import')
 end)
@@ -1299,7 +1299,19 @@ storage_test('a retry window expiring between the snapshot and the add keeps bot
   end)
 end)
 
--- Repo-relative filenames and :ReviewAdopt (bean fgb6)
+-- Repo-relative filenames and qfr.lua adopt (bean fgb6)
+
+-- Adopt the review in storage dir `dir` into the current project with
+-- store/adopt.lua, then load it with a full sync, as qfr.lua adopt does
+-- Returns: ok, and the number of segments copied or the reason it refused
+local function adopt_review(dir)
+  local ok, res = require('quickfix-review.store.adopt').adopt(dir)
+  if not ok then return false, res end
+  local _, store = mods()
+  local sok, serr = store.reload()
+  assert.truthy(sok, 'the adopted review loads: ' .. tostring(serr))
+  return true, res
+end
 
 local function ino(path)
   local st = vim.uv.fs_stat(path)
@@ -1445,7 +1457,7 @@ storage_test('a log written with absolute filenames loads unchanged, its bytes u
   assert.equals(raw[2].filename, 'sigma.txt', 'the new one is relative')
 end)
 
-storage_test(':ReviewAdopt after moving the project: the comment is at the same file and line', function()
+storage_test('qfr.lua adopt after moving the project: the comment is at the same file and line', function()
   local a, file = make_plain('mu')
   cd(a)
   restart()
@@ -1468,8 +1480,8 @@ storage_test(':ReviewAdopt after moving the project: the comment is at the same 
   assert.length(store.all(), 0, 'the moved project starts with an empty review')
   local new = store.dir()
   assert.not_equals(new, old, 'in another dir')
-  local calls = capture_notify(function() vim.cmd('ReviewAdopt ' .. vim.fn.fnameescape(old)) end)
-  assert.length(mentioning(calls, 'Adopted'), 1, 'reported')
+  local ok, res = adopt_review(old)
+  assert.truthy(ok, 'adopted: ' .. tostring(res))
   assert.truthy(vim.fn.glob(old .. '/checkpoints/*') ~= '', 'the old review has a checkpoint')
   assert.equals(vim.fn.glob(new .. '/checkpoints/*'), '', 'checkpoints are not copied (rebuilt)')
   local all = store.all()
@@ -1494,7 +1506,7 @@ storage_test(':ReviewAdopt after moving the project: the comment is at the same 
   assert.length(saved(old .. '/events'), 1, 'the old review still holds one comment')
 end)
 
-storage_test(':ReviewAdopt after moving the project, with a legacy global file to import from', function()
+storage_test('qfr.lua adopt after moving the project, with a legacy global file to import from', function()
   local a, file = make_plain('omi')
   local x = make_plain('omx')
   local y = make_plain('omy')
@@ -1519,8 +1531,8 @@ storage_test(':ReviewAdopt after moving the project, with a legacy global file t
   assert.not_equals(new, old, 'in another dir')
   -- The legacy import ran and found nothing: the dir holds no journal
   assert.length(segment_files(new), 0, 'no journal started by an empty import')
-  local calls = capture_notify(function() vim.cmd('ReviewAdopt ' .. vim.fn.fnameescape(old)) end)
-  assert.length(mentioning(calls, 'Adopted'), 1, 'adopted')
+  local ok, res = adopt_review(old)
+  assert.truthy(ok, 'adopted: ' .. tostring(res))
   local all = store.all()
   assert.length(all, 1, 'the comment is adopted')
   assert.equals(all[1].filename, moved .. '/omi.txt', 'at the same file, in its new place')
@@ -1529,7 +1541,7 @@ storage_test(':ReviewAdopt after moving the project, with a legacy global file t
   assert.truthy(vim.fn.filereadable(legacy) == 1, 'the legacy file is still there')
 end)
 
-storage_test(':ReviewAdopt refuses when the current project already has a review', function()
+storage_test('qfr.lua adopt refuses when the current project already has a review', function()
   local a, file_a = make_plain('nu')
   local b, file_b = make_plain('xi2')
   cd(a)
@@ -1542,11 +1554,9 @@ storage_test(':ReviewAdopt refuses when the current project already has a review
   local new = store.dir()
   local before = read_bytes(new .. '/events/000001.jsonl')
   local old_before = read_bytes(old .. '/events/000001.jsonl')
-  local ok, msg
-  local calls = capture_notify(function() ok, msg = qf.adopt(old) end)
+  local ok, reason = adopt_review(old)
   assert.falsy(ok, 'refused')
-  assert.truthy(msg:find('already has a review', 1, true), 'saying why: ' .. tostring(msg))
-  assert.length(mentioning(calls, 'already has a review'), 1, 'reported')
+  assert.truthy(reason:find('already has a review', 1, true), 'saying why: ' .. tostring(reason))
   assert.equals(read_bytes(new .. '/events/000001.jsonl'), before, 'the current review is unchanged')
   assert.equals(read_bytes(old .. '/events/000001.jsonl'), old_before, 'the old review is unchanged')
   local all = store.all()
@@ -1554,7 +1564,7 @@ storage_test(':ReviewAdopt refuses when the current project already has a review
   assert.equals(all[1].body, 'in b', 'its own')
 end)
 
-storage_test(':ReviewAdopt refuses its own dir, a dir with no review, and a storage_file setup', function()
+storage_test('qfr.lua adopt refuses its own dir, a dir with no review, and a storage_file setup', function()
   local a = make_plain('omega')
   local empty = vim.fn.tempname() .. '-empty'
   vim.fn.mkdir(empty, 'p')
@@ -1562,22 +1572,22 @@ storage_test(':ReviewAdopt refuses its own dir, a dir with no review, and a stor
   restart()
   local _, store = mods()
   capture_notify(function()
-    local ok, msg = store.adopt(empty)
+    local ok, reason = adopt_review(empty)
     assert.falsy(ok, 'a dir with no review is refused')
-    assert.truthy(msg:find('no v3 review', 1, true), 'saying why: ' .. msg)
+    assert.truthy(reason:find('no v3 review', 1, true), 'saying why: ' .. reason)
     vim.fn.mkdir(store.dir(), 'p')
-    ok, msg = store.adopt(store.dir())
+    ok, reason = adopt_review(store.dir())
     assert.falsy(ok, 'its own dir is refused')
-    assert.truthy(msg:find('own storage dir', 1, true), 'saying why: ' .. msg)
+    assert.truthy(reason:find('own storage dir', 1, true), 'saying why: ' .. reason)
   end)
   restart({ storage_file = test_helper.storage_file })
   _, store = mods()
-  local ok, msg = store.adopt(empty)
+  local ok, reason = adopt_review(empty)
   assert.falsy(ok, 'refused with an explicit storage_file')
-  assert.truthy(msg:find('per-project', 1, true), 'saying why: ' .. msg)
+  assert.truthy(reason:find('per-project', 1, true), 'saying why: ' .. reason)
 end)
 
--- Pre-relative absolute filenames and :ReviewAdopt (bean 6t6e)
+-- Pre-relative absolute filenames and qfr.lua adopt (bean 6t6e)
 
 -- Write, by hand, a review as it was logged before filenames were relative
 -- into the storage dir `dir`: segment 1 with an add of each record (absolute
@@ -1606,8 +1616,8 @@ local function move_and_adopt(a, old)
   restart()
   local _, store = mods()
   assert.length(store.all(), 0, 'the moved project starts with an empty review')
-  local calls = capture_notify(function() vim.cmd('ReviewAdopt ' .. vim.fn.fnameescape(old)) end)
-  assert.length(mentioning(calls, 'Adopted'), 1, 'adopted')
+  local ok, res = adopt_review(old)
+  assert.truthy(ok, 'adopted: ' .. tostring(res))
   return moved, store.dir(), store
 end
 
@@ -1637,7 +1647,7 @@ local function by_id(list)
   return out
 end
 
-storage_test(':ReviewAdopt remaps absolute filenames logged before they were relative', function()
+storage_test('qfr.lua adopt remaps absolute filenames logged before they were relative', function()
   local a, file = make_plain('tau')
   local old = stdpath_dir(a)
   write_absolute_review(old, { { id = 'abs1', filename = file, lnum = 2 } })
@@ -1728,8 +1738,8 @@ storage_test('a dir whose journal holds only an empty import is accepted by adop
   _, store = mods()
   assert.equals(store.dir(), new, 'the planted dir')
   assert.length(store.all(), 0, 'empty')
-  local ok, msg = store.adopt(old)
-  assert.truthy(ok, 'adopted: ' .. tostring(msg))
+  local ok, reason = adopt_review(old)
+  assert.truthy(ok, 'adopted: ' .. tostring(reason))
   local all = store.all()
   assert.length(all, 1, 'the comment is adopted')
   assert.equals(all[1].body, 'to adopt', 'the comment')
@@ -1745,10 +1755,10 @@ storage_test('a dir whose journal holds only an empty import is accepted by adop
   store.clear()
   local before = read_bytes(store.dir() .. '/events/000001.jsonl')
   capture_notify(function()
-    ok, msg = store.adopt(old)
+    ok, reason = adopt_review(old)
   end)
   assert.falsy(ok, 'a cleared review is refused')
-  assert.truthy(msg:find('already has a review', 1, true), 'saying why: ' .. tostring(msg))
+  assert.truthy(reason:find('already has a review', 1, true), 'saying why: ' .. tostring(reason))
   assert.equals(read_bytes(store.dir() .. '/events/000001.jsonl'), before, 'unchanged')
 end)
 
@@ -1839,8 +1849,8 @@ storage_test('a fresh in-repo review: only events/ and snapshots/ are tracked, l
   local a, file = make_repo('hyg')
   cd(a)
   restart({ segment_max_bytes = 1 })
-  local adopted = capture_notify(function() vim.cmd('ReviewAdopt ' .. vim.fn.fnameescape(old)) end)
-  assert.length(mentioning(adopted, 'Adopted'), 1, 'adopted: ' .. vim.inspect(adopted))
+  local ok, res = adopt_review(old)
+  assert.truthy(ok, 'adopted: ' .. tostring(res))
   local _, store = mods()
   snapshots = require('quickfix-review.snapshots')
   note(file, 'one')
@@ -2131,7 +2141,7 @@ storage_test('a segment rewritten in place, same inode and longer, is reloaded, 
   assert.equals(table.concat(bodies_of(store.all()), ","), table.concat({ 'one', 'xx', 'yy' }, ","), 'the same after a restart')
 end)
 
-storage_test('a review left in stdpath gets one notice and no import; :ReviewAdopt brings it over', function()
+storage_test('a review left in stdpath gets one notice and no import; qfr.lua adopt brings it over', function()
   local a, file = make_repo('mig')
   local old = stdpath_dir(a)
   write_absolute_review(old, { { id = 'old1', filename = file, lnum = 2 }, { id = 'old2', filename = file, lnum = 3 } })
@@ -2151,8 +2161,8 @@ storage_test('a review left in stdpath gets one notice and no import; :ReviewAdo
     'naming qfr.lua adopt and the old dir: ' .. moved[1].msg)
   assert.truthy(moved[1].msg:find('2 comment', 1, true), 'and the count')
   assert.length(test_helper.segments_of(repo_dir(a) .. '/events'), 0, 'no journal started, so no import op')
-  local adopted = capture_notify(function() vim.cmd('ReviewAdopt ' .. vim.fn.fnameescape(old)) end)
-  assert.length(mentioning(adopted, 'Adopted'), 1, 'adopted')
+  local ok, res = adopt_review(old)
+  assert.truthy(ok, 'adopted: ' .. tostring(res))
   local _, store = mods()
   assert.length(store.all(), 2, 'both comments')
   local after = tree(old)
@@ -2178,7 +2188,7 @@ storage_test('a review left in stdpath gets one notice and no import; :ReviewAdo
   assert.truthy(ids.old1 and ids.old2, 'by id')
 end)
 
-storage_test('with a legacy file too, the moved notice still stops the import, before and after :ReviewAdopt', function()
+storage_test('with a legacy file too, the moved notice still stops the import, before and after qfr.lua adopt', function()
   local a, file = make_repo('migl')
   local b = make_plain('miglb')
   local legacy = seed_legacy(a, b)
@@ -2194,8 +2204,8 @@ storage_test('with a legacy file too, the moved notice still stops the import, b
   end)
   assert.length(mentioning(calls, 'is now kept in ' .. repo_dir(a)), 1, 'one notice')
   assert.length(test_helper.segments_of(repo_dir(a) .. '/events'), 0, 'import_legacy did not run')
-  local adopted = capture_notify(function() vim.cmd('ReviewAdopt ' .. vim.fn.fnameescape(old)) end)
-  assert.length(mentioning(adopted, 'Adopted'), 1, 'adopted')
+  local ok, res = adopt_review(old)
+  assert.truthy(ok, 'adopted: ' .. tostring(res))
   local again = capture_notify(function()
     restart()
     local _, store = mods()
@@ -2206,15 +2216,16 @@ storage_test('with a legacy file too, the moved notice still stops the import, b
   assert.equals(read_bytes(legacy), legacy_bytes, 'the legacy file is untouched')
 end)
 
-storage_test('adding a comment before :ReviewAdopt makes the adopt refuse', function()
+storage_test('adding a comment before qfr.lua adopt makes the adopt refuse', function()
   local a, file = make_repo('migr')
   local old = stdpath_dir(a)
   write_absolute_review(old, { { id = 'old1', filename = file, lnum = 2 } })
   cd(a)
   capture_notify(function() restart() end)
   note(file, 'new here')
-  local calls = capture_notify(function() vim.cmd('ReviewAdopt ' .. vim.fn.fnameescape(old)) end)
-  assert.length(mentioning(calls, 'already has a review'), 1, 'refused')
+  local ok, reason = adopt_review(old)
+  assert.falsy(ok, 'refused')
+  assert.truthy(tostring(reason):find('already has a review', 1, true), 'saying why: ' .. tostring(reason))
 end)
 
 storage_test('a comments.json-only stdpath review gets the notice that it can\'t be adopted', function()
@@ -2287,8 +2298,8 @@ storage_test('adopting into a marker-only in-repo dir works and keeps the marker
   local attrs = read_bytes(dir .. '/events/.gitattributes')
   cd(a)
   restart()
-  local calls = capture_notify(function() vim.cmd('ReviewAdopt ' .. vim.fn.fnameescape(old)) end)
-  assert.length(mentioning(calls, 'Adopted'), 1, 'adopted')
+  local ok, res = adopt_review(old)
+  assert.truthy(ok, 'adopted: ' .. tostring(res))
   assert.equals(read_bytes(dir .. '/events/.gitattributes'), attrs, 'the marker is intact')
   local _, store = mods()
   assert.length(store.all(), 1, 'the comment came over')
@@ -2303,8 +2314,8 @@ storage_test('adopting from a marker-only dir is refused', function()
   local plain = make_plain('mkto')
   cd(plain)
   restart()
-  local calls = capture_notify(function() vim.cmd('ReviewAdopt ' .. vim.fn.fnameescape(src)) end)
-  assert.length(mentioning(calls, 'Adopted'), 0, 'not adopted')
+  local ok, reason = adopt_review(src)
+  assert.falsy(ok, 'not adopted: ' .. tostring(reason))
 end)
 
 -- A repo `name` whose in-repo review holds one comment, written through
@@ -2317,14 +2328,15 @@ local function repo_with_comment(name)
   return a, repo_dir(a)
 end
 
--- Adopt `src` into a new, empty repo; returns ok, msg and the store
+-- Adopt `src` into a new, empty repo; returns ok, the segment count or the
+-- reason, and the store
 local function adopt_into_new_repo(src, name)
   local b = make_repo(name)
   cd(b)
   restart()
   local _, store = mods()
-  local ok, msg = store.adopt(src)
-  return ok, msg, store
+  local ok, res = adopt_review(src)
+  return ok, res, store
 end
 
 local function assert_no_flat_locks(src)
@@ -2334,8 +2346,8 @@ end
 
 storage_test('adopt from an in-repo source locks it under local/', function()
   local _, src = repo_with_comment('irsrc')
-  local ok, msg, store = adopt_into_new_repo(src, 'irdst')
-  assert.truthy(ok, 'adopted: ' .. tostring(msg))
+  local ok, reason, store = adopt_into_new_repo(src, 'irdst')
+  assert.truthy(ok, 'adopted: ' .. tostring(reason))
   local all = store.all()
   assert.length(all, 1, 'the comment is adopted')
   assert.equals(all[1].body, 'from irsrc', 'the comment')
@@ -2353,8 +2365,8 @@ storage_test('adopt from a fresh clone adds nothing to its git status', function
   assert.truthy(vim.uv.fs_stat(src .. '/events/.gitattributes'), 'the clone has the marker file')
   assert.equals(vim.uv.fs_stat(src .. '/local'), nil, 'the clone has no local/')
   assert.equals(git(clone, 'status', '--porcelain'), '', 'the clone starts clean')
-  local ok, msg, store = adopt_into_new_repo(src, 'fcdst')
-  assert.truthy(ok, 'adopted: ' .. tostring(msg))
+  local ok, reason, store = adopt_into_new_repo(src, 'fcdst')
+  assert.truthy(ok, 'adopted: ' .. tostring(reason))
   local all = store.all()
   assert.length(all, 1, 'the comment is adopted')
   assert.equals(all[1].body, 'from fcsrc', 'the comment')
@@ -2386,17 +2398,17 @@ storage_test('adopt from a locked in-repo source times out and adopts nothing', 
       if data and data:find('ready') then ready = true end
     end,
   })
-  local ok, msg, store
+  local ok, reason, store
   local run_ok, err = pcall(function()
     assert.truthy(vim.wait(10000, function() return ready end, 10), 'the child took the lock')
-    ok, msg, store = adopt_into_new_repo(src, 'lkdst')
+    ok, reason, store = adopt_into_new_repo(src, 'lkdst')
   end)
   child:kill(9)
   child:wait()
   if not run_ok then error(err, 0) end
   assert.falsy(ok, 'not adopted')
-  assert.truthy(tostring(msg):find('Timed out waiting for the lock ' .. src .. '/local/', 1, true),
-    'the lock-timeout reason: ' .. tostring(msg))
+  assert.truthy(tostring(reason):find('Timed out waiting for the lock ' .. src .. '/local/', 1, true),
+    'the lock-timeout reason: ' .. tostring(reason))
   assert.length(store.all(), 0, 'the current project has no comments')
   assert.falsy(require('quickfix-review.store.location').has_review(
     require('quickfix-review.store.location').resolve()), 'and no review')
