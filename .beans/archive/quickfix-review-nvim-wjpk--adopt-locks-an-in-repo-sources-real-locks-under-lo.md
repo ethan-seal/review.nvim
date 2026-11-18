@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-wjpk
 title: Adopt locks an in-repo source's real locks under local/
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-11-08T04:37:27Z
-updated_at: 2026-11-16T23:00:52Z
+updated_at: 2026-11-18T00:45:45Z
 parent: quickfix-review-nvim-e143
 ---
 
