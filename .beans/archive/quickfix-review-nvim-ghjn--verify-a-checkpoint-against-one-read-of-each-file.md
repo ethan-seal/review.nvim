@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-ghjn
 title: Verify a checkpoint against one read of each file, and reuse a segment's hash only while its stat identity holds
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-15T03:59:00Z
-updated_at: 2026-11-17T02:12:24Z
+updated_at: 2026-11-18T01:46:15Z
 parent: quickfix-review-nvim-xeal
 blocked_by:
     - quickfix-review-nvim-f4bv
