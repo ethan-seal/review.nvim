@@ -77,60 +77,113 @@ local function ids_of(list)
   return table.concat(out, ',')
 end
 
-local function sync_data() return require('quickfix-review.store.sync').sync_data() end
+local function sync_data(opts) return require('quickfix-review.store.sync').sync_data(opts) end
 
-assert.run_test('reader.new refuses a position whose tail could not be read', function()
+-- Run fn with mod[name] replaced by wrap(original, ...)
+local function wrapping(mod, name, wrap, fn)
+  local original = mod[name]
+  mod[name] = function(...) return wrap(original, ...) end
+  local ok, a, b = pcall(fn)
+  mod[name] = original
+  if not ok then error(a, 0) end
+  return a, b
+end
+
+-- A sink that collects the bodies of the comments it is handed in `into`
+local function bodies_into(into)
+  return function(evs)
+    for _, ev in ipairs(evs) do
+      if ev.comment then table.insert(into, ev.comment.body) end
+    end
+  end
+end
+
+assert.run_test('reader.new at segment 1: stale when it is missing or of another journal', function()
   local reader = require('quickfix-review.store.reader')
-  local fields = { events = events, journal_id = 'j', seg = 1, path = test_helper.segment_path(1), ino = 1,
-    offset = 10, lines = 1, sealed = {} }
-  local R, why = reader.new(fields)
-  assert.equals(R, nil, 'no reader')
-  assert.equals(why, 'stale', 'stale')
-  R = reader.new(vim.tbl_extend('force', fields, { offset = 0 }))
-  assert.truthy(R, 'at the start of the file nothing was read before the position')
-  assert.equals(R.tail, '', 'its tail is empty')
-  R = reader.new(vim.tbl_extend('force', fields, { tail = 'x' }))
-  assert.truthy(R, 'a tail read gives a reader')
-  assert.equals(R.offset, 10, 'at the position given')
+  local log = require('quickfix-review.log')
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, 'p')
+  local ok, err = pcall(function()
+    local sunk = {}
+    assert.equals(reader.new(dir, 'j', nil, bodies_into(sunk)), 'stale', 'segment 1 missing: stale')
+    local seg1 = dir .. '/000001.jsonl'
+    write_bytes(seg1, vim.json.encode(log.segment_header('other', 1)) .. '\n' .. add_line('a'))
+    assert.equals(reader.new(dir, 'j', nil, bodies_into(sunk)), 'stale', 'of another journal: stale')
+    assert.length(sunk, 0, 'nothing sunk')
+    write_bytes(seg1, vim.json.encode(log.segment_header('j', 1)) .. '\n' .. add_line('a') .. '{"torn')
+    local R = reader.new(dir, 'j', nil, bodies_into(sunk))
+    assert.truthy(type(R) == 'table', 'of this journal: a reader')
+    assert.equals(table.concat(sunk, ','), 'a', 'its comments sunk')
+    local bytes = read_bytes(seg1)
+    assert.equals(R.seg, 1, 'in segment 1')
+    assert.equals(R.offset, #bytes - #'{"torn', 'after its last complete line')
+    assert.equals(R.lines, 2, 'two lines before it')
+    assert.equals(R.tail, bytes:sub(1, R.offset), 'its tail')
+    assert.equals(R.ino, uv.fs_stat(seg1).ino, 'its inode')
+  end)
+  vim.fn.delete(dir, 'rf')
+  if not ok then error(err, 0) end
 end)
 
-assert.run_test('a load whose tail cannot be read fails with changed while it was read, the review unchanged', function()
+assert.run_test('reader.new at a checkpoint sinks the lines after it from the checkpoint\'s own read', function()
   local store = fresh_review()
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added')
   local journal = require('quickfix-review.store.journal')
+  local loc = require('quickfix-review.store.location').resolve()
+  assert.truthy(journal.write_checkpoint(loc), 'a checkpoint')
+  local seg1 = test_helper.segment_path(1)
+  local f = io.open(seg1, 'ab')
+  f:write(add_line('after'))
+  f:close()
+  local checkpoint = require('quickfix-review.store.checkpoint')
+  local reader = require('quickfix-review.store.reader')
+  local jid = journal.position().journal_id
+  local at = checkpoint.load(test_helper.checkpoint_path(), { events = events, journal_id = jid })
+  assert.truthy(at, 'the checkpoint verifies')
+  local sunk, reads = {}, 0
+  local R = wrapping(require('quickfix-review.file'), 'read', function(original, ...)
+    reads = reads + 1
+    return original(...)
+  end, function() return reader.new(events, jid, at, bodies_into(sunk)) end)
+  assert.equals(reads, 0, 'no file.read: the lines come from at.snap')
+  assert.equals(table.concat(sunk, ','), 'after', 'the line after the checkpoint is sunk')
+  local bytes = read_bytes(seg1)
+  assert.equals(R.seg, 1, 'in the checkpoint\'s segment')
+  assert.equals(R.offset, #bytes, 'at its end')
+  assert.equals(R.lines, at.lines + 1, 'a line past the checkpoint')
+  assert.equals(R.tail, bytes:sub(-reader.TAIL_BYTES), 'its tail')
+  assert.equals(R.ino, at.snap.stat.ino, 'the inode read')
+end)
+
+assert.run_test('a load the journal keeps changing under fails with kept changing while it was read, the review unchanged',
+  function()
+  local store = fresh_review()
+  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added')
+  local journal = require('quickfix-review.store.journal')
+  local reader = require('quickfix-review.store.reader')
   local before, comments = journal.position(), ids_of(journal.comments())
   assert.equals(before.mode, 'v3', 'loaded')
   local seg1 = test_helper.segment_path(1)
   -- Replaced: the next sync loads the review again
   replace(seg1, read_bytes(seg1) .. add_line('other'))
-  -- The replay reads fine; the tail read after it does not
-  local original_replay, original_open = journal.replay, uv.fs_open
-  journal.replay = function(...)
-    local r, err = original_replay(...)
-    if r then
-      local path = r.path
-      uv.fs_open = function(p, ...)
-        if p == path then
-          uv.fs_open = original_open
-          return nil, 'EIO: i/o error', 'EIO'
-        end
-        return original_open(p, ...)
-      end
-    end
-    return r, err
-  end
+  local calls_of_read = 0
   local ok, err
-  local calls = capture_notify(function() ok, err = sync_data() end)
-  journal.replay, uv.fs_open = original_replay, original_open
+  local calls = capture_notify(function()
+    ok, err = wrapping(reader, 'read', function()
+      calls_of_read = calls_of_read + 1
+      return 'stale'
+    end, function() return sync_data({ full = true }) end)
+  end)
   assert.falsy(ok, 'the sync fails')
-  assert.equals(err, events .. ' changed while it was read', 'says why')
-  local shown = false
+  assert.equals(err, events .. ' kept changing while it was read', 'says why')
+  assert.equals(calls_of_read, 3, 'after 3 tries')
+  local shown = 0
   for _, c in ipairs(calls) do
-    if tostring(c.msg):find(events .. ' changed while it was read; the review will not be modified', 1, true) then
-      shown = true
+    if tostring(c.msg):find(events .. ' kept changing while it was read; the review will not be modified', 1, true) then
+      shown = shown + 1
     end
   end
-  assert.truthy(shown, 'the refusal is shown: ' .. vim.inspect(calls))
+  assert.equals(shown, 1, 'the refusal is shown once: ' .. vim.inspect(calls))
   assert.equals(vim.inspect(journal.position()), vim.inspect(before), 'the position is unchanged')
   assert.equals(ids_of(journal.comments()), comments, 'the comments in memory are unchanged')
   -- Nothing failing, the next sync loads it

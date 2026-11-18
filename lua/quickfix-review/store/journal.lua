@@ -161,92 +161,93 @@ function M.inspect(events)
   return { segs = segs, journal_id = journal_id }
 end
 
-local TAIL_BYTES = reader.TAIL_BYTES
-
--- The last TAIL_BYTES bytes of `path` before `offset` (fewer near its
--- start), or nil when they can't be read
-local function tail_at(path, offset)
-  if not path or not offset then return nil end
-  local k = math.min(offset, TAIL_BYTES)
-  if k == 0 then return '' end
-  local fd = uv.fs_open(path, 'r', 0)
-  if not fd then return nil end
-  local data = uv.fs_read(fd, k, offset - k)
-  uv.fs_close(fd)
-  if not data or #data ~= k then return nil end
-  return data
-end
-
--- The { size, sha } of the whole of segment file `path`, once read to
--- `offset` (from inode `ino`) into the state, read through one fd: nil if
--- it is now another file or shorter, as the hash would then not be of the
--- bytes the state came from
-local function hash_read(path, ino, offset)
-  local data, st = segment.read_fd(path)
-  if not data or st.ino ~= ino or #data < offset then return nil end
-  local sha = segment.sha(data)
-  return sha and { size = #data, sha = sha } or nil
-end
+-- How many times a load reads the journal before giving up on one that
+-- keeps changing under it
+local TRIES = 3
 
 -- Replay the journal in `events` into a new state, from its newest valid
--- checkpoint in `checkpoints` (unless that is nil). Only reads. When `ids`
--- is a table, the ids the replayed events mention are collected in it (see
--- apply) and returned as .ids, and with `records` a list the comment
--- records they carry, returned as .records; pass checkpoints = nil for
--- every event.
--- Returns: { state, imports, seg, path, ino, offset, lines, journal_id,
--- since = { events, bytes }, sealed, ids, records }, or nil and an error
+-- checkpoint in `checkpoints` (unless that is nil), through a reader
+-- (store/reader.lua) that is then where the journal was read to. Only
+-- reads. When `ids` is a table, the ids the replayed events mention are
+-- collected in it (see apply) and returned as .ids, and with `records` a
+-- list the comment records they carry, returned as .records; pass
+-- checkpoints = nil for every event.
+--
+-- Property: what is returned (the state, imports, ids and records) is of
+-- the complete lines of exactly the bytes the reader says it has read, so
+-- no checkpoint written from it pairs old comments with new bytes.
+--
+-- A replay is up to TRIES tries, each one: inspect (its checks only), the
+-- newest checkpoint checkpoint.load accepts, reader.new at it, reader.read
+-- to the end. A try the journal changed under ('stale') is dropped, and
+-- another made.
+-- - Rule A, a checkpoint and the lines after it are one read.
+--   checkpoint.verify checks the prefix of its read of the segment, whole,
+--   and reader.new parses the rest of that same read: a segment replaced
+--   between the check and the read can't pair the one's prefix with the
+--   other's lines.
+-- - Rule B, segments are found by reading them. The reader starts in the
+--   checkpoint's segment (or segment 1) and moves on while a next one can
+--   be read, never walking inspect's list: a segment created after inspect
+--   is read like any other.
+-- - Rule C, a try is kept whole or not at all. Each try builds its own
+--   state, reader, ids and records, and only a try whose reader.read
+--   returned true is returned, its ids and records copied into the
+--   caller's: a stale try's lines are of bytes that no longer exist.
+-- Returns: { state, imports, since = { events, bytes } (what was read past
+-- the checkpoint), reader, journal_id, ids, records }, or nil and an error
 function M.replay(events, checkpoints, ids, records)
-  local j, err = M.inspect(events)
-  if not j then return nil, err end
-  local state, imports = reduce.new(), {}
-  local from_seg, from_offset, from_lines = 1, 0, 0
-  local out = { journal_id = j.journal_id, since = { events = 0, bytes = 0 }, sealed = {} }
-  if checkpoints then
-    -- Each unchanged sealed segment hashed at most once in this replay
-    local observe = segment.observer(events)
-    for _, cp in ipairs((checkpoint.list(checkpoints))) do
-      local got = checkpoint.load(cp.path, { events = events, journal_id = j.journal_id }, observe)
-      if got then
-        state, imports = got.state, got.imports
-        from_seg, from_offset, from_lines = got.seg, got.offset, got.lines
-        for i, h in pairs(got.sealed) do out.sealed[i] = h end
-        break
+  for _ = 1, TRIES do
+    local j, err = M.inspect(events)
+    if not j then return nil, err end
+    local state, imports = reduce.new(), {}
+    local since = { events = 0, bytes = 0 }
+    local try_ids, try_records = ids and {} or nil, records and {} or nil
+    local at
+    if checkpoints then
+      -- Each unchanged sealed segment hashed at most once in this try
+      local observe = segment.observer(events)
+      for _, cp in ipairs((checkpoint.list(checkpoints))) do
+        at = checkpoint.load(cp.path, { events = events, journal_id = j.journal_id }, observe)
+        if at then
+          state, imports = at.state, at.imports
+          break
+        end
+      end
+    end
+    -- After the checkpoint: the state and imports are the ones it gave
+    local sink = sink_into(state, imports, since, try_ids, try_records)
+    local function seen(path) return seen_lines(path, j.journal_id) end
+    -- Through the module table, so tests can wrap reader.new and reader.read
+    local R, rerr = reader.new(events, j.journal_id, at, sink, seen)
+    if R == nil then return nil, rerr end
+    if R ~= 'stale' then
+      local res, perr = reader.read(R, sink)
+      if res == nil then return nil, perr end
+      if res == true then
+        if ids then
+          for id in pairs(try_ids) do ids[id] = true end
+        end
+        if records then vim.list_extend(records, try_records) end
+        return {
+          state = state, imports = imports, since = since, reader = R, journal_id = j.journal_id,
+          ids = ids, records = records,
+        }
       end
     end
   end
-  -- After the checkpoint: the state and imports are the ones it gave
-  local sink = sink_into(state, imports, out.since, ids, records)
-  for _, n in ipairs(j.segs) do
-    if n >= from_seg then
-      local path = segment.path(events, n)
-      local offset = n == from_seg and from_offset or 0
-      local res, rerr = log.read(path, offset, n == from_seg and from_lines or 0,
-        seen_lines(path, j.journal_id))
-      if not res then return nil, rerr end
-      sink(res.events, path, offset, res.offset)
-      out.seg, out.path, out.ino, out.offset, out.lines = n, path, res.ino, res.offset, res.lines
-      -- Missing when it can't be hashed: no checkpoint is written then
-      if n < j.segs[#j.segs] then out.sealed[n] = hash_read(path, res.ino, res.offset) end
-    end
-  end
-  out.state, out.imports, out.ids, out.records = state, imports, ids, records
-  return out
+  return nil, events .. ' kept changing while it was read'
 end
 
 -- Load the journal at `loc` (from its newest valid checkpoint, unless
--- opts.full). On failure nothing changes: a position whose tail can't be
--- read after the replay (the file changed under it) is refused.
+-- opts.full): the review in memory is taken from a replay that succeeded,
+-- and from nothing else. On failure nothing changes.
 -- Returns: ok, err
 function M.load(loc, opts)
   local r, err = M.replay(loc.events, not (opts and opts.full) and loc.checkpoints or nil)
   if not r then return false, err end
-  local R = reader.new({ events = loc.events, journal_id = r.journal_id, seg = r.seg, path = r.path, ino = r.ino,
-    offset = r.offset, lines = r.lines, sealed = r.sealed, tail = tail_at(r.path, r.offset),
-    seen = function(path) return seen_lines(path, r.journal_id) end })
-  if not R then return false, loc.events .. ' changed while it was read' end
   synced = fresh(loc, 'v3')
-  synced.reader, synced.imports, synced.since = R, r.imports, r.since
+  synced.reader, synced.imports, synced.since = r.reader, r.imports, r.since
   reduced = r.state
   return true, nil
 end

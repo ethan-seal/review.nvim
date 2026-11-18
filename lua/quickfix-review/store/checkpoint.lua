@@ -111,17 +111,19 @@ function M.decode(raw, j)
 end
 
 -- A decoded checkpoint `doc` (decode) checked against the bytes of journal
--- `j` it was built from. Its own segment is read once, up to doc.offset
--- (file.read), and that one read answers whether the position is within
--- the segment and on a line start, and the prefix hash. Then each sealed
--- segment's size (cheap, by stat), then its hash through `observe`
--- (optional, a new segment.observer(j.events) by default: the operation's
--- observer, shared by every checkpoint it tries).
--- Returns: doc's fields with prefix_sha, snap (the read of segment seg)
--- and sealed (the verified { size, sha, id } of segments 1 .. seg-1, by
--- number), or nil and why it is invalid
+-- `j` it was built from. Its own segment is read once, whole (file.read),
+-- and that one read answers whether the position is within the segment and
+-- on a line start, and the prefix hash (of its bytes before doc.offset);
+-- it also holds the lines after the checkpoint, so a reader started there
+-- (store/reader.lua: reader.new) parses them from the bytes checked here.
+-- Then each sealed segment's size (cheap, by stat), then its hash through
+-- `observe` (optional, a new segment.observer(j.events) by default: the
+-- operation's observer, shared by every checkpoint it tries).
+-- Returns: doc's fields with prefix_sha, snap (the read of segment seg,
+-- whole) and sealed (the verified { size, sha, id } of segments 1 ..
+-- seg-1, by number), or nil and why it is invalid
 function M.verify(doc, j, observe)
-  local snap, _, code = file.read(segment.path(j.events, doc.seg), 0, doc.offset)
+  local snap, _, code = file.read(segment.path(j.events, doc.seg), 0)
   if not snap then
     if code == 'ENOENT' then return nil, 'past the end of the journal' end
     return nil, 'unreadable segment'
@@ -129,7 +131,7 @@ function M.verify(doc, j, observe)
   local data = snap.data
   if #data < doc.offset then return nil, 'past the end of the journal' end
   if data:sub(doc.offset, doc.offset) ~= '\n' then return nil, 'mid-line' end
-  if segment.sha(data) ~= doc.prefix_sha then return nil, 'content changed' end
+  if segment.sha(data:sub(1, doc.offset)) ~= doc.prefix_sha then return nil, 'content changed' end
   for i, e in ipairs(doc.sealed) do
     local st = uv.fs_stat(segment.path(j.events, i))
     if not st or st.size ~= e.size then return nil, 'content changed' end

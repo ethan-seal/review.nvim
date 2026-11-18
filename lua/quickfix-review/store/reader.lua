@@ -11,7 +11,8 @@
 --   records, see store/checkpoint.lua; a step that moves on adds `id`,
 --   the file.id of the read it hashed), seen (seen(path): the table of
 --   unreadable lines already warned about in `path`, see log.parse) }
--- Only this module assigns a reader's fields.
+-- M.new makes one where a load starts (at a checkpoint, or segment 1), and
+-- M.read brings it up to date. Only this module assigns a reader's fields.
 local M = {}
 
 -- Through the module table, so tests can wrap file.read
@@ -22,23 +23,6 @@ local segment = require('quickfix-review.store.segment')
 -- How many bytes before the read position are kept to tell a segment
 -- rewritten in place (a git checkout can reuse the inode) from one appended to
 M.TAIL_BYTES = 256
-
--- A reader at the position `f` names: { events, journal_id, seg, path,
--- ino, offset, lines, tail, sealed, seen } (sealed is copied; seen
--- defaults to warning every time). A tail that could not be read (nil, with
--- offset past the file's start) gives no reader: the position names bytes
--- nobody saw.
--- Returns: the reader, or nil and 'stale'
-function M.new(f)
-  if f.tail == nil and (f.offset or 0) > 0 then return nil, 'stale' end
-  local sealed = {}
-  for n, h in pairs(f.sealed or {}) do sealed[n] = h end
-  return {
-    events = f.events, journal_id = f.journal_id,
-    seg = f.seg, path = f.path, ino = f.ino, offset = f.offset, lines = f.lines,
-    tail = f.tail or '', sealed = sealed, seen = f.seen or function() return nil end,
-  }
-end
 
 -- The last TAIL_BYTES bytes of `data` up to and including its byte `upto`
 -- (1-based; fewer near its start)
@@ -61,6 +45,45 @@ end
 -- and an error (log.parse)
 local function parse(R, snap, path, from, lines)
   return log.parse(snap.data:sub(from - snap.from + 1), from, lines, R.seen(path), path)
+end
+
+-- A reader of the journal `journal_id` in `events` (a dir), started where
+-- a load starts, the lines it reads there handed to sink(events, path,
+-- from, to) (see read). With `at`, a checkpoint that checkpoint.verify
+-- accepted, it starts at the checkpoint and takes the lines after it from
+-- at.snap, the one read of its segment the prefix hash was checked on: no
+-- other read is made. With `at` nil it starts at segment 1, from one read
+-- of it whose header must be of journal_id. Either way as a step does:
+-- checked and parsed, then the fields set, then sink called. `seen`
+-- (optional) is the reader's seen; it defaults to warning every time.
+-- Returns: the reader; 'stale' (segment 1 missing or of another journal:
+-- the journal changed since it was inspected); or nil and an error
+function M.new(events, journal_id, at, sink, seen)
+  local R = { events = events, journal_id = journal_id, seen = seen or function() return nil end, sealed = {} }
+  local seg, snap, from, lines
+  if at then
+    seg, snap, from, lines = at.seg, at.snap, at.offset, at.lines
+  else
+    seg, from, lines = 1, 0, 0
+    local err, code
+    snap, err, code = file.read(segment.path(events, 1))
+    if not snap then
+      if code == 'ENOENT' then return 'stale' end
+      return nil, err
+    end
+    local h = log.header_of(snap.data)
+    if not h or h.journal_id ~= journal_id then return 'stale' end
+  end
+  local path = segment.path(events, seg)
+  local res, perr = parse(R, snap, path, from, lines)
+  if not res then return nil, perr end
+  if at then
+    for n, h in pairs(at.sealed) do R.sealed[n] = h end
+  end
+  R.seg, R.path, R.ino, R.offset, R.lines = seg, path, snap.stat.ino, res.offset, res.lines
+  R.tail = tail_of(snap.data, res.offset - snap.from)
+  sink(res.events, path, from, res.offset)
+  return R
 end
 
 -- A step that reads the rest of the current segment (no next one exists).
@@ -122,7 +145,7 @@ local function look(R)
 end
 
 -- Move R to where step `s` read to: the only assignments to a reader's
--- fields after M.new
+-- fields outside M.new
 local function commit(R, s)
   if s.sealed_seg then R.sealed[s.sealed_seg] = s.sealed end
   R.seg, R.path, R.ino, R.offset, R.lines, R.tail = s.seg, s.path, s.ino, s.offset, s.lines, s.tail
