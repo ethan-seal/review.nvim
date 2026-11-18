@@ -2341,6 +2341,22 @@ storage_test('a sync reloads for no sealed segment that is unchanged, nor for on
   assert.equals(require('quickfix-review.store.journal')._reader().seg, 4, 'moved on to segment 4')
 end)
 
+storage_test('sealing right after a sealed segment was rewritten warns of nothing, and the next sync loads it', function()
+  -- segment_max_bytes = 1: the next comment seals segment 2
+  local events, file, store, seg1, changed = sealed_review('sealstale')
+  local file_mod = require('quickfix-review.file')
+  -- Rewritten during the sync that reads the append back (the change's
+  -- second look for segment 3, after the one before the append), after its
+  -- comparison: the seal's read is the first to see it
+  local h = test_helper.rewrite_before(file_mod, 'read', events .. '/000003.jsonl', seg1, changed, 2)
+  local calls = capture_notify(function() note(file, 'bbb') end)
+  h.restore()
+  assert.truthy(h.fired, 'rewritten during the add')
+  assert.truthy(vim.uv.fs_stat(events .. '/000003.jsonl'), 'segment 2 sealed')
+  assert_quiet(calls)
+  assert.equals(synced_bodies(store), 'aab,bbb', 'the next sync shows segment 1\'s new text')
+end)
+
 storage_test('a review left in stdpath gets one notice and no import; qfr.lua adopt brings it over', function()
   local a, file = make_repo('mig')
   local old = stdpath_dir(a)

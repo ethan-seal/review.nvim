@@ -1257,16 +1257,17 @@ assert.run_test(':ReviewSave after a rewrite more than 256 bytes back writes no 
   assert.equals(bodies(store.all()), 'ONE,' .. LONG, 'a restart shows the rewritten comments')
 end)
 
-assert.run_test('sealing after a rewrite more than 256 bytes back warns, and the next sync shows the new comments', function()
+assert.run_test('sealing after a rewrite more than 256 bytes back warns of nothing, and the next sync shows the new comments', function()
   local store, seg1, swapped = one_far_back()
   rewrite_in_place(seg1, swapped)
   require('quickfix-review.config').options.segment_max_bytes = 1
   local calls = capture_notify(function()
     assert.truthy(store.add({ filename = abs, lnum = 3, kind = 'note', body = 'three' }), 'added three')
   end)
-  local warned = mentioning(calls, 'could not seal ' .. seg1 .. ': the new segment could not be read')
-  assert.length(warned, 1, 'the WARN: ' .. vim.inspect(calls))
-  assert.equals(warned[1].level, vim.log.levels.WARN, 'a WARN')
+  -- The read after the new segment was created is stale: the next sync
+  -- loads the review again, so there is nothing to warn about
+  assert.length(mentioning(calls, 'could not seal'), 0, 'no WARN: ' .. vim.inspect(calls))
+  assert.truthy(vim.uv.fs_stat((seg1:gsub('000001', '000002'))), 'segment 1 sealed')
   require('quickfix-review.config').options.segment_max_bytes = 4 * 1024 * 1024
   local list
   capture_notify(function()

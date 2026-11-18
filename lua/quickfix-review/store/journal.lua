@@ -388,8 +388,13 @@ function M.seal_if_due(loc)
     tmp_dir)
   if not created then return warn(cerr) end
   local rok, rerr, _, stale = M.read_tail(loc)
+  -- The journal changed since the sync (a sealed segment rewritten, see
+  -- store/reader.lua): the segment is sealed, and the next sync loads the
+  -- review again, so there is nothing to warn about. The stale read changed
+  -- nothing, so that sync sees the change again.
+  if rok and stale then return false end
   local now = synced.reader
-  if not rok or stale or not now or now.seg ~= n + 1 then
+  if not rok or not now or now.seg ~= n + 1 then
     return warn(rerr or 'the new segment could not be read')
   end
   M.write_checkpoint(loc)
