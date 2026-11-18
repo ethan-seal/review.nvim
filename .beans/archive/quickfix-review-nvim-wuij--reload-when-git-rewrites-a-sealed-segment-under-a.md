@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-wuij
 title: Reload when git rewrites a sealed segment under a running Neovim
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-11-08T04:47:01Z
-updated_at: 2026-11-17T02:23:20Z
+updated_at: 2026-11-18T03:25:59Z
 parent: quickfix-review-nvim-xeal
 blocked_by:
     - quickfix-review-nvim-koex
