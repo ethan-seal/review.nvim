@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-giyp
 title: Move the journal's read position into a reader whose sync step changes nothing unless it completes
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-15T03:59:00Z
-updated_at: 2026-11-17T02:15:58Z
+updated_at: 2026-11-18T02:38:39Z
 parent: quickfix-review-nvim-xeal
 blocked_by:
     - quickfix-review-nvim-ghjn
