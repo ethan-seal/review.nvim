@@ -905,6 +905,125 @@ assert.run_test('checkpoint.verify checks its segment against one read of it', f
   case('content changed', doc)
 end)
 
+-- Start-up: what a load, and the replays of migrate and adopt, get from the
+-- journal
+
+-- A three-segment journal ('one' in 1; 'two', then 'three' in 2; 'four'
+-- in 2, sealing it) whose only checkpoint is at the end of segment 2's
+-- header, with 'three' and 'four' after it. Returns the store.
+local function checkpoint_in_seg2()
+  reset()
+  local store = require('quickfix-review.store')
+  local function add(lnum, body)
+    assert.truthy(store.add({ filename = abs, lnum = lnum, kind = 'note', body = body }), 'added ' .. body)
+  end
+  add(1, 'one')
+  qf, store = restart({ segment_max_bytes = 1 }, true)
+  add(2, 'two') -- sealing 1
+  qf, store = restart({}, true)
+  add(3, 'three')
+  qf, store = restart({ segment_max_bytes = 1 }, true)
+  add(4, 'four') -- sealing 2
+  assert.length(segs(), 3, 'three segments')
+  local hdr2 = #vim.split(read_bytes(test_helper.segment_path(2)), '\n', { plain = true })[1] + 1
+  local kept = checkpoints .. '/' .. string.format('%06d-%012d.json', 2, hdr2)
+  assert.truthy(uv.fs_stat(kept), 'a checkpoint at the end of segment 2\'s header')
+  for _, f in ipairs(test_helper.checkpoint_files()) do
+    if vim.fn.fnamemodify(f, ':t') ~= vim.fn.fnamemodify(kept, ':t') then os.remove(f) end
+  end
+  assert.length(test_helper.checkpoint_files(), 1, 'only that checkpoint')
+  qf, store = restart({}, true)
+  return store
+end
+
+assert.run_test('a restart from a checkpoint in segment 2 with lines after it shows every comment', function()
+  local store = checkpoint_in_seg2()
+  assert.equals(bodies(store.all()), 'one,two,three,four', 'every comment')
+  local pos = require('quickfix-review.store.journal').position()
+  assert.equals(pos.seg, 3, 'the position names the last segment')
+  assert.equals(pos.path, test_helper.segment_path(3), 'and its file')
+  assert.equals(pos.offset, uv.fs_stat(test_helper.segment_path(3)).size, 'at its end')
+end)
+
+assert.run_test('a restart with no checkpoint (opts.full) shows the same comments as one from a checkpoint', function()
+  local store = checkpoint_in_seg2()
+  local journal = require('quickfix-review.store.journal')
+  local from_cp, pos = store.all(), journal.position()
+  assert.truthy(store.reload(), 'replayed whole')
+  assert.truthy(vim.deep_equal(store.all(), from_cp), 'the same comments')
+  assert.truthy(vim.deep_equal(journal.position(), pos), 'at the same position')
+end)
+
+-- A comment record, as another Neovim writes it
+local function fixture_record(id, body)
+  return { id = id, filename = 'a.lua', kind = 'note', body = body, lnum = 1, end_lnum = 1 }
+end
+
+-- A two-segment journal, hand-written with fixed ids, eids and ts, in a
+-- scratch dir; returns the dir
+local function fixture_journal()
+  local log = require('quickfix-review.log')
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, 'p')
+  local function line(ev) return vim.json.encode(ev) .. '\n' end
+  local function ev(op, eid, fields)
+    return line(vim.tbl_extend('force', { op = op, eid = eid, ts = 1700000000000 }, fields))
+  end
+  write_bytes(dir .. '/000001.jsonl', line(log.segment_header('fixture', 1))
+    .. ev('add', 'e1', { comment = fixture_record('a', 'alpha') })
+    .. ev('add', 'e2', { comment = fixture_record('b', 'beta') })
+    .. ev('import', 'e3', { comments = { fixture_record('c', 'gamma') }, source_sha256 = 'sha-c' })
+    .. ev('delete', 'e4', { id = 'b' }))
+  write_bytes(dir .. '/000002.jsonl', line(log.segment_header('fixture', 2))
+    .. ev('update', 'e5', { id = 'a', set = { body = 'ALPHA' } })
+    .. ev('add', 'e6', { comment = fixture_record('d', 'delta') }))
+  return dir
+end
+
+-- What a replay returned, printed: its state's comments, trash and
+-- removals, its imports, ids and records
+local function replayed(r)
+  local function keys(t)
+    if t == nil then return nil end
+    local out = vim.tbl_keys(t)
+    table.sort(out)
+    return out
+  end
+  local records
+  if r.records then
+    records = {}
+    for i, c in ipairs(r.records) do records[i] = c.id .. ':' .. c.body end
+  end
+  local removed = {}
+  for i, x in ipairs(r.state.removed) do removed[i] = x.id .. ':' .. x.op .. ':' .. x.eid end
+  return vim.inspect({
+    comments = bodies(r.state.comments), trash = keys(r.state.trash), removed = removed,
+    imports = keys(r.imports), ids = keys(r.ids), records = records,
+  })
+end
+
+assert.run_test('migrate\'s and adopt\'s replays of a journal return the same state, ids and records as a fixture', function()
+  local journal = require('quickfix-review.store.journal')
+  local dir = fixture_journal()
+  local ok, err = pcall(function()
+    -- As migrate's legacy_review calls it
+    local r, rerr = journal.replay(dir, nil, {}, {})
+    assert.truthy(r, 'replayed: ' .. tostring(rerr))
+    assert.equals(replayed(r), vim.inspect({
+      comments = 'ALPHA,gamma,delta', trash = { 'b' }, removed = { 'b:delete:e4' }, imports = { 'sha-c' },
+      ids = { 'a', 'b', 'c', 'd' }, records = { 'a:alpha', 'b:beta', 'c:gamma', 'd:delta' },
+    }), 'with ids and records')
+    -- As adopt and migrate's moved_to_repo call it
+    r, rerr = journal.replay(dir, nil)
+    assert.truthy(r, 'replayed: ' .. tostring(rerr))
+    assert.equals(replayed(r), vim.inspect({
+      comments = 'ALPHA,gamma,delta', trash = { 'b' }, removed = { 'b:delete:e4' }, imports = { 'sha-c' },
+    }), 'without')
+  end)
+  vim.fn.delete(dir, 'rf')
+  if not ok then error(err, 0) end
+end)
+
 -- Properties of a sync over generated histories (test/gen_journal.lua): the
 -- steps another Neovim and git take on the journal, with this instance
 -- syncing between them where the seed says
