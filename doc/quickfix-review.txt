@@ -161,8 +161,10 @@ WARNING: `snapshots/` holds a copy of every commented file, `.env` and other
 secrets included; committing it publishes them.
 
 A git repo's review kept in stdpath('data') by an earlier version is left
-there: opening the project warns once, naming it; run |:ReviewAdopt| on it
-before adding a comment to bring it over.
+there: opening the project warns once, naming it and giving the shell
+command that brings it over, `nvim --clean -l <plugin>/scripts/qfr.lua
+adopt <dir>` (see |quickfix-review-qfr-adopt|). Run it from the project
+root before adding a comment.
 
 Outside a git repo the storage directory is: >
     stdpath('data')/quickfix-review/<basename(root)>-<sha256(root)[1..12]>/

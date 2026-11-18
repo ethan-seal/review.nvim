@@ -16,6 +16,12 @@ local utils = require('quickfix-review.utils')
 
 local uv = vim.uv or vim.loop
 
+-- The plugin's root (this file is <root>/lua/quickfix-review/store/migrate.lua),
+-- found as scripts/qfr.lua finds it, for the qfr.lua adopt command the
+-- moved-to-repo warning gives
+local source = (debug.getinfo(1, 'S').source:gsub('^@', ''))
+local plugin = vim.fn.fnamemodify(vim.fn.resolve(vim.fn.fnamemodify(source, ':p')), ':h:h:h:h')
+
 -- Load the records of a comments.json (its raw bytes): upgraded, normalized,
 -- hand-copied duplicate ids split, and records that can't be shown dropped
 -- with a warning. `backup` is where the original is kept (the
@@ -179,7 +185,7 @@ end
 -- file is only read, never upgraded, backed up or rewritten. A journal is
 -- the "already imported" marker, so a non-empty import happens once per
 -- project, across restarts. When nothing matches, no journal is started
--- (the dir stays empty, so e.g. :ReviewAdopt can still fill it): the scan
+-- (the dir stays empty, so e.g. qfr.lua adopt can still fill it): the scan
 -- is repeated once per session until the project's first change starts
 -- the journal, and then never again.
 -- When the legacy file is missing, its .pre-log.bak is read instead: older
@@ -340,7 +346,7 @@ end
 -- An in-repo review (<root>/.quickfix-review) with no journal whose root
 -- still has a review in its old stdpath dir (location.stdpath_dir, the
 -- default before reviews moved into the repo): that review is not imported
--- or adopted automatically (adopt only reads it, on :ReviewAdopt). Told
+-- or adopted automatically (adopt only reads it, on qfr.lua adopt). Told
 -- once per session per root.
 -- Returns: true when the old review is there (the legacy import is then
 -- skipped: the old review already holds whatever it imported)
@@ -351,11 +357,12 @@ local function moved_to_repo(loc)
   local r = journal.inspect(old.events) and journal.replay(old.events, nil)
   local msg
   if r then
-    msg = string.format("this project's review is now kept in %s; run :ReviewAdopt %s before adding comments"
-      .. ' here to bring over the %d comment(s) in the old location', loc.dir, old.dir, #r.state.comments)
+    msg = string.format("this project's review is now kept in %s; run  nvim --clean -l %s adopt %s  from the"
+      .. ' project before adding comments here to bring over the %d comment(s) in the old location', loc.dir,
+      vim.fn.shellescape(plugin .. '/scripts/qfr.lua'), vim.fn.shellescape(old.dir), #r.state.comments)
   else
     msg = string.format("this project's review is now kept in %s; the old review at %s is from a version"
-      .. ' before the v3 journal (or can\'t be read), which :ReviewAdopt can\'t bring over; it is left as it is',
+      .. ' before the v3 journal (or can\'t be read), which qfr.lua adopt can\'t bring over; it is left as it is',
       loc.dir, uv.fs_stat(old.path) and old.path or old.dir)
   end
   notify.once('moved:' .. loc.root, msg, vim.log.levels.WARN)

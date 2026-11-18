@@ -2145,7 +2145,10 @@ storage_test('a review left in stdpath gets one notice and no import; :ReviewAdo
   end)
   local moved = mentioning(calls, 'is now kept in ' .. repo_dir(a))
   assert.length(moved, 1, 'one notice')
-  assert.truthy(moved[1].msg:find(':ReviewAdopt ' .. old, 1, true), 'naming the old dir')
+  local command = 'nvim --clean -l ' .. vim.fn.shellescape(test_helper.root .. '/scripts/qfr.lua') .. ' adopt '
+    .. vim.fn.shellescape(old)
+  assert.truthy(moved[1].msg:find('  ' .. command .. '  from the project', 1, true),
+    'naming qfr.lua adopt and the old dir: ' .. moved[1].msg)
   assert.truthy(moved[1].msg:find('2 comment', 1, true), 'and the count')
   assert.length(test_helper.segments_of(repo_dir(a) .. '/events'), 0, 'no journal started, so no import op')
   local adopted = capture_notify(function() vim.cmd('ReviewAdopt ' .. vim.fn.fnameescape(old)) end)
@@ -2228,6 +2231,47 @@ storage_test('a comments.json-only stdpath review gets the notice that it can\'t
   local found = mentioning(calls, "can't bring over")
   assert.length(found, 1, 'one notice')
   assert.truthy(found[1].msg:find(old .. '/comments.json', 1, true), 'naming the file')
+  assert.truthy(found[1].msg:find('qfr.lua adopt', 1, true), 'naming qfr.lua adopt')
+end)
+
+storage_test('the moved notice shell-quotes a plugin path and an old dir that contain a space', function()
+  -- The plugin root comes from migrate.lua's resolved path, so a symlink
+  -- would resolve away the space: load a copy of the plugin instead
+  local plugin = vim.fn.tempname() .. ' plug in'
+  vim.fn.mkdir(plugin, 'p')
+  for _, d in ipairs({ 'lua', 'scripts' }) do
+    local r = vim.system({ 'cp', '-R', test_helper.root .. '/' .. d, plugin .. '/' .. d }):wait()
+    assert.equals(r.code, 0, 'copied ' .. d)
+  end
+  plugin = vim.uv.fs_realpath(plugin)
+  local data = vim.fn.tempname() .. ' da ta'
+  vim.fn.mkdir(data, 'p')
+  vim.env.XDG_DATA_HOME = data
+  local a, file = make_repo('migsp')
+  local old = stdpath_dir(a)
+  assert.truthy(old:find(' ', 1, true), 'the old dir has a space')
+  write_absolute_review(old, { { id = 'old1', filename = file, lnum = 2 } })
+  cd(a)
+  vim.opt.rtp:prepend(plugin)
+  local ok, calls = pcall(capture_notify, function()
+    restart()
+    local _, store = mods()
+    store.all()
+  end)
+  -- back to this checkout's modules, outside the project
+  vim.opt.rtp:remove(plugin)
+  cd(original_cwd)
+  restart({ storage_file = test_helper.storage_file })
+  assert.truthy(ok, tostring(calls))
+  local moved = mentioning(calls, 'is now kept in ' .. repo_dir(a))
+  assert.length(moved, 1, 'one notice')
+  local command = 'nvim --clean -l ' .. vim.fn.shellescape(plugin .. '/scripts/qfr.lua') .. ' adopt '
+    .. vim.fn.shellescape(old)
+  assert.truthy(moved[1].msg:find('  ' .. command .. '  ', 1, true), 'both paths quoted: ' .. moved[1].msg)
+  -- and a shell run from the project accepts the command as given
+  local r = vim.system({ 'sh', '-c', command }, { cwd = a, env = { XDG_DATA_HOME = data }, text = true }):wait()
+  assert.equals(r.code, 0, 'the command adopts: ' .. tostring(r.stderr))
+  assert.truthy(r.stderr:find('Adopted', 1, true), 'reported: ' .. tostring(r.stderr))
 end)
 
 storage_test('adopting into a marker-only in-repo dir works and keeps the markers', function()
