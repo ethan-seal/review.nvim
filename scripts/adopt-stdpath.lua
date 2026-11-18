@@ -1,5 +1,5 @@
 -- Move every git project's review from its old stdpath('data') dir into the
--- repo, by running :ReviewAdopt for it:
+-- repo, by running qfr.lua adopt for it:
 --
 --   nvim --clean -l scripts/adopt-stdpath.lua [--dry-run] [search dir ...]
 --
@@ -60,15 +60,12 @@ local function git_toplevel(dir)
   return uv.fs_realpath(vim.trim(r.stdout))
 end
 
--- Run :ReviewAdopt `old` in a fresh Neovim whose cwd is `root`
+-- Run qfr.lua adopt `old` in a fresh Neovim whose cwd is `root` (its
+-- message is on stderr)
 -- Returns: ok, message
 local function adopt(root, old)
-  local lua = string.format([[
-local ok, msg = require('quickfix-review.store').adopt(%q)
-io.stdout:write(tostring(msg))
-os.exit(ok and 0 or 1)]], old)
-  local r = vim.system({ 'nvim', '--clean', '--headless', '--cmd', 'set rtp^=' .. vim.fn.fnameescape(plugin),
-    '-c', 'lua ' .. lua }, { cwd = root, text = true }):wait()
+  local r = vim.system({ 'nvim', '--clean', '-l', plugin .. '/scripts/qfr.lua', 'adopt', old }, { cwd = root, text = true })
+    :wait()
   return r.code == 0, vim.trim(r.stdout .. ' ' .. r.stderr)
 end
 
