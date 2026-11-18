@@ -2263,6 +2263,101 @@ storage_test('adopting from a marker-only dir is refused', function()
   assert.length(mentioning(calls, 'Adopted'), 0, 'not adopted')
 end)
 
+-- A repo `name` whose in-repo review holds one comment, written through
+-- Neovim; returns its root and its review dir
+local function repo_with_comment(name)
+  local a, file = make_repo(name)
+  cd(a)
+  restart()
+  note(file, 'from ' .. name)
+  return a, repo_dir(a)
+end
+
+-- Adopt `src` into a new, empty repo; returns ok, msg and the store
+local function adopt_into_new_repo(src, name)
+  local b = make_repo(name)
+  cd(b)
+  restart()
+  local _, store = mods()
+  local ok, msg = store.adopt(src)
+  return ok, msg, store
+end
+
+local function assert_no_flat_locks(src)
+  assert.equals(vim.uv.fs_stat(src .. '/journal.lock'), nil, 'no journal.lock outside local/')
+  assert.equals(vim.uv.fs_stat(src .. '/lock'), nil, 'no lock outside local/')
+end
+
+storage_test('adopt from an in-repo source locks it under local/', function()
+  local _, src = repo_with_comment('irsrc')
+  local ok, msg, store = adopt_into_new_repo(src, 'irdst')
+  assert.truthy(ok, 'adopted: ' .. tostring(msg))
+  local all = store.all()
+  assert.length(all, 1, 'the comment is adopted')
+  assert.equals(all[1].body, 'from irsrc', 'the comment')
+  assert_no_flat_locks(src)
+end)
+
+storage_test('adopt from a fresh clone adds nothing to its git status', function()
+  local a, src = repo_with_comment('fcsrc')
+  git(a, 'add', '-A')
+  git(a, 'commit', '-q', '-m', 'review')
+  local clone = vim.fn.tempname() .. '-fcclone'
+  git(a, 'clone', '-q', a, clone)
+  clone = vim.uv.fs_realpath(clone)
+  src = repo_dir(clone)
+  assert.truthy(vim.uv.fs_stat(src .. '/events/.gitattributes'), 'the clone has the marker file')
+  assert.equals(vim.uv.fs_stat(src .. '/local'), nil, 'the clone has no local/')
+  assert.equals(git(clone, 'status', '--porcelain'), '', 'the clone starts clean')
+  local ok, msg, store = adopt_into_new_repo(src, 'fcdst')
+  assert.truthy(ok, 'adopted: ' .. tostring(msg))
+  local all = store.all()
+  assert.length(all, 1, 'the comment is adopted')
+  assert.equals(all[1].body, 'from fcsrc', 'the comment')
+  assert_no_flat_locks(src)
+  assert.equals(read_bytes(src .. '/local/.gitignore'), '*\n', 'local/ is git-ignored')
+  assert.equals(git(clone, 'status', '--porcelain'), '', 'git status in the clone lists nothing new')
+end)
+
+-- A child Neovim holding the lock of the in-repo review at `src` (its
+-- local/journal.lock and local/lock) for 30 s, ready once this returns
+local holder_script = vim.fn.tempname() .. '-adopt-holder.lua'
+vim.fn.writefile({
+  'local rtp, flock, lockdir = arg[1], arg[2], arg[3]',
+  'vim.opt.rtp:prepend(rtp)',
+  'local lock = require("quickfix-review.store.lock")',
+  'lock.with_lock({ flock = flock, lock = lockdir }, function()',
+  '  io.stdout:write("ready\\n")',
+  '  io.stdout:flush()',
+  '  vim.uv.sleep(30000)',
+  'end)',
+}, holder_script)
+
+storage_test('adopt from a locked in-repo source times out and adopts nothing', function()
+  local _, src = repo_with_comment('lksrc')
+  local ready = false
+  local child = vim.system({ vim.v.progpath, '--clean', '-l', holder_script, test_helper.root,
+    src .. '/local/journal.lock', src .. '/local/lock' }, {
+    stdout = function(_, data)
+      if data and data:find('ready') then ready = true end
+    end,
+  })
+  local ok, msg, store
+  local run_ok, err = pcall(function()
+    assert.truthy(vim.wait(10000, function() return ready end, 10), 'the child took the lock')
+    ok, msg, store = adopt_into_new_repo(src, 'lkdst')
+  end)
+  child:kill(9)
+  child:wait()
+  if not run_ok then error(err, 0) end
+  assert.falsy(ok, 'not adopted')
+  assert.truthy(tostring(msg):find('Timed out waiting for the lock ' .. src .. '/local/', 1, true),
+    'the lock-timeout reason: ' .. tostring(msg))
+  assert.length(store.all(), 0, 'the current project has no comments')
+  assert.falsy(require('quickfix-review.store.location').has_review(
+    require('quickfix-review.store.location').resolve()), 'and no review')
+end)
+
 -- Put the test configuration back for the files that run after this one
 cd(original_cwd)
 vim.env.XDG_DATA_HOME = original_data_home

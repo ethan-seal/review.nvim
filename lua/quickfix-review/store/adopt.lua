@@ -4,7 +4,11 @@
 -- current project's dir. The event segments and snapshots are copied
 -- (never hard-linked: the active segment is appended to, and a shared inode
 -- would make both reviews share every write); checkpoints and `.refs` are
--- derived and rebuilt. The old dir is only read.
+-- derived and rebuilt. The old dir is read in its own layout: an in-repo
+-- review's (another clone's or worktree's .quickfix-review, told by its
+-- marker file events/.gitattributes) or a flat stdpath dir's. It is only
+-- read, except for the lock files its own writers take (an in-repo one's
+-- under its git-ignored local/).
 --
 -- The one event adopt appends (to the copied active segment, before the
 -- journal is put in place: segments are never rewritten) is a rebase
@@ -26,9 +30,18 @@ local segment = require('quickfix-review.store.segment')
 
 local uv = vim.uv or vim.loop
 
--- The paths of the review in storage dir `dir`, laid out as location.resolve
--- lays out a stdpath dir (the source of an adopt is always read so)
-local location_of = location.stdpath_location
+-- The paths of the review in storage dir `dir`, in its own layout: the
+-- in-repo one (repo_location) when it has the marker file
+-- events/.gitattributes, which every in-repo writer creates before its
+-- first write and a fresh clone has, the flat one of a stdpath dir
+-- otherwise. Never decided from local/ (a fresh clone has none) nor from
+-- the dir's name (a storage_dir can be named anything). The one place
+-- adopt derives the source's paths, so it takes the locks the source's own
+-- writers take.
+local function location_of(dir)
+  if uv.fs_lstat(dir .. '/events/.gitattributes') then return location.repo_location(dir) end
+  return location.stdpath_location(dir)
+end
 
 -- Whether the dir at `loc` already holds a review (location.has_review):
 -- structural, so adopting never has to merge two journals
@@ -153,8 +166,9 @@ local function refusal(loc, old)
 end
 
 -- Copy the journal of the storage dir `old_dir` into the current project's
--- (per-project) storage dir, which must hold no review. Both reviews'
--- locks are held while copying. Does not sync: the caller does.
+-- (per-project) storage dir, which must hold no review. `old_dir` is read
+-- in its own layout (see location_of). Both reviews' locks are held while
+-- copying. Does not sync: the caller does.
 -- Returns: true and the number of segments copied, or false and a reason
 function M.adopt(old_dir)
   if type(old_dir) ~= 'string' or old_dir == '' then return false, 'no directory given' end
@@ -171,6 +185,11 @@ function M.adopt(old_dir)
   local old = location_of(old_real)
   local why = refusal(loc, old)
   if why then return false, why end
+  -- An in-repo source's lock files go under its git-ignored local/: seeded
+  -- (local/.gitignore) before any lock is taken, as its own writers do, so
+  -- no lock file is ever visible to git. Nothing for a flat source.
+  local _, terr = location.ensure_tmp(old)
+  if terr then return false, terr end
 
   local got, ok, res = journal.locked(loc, function()
     local lok, cok, cres = lock.with_lock(old, function()
