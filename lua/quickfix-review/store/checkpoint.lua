@@ -16,8 +16,10 @@
 -- `prefix_sha` is the sha256 of segment `seg`'s bytes [0, offset), and
 -- `sealed` has one { size, sha } per segment 1 .. seg-1, over its whole
 -- file. A segment can be replaced with other bytes behind the same header
--- (a git checkout or merge of an in-repo journal), so load hashes them
--- again every time, whatever the inode or size: a checkpoint without them
+-- (a git checkout or merge of an in-repo journal), so load checks them
+-- every time: a sealed segment's hash is taken again unless this operation
+-- already hashed that same file (segment.observer: its whole stat identity
+-- unchanged, not its inode or size alone). A checkpoint without them
 -- is rejected ('no content hash'), and one whose bytes differ ('content
 -- changed'). Either costs a replay from an older checkpoint, never data.
 local M = {}
@@ -65,14 +67,14 @@ end
 -- ({ events = dir, journal_id }): the rules of docs/journal.md#checkpoints
 -- (v, state_v, journal_id, a position on a line start within its segment,
 -- the content hashes of the bytes before it), and a state the reducer
--- accepts. `hashes` (optional) is a cache of sealed segments' { size, sha }
--- taken earlier in the same operation (segment.content_hash), filled as
--- segments are hashed.
+-- accepts. `observe` (optional, a new segment.observer(j.events) by
+-- default) is the operation's observer of the sealed segments, shared by
+-- every load it tries.
 -- Returns: { state (reindexed), imports (set), seg, offset, lines, refs
 -- (list of hashes, or nil when it has none), sealed (the verified
--- { size, sha } of segments 1 .. seg-1, by number) }, or nil and why it is
+-- { size, sha, id } of segments 1 .. seg-1, by number) }, or nil and why it is
 -- invalid
-function M.load(path, j, hashes)
+function M.load(path, j, observe)
   local fh = io.open(path, 'rb')
   if not fh then return nil, 'unreadable' end
   local raw = fh:read('*a')
@@ -101,12 +103,12 @@ function M.load(path, j, hashes)
     local st = uv.fs_stat(segment.path(j.events, i))
     if not st or st.size ~= e.size then return nil, 'content changed' end
   end
-  hashes = hashes or {}
+  observe = observe or segment.observer(j.events)
   local sealed = {}
   for i, e in ipairs(doc.sealed) do
-    local h = segment.content_hash(j.events, i, hashes)
+    local h = observe(i)
     if not h or h.size ~= e.size or h.sha ~= e.sha then return nil, 'content changed' end
-    sealed[i] = { size = e.size, sha = e.sha }
+    sealed[i] = { size = e.size, sha = e.sha, id = h.id }
   end
   -- The reducer's own checks of a state: the records are copied, and the
   -- index rebuilt
@@ -169,10 +171,10 @@ function M.gc(dir, j, keep)
     if os.remove(p) then count = count + 1 end
   end
   local kept = 0
-  -- Each sealed segment hashed at most once in this GC
-  local hashes = {}
+  -- Each unchanged sealed segment hashed at most once in this GC
+  local observe = segment.observer(j.events)
   for _, cp in ipairs(list) do
-    if kept < keep and M.load(cp.path, j, hashes) then
+    if kept < keep and M.load(cp.path, j, observe) then
       kept = kept + 1
     elseif os.remove(cp.path) then
       count = count + 1

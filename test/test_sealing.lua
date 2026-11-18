@@ -713,6 +713,114 @@ assert.run_test('rewrite_before on a missing file raises and creates nothing', f
   assert.falsy(uv.fs_stat(file), 'file still does not exist')
 end)
 
+-- Count the calls of mod[name] whose first argument is `on`; returns a
+-- counter table ({ n }) and a restore function
+local function count_calls(mod, name, on)
+  local original = mod[name]
+  local counter = { n = 0 }
+  mod[name] = function(p, ...)
+    if p == on then counter.n = counter.n + 1 end
+    return original(p, ...)
+  end
+  return counter, function() mod[name] = original end
+end
+
+-- Rewrite `path` in place (same inode) with `bytes`
+local function rewrite_in_place(path, bytes)
+  local fd = uv.fs_open(path, 'r+', 438)
+  assert.truthy(fd, 'opened ' .. path)
+  assert.truthy(uv.fs_ftruncate(fd, 0), 'truncated')
+  assert.equals(uv.fs_write(fd, bytes, 0), #bytes, 'written')
+  uv.fs_close(fd)
+end
+
+assert.run_test('an observer reuses a hash only while the segment is the same file', function()
+  reset()
+  local store = require('quickfix-review.store')
+  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
+  qf, store = restart({ segment_max_bytes = 1 }, true)
+  assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = 'two' }), 'added, sealing')
+  assert.truthy(#segs() >= 2, 'segment 1 sealed')
+  local file = require('quickfix-review.file')
+  local segment = require('quickfix-review.store.segment')
+  local path = test_helper.segment_path(1)
+  local counter, restore = count_calls(file, 'read', path)
+  local ok, err = pcall(function()
+    local observe = segment.observer(events)
+    local a = observe(1)
+    local b = observe(1)
+    assert.equals(counter.n, 1, 'read once for two observes')
+    assert.equals(b.sha, a.sha, 'the same sha')
+    assert.equals(a.sha, vim.fn.sha256(read_bytes(path)), 'of the segment')
+    assert.equals(a.id, file.stat_id(path), 'its id is the file\'s')
+    local before = read_bytes(path)
+    local swapped = before:gsub('"body":"one"', '"body":"uno"')
+    assert.truthy(swapped ~= before and #swapped == #before, 'the same size, other bytes')
+    local ino = uv.fs_stat(path).ino
+    rewrite_in_place(path, swapped)
+    assert.equals(uv.fs_stat(path).ino, ino, 'the same inode')
+    assert.truthy(file.stat_id(path) ~= a.id, 'precondition: the stat identity changed')
+    local c = observe(1)
+    assert.equals(counter.n, 2, 'read again once rewritten')
+    assert.equals(c.sha, vim.fn.sha256(swapped), 'the new sha')
+    assert.equals(c.id, file.stat_id(path), 'under the new id')
+  end)
+  restore()
+  if not ok then error(err, 0) end
+end)
+
+assert.run_test('a same-size rewrite between two checkpoints at start-up is not hidden by a cached hash', function()
+  reset()
+  local store = require('quickfix-review.store')
+  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
+  qf, store = restart({ segment_max_bytes = 1 }, true)
+  assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = 'two' }), 'added two, sealing 1')
+  assert.truthy(store.add({ filename = abs, lnum = 3, kind = 'note', body = 'three' }), 'added three, sealing 2')
+  assert.length(segs(), 3, 'three segments')
+  qf, store = restart({}, true)
+  assert.truthy(store.add({ filename = abs, lnum = 4, kind = 'note', body = 'four' }), 'added four')
+  store.flush() -- the older checkpoint
+  assert.truthy(store.add({ filename = abs, lnum = 5, kind = 'note', body = 'five' }), 'added five')
+  store.flush() -- the newer checkpoint
+  local files = test_helper.checkpoint_files()
+  assert.length(files, 2, 'two checkpoints: ' .. vim.inspect(files))
+  for _, f in ipairs(files) do
+    assert.truthy(vim.fn.fnamemodify(f, ':t'):match('^000003%-'), 'in segment 3: ' .. f)
+  end
+  local newer, older = files[1], files[2]
+  -- The newer one is refused on segment 2, after segment 1 is hashed
+  local doc = vim.json.decode(read_bytes(newer))
+  doc.sealed[2].sha = ('0'):rep(64)
+  write_bytes(newer, vim.json.encode(doc))
+  local seg1 = test_helper.segment_path(1)
+  local before = read_bytes(seg1)
+  local swapped = before:gsub('"body":"one"', '"body":"uno"')
+  assert.truthy(swapped ~= before and #swapped == #before, 'the same size, other bytes')
+  local id = require('quickfix-review.file').stat_id(seg1)
+
+  -- Restart with the rewrite installed before setup, which loads the journal
+  for name, _ in pairs(package.loaded) do
+    if name:match('^quickfix%-review') then package.loaded[name] = nil end
+  end
+  local checkpoint = require('quickfix-review.store.checkpoint')
+  local older_path = checkpoints .. '/' .. vim.fn.fnamemodify(older, ':t')
+  local h = test_helper.rewrite_before(checkpoint, 'load', older_path, seg1, swapped)
+  local ok, shown = pcall(function()
+    qf = require('quickfix-review')
+    qf.setup({ storage_file = storage_file })
+    store = require('quickfix-review.store')
+    return bodies(store.all())
+  end)
+  h.restore()
+  if not ok then error(shown, 0) end
+  assert.truthy(h.fired, 'segment 1 rewritten before the older checkpoint was loaded')
+  assert.truthy(require('quickfix-review.file').stat_id(seg1) ~= id, 'precondition: the stat identity changed')
+  assert.truthy(shown:find('uno', 1, true), 'the rewritten comment shows: ' .. shown)
+  assert.falsy(shown:find('one', 1, true), 'not its text from before: ' .. shown)
+  local list = store.all()
+  assert.truthy(vim.deep_equal(list, full_replay()), 'the same as a full replay')
+end)
+
 test_helper.remove_storage()
 qf = restart({}, true)
 test_helper.cleanup_test_environment()

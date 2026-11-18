@@ -16,6 +16,9 @@ function M.id(stat)
     stat.mtime.sec, stat.mtime.nsec, stat.ctime.sec, stat.ctime.nsec)
 end
 
+-- M.id of a stat of `path` by path now, or nil when it can't be stat'ed
+function M.stat_id(path) return M.id(uv.fs_stat(path)) end
+
 -- Bytes [from, upto) of the open `fd`, or nil, an error and its libuv name.
 -- One fs_read may return fewer bytes than asked (a network filesystem, a
 -- signal): it is continued from where it stopped, and end of file before

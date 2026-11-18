@@ -3,6 +3,7 @@
 local M = {}
 
 local checkpoint = require('quickfix-review.store.checkpoint')
+local file = require('quickfix-review.file')
 local journal = require('quickfix-review.store.journal')
 local location = require('quickfix-review.store.location')
 local log = require('quickfix-review.log')
@@ -45,9 +46,10 @@ local uv = vim.uv or vim.loop
 -- and the segments hashed, before taking the lock (only the active segment
 -- is ever written); under the lock the segments are listed again, missing
 -- or stale `.refs` rebuilt and the active segment and checkpoints read. The
--- hashes taken outside the lock are reused under it (segment.content_hash:
--- only while a segment's size is unchanged), so no sealed segment is read
--- under the lock unless its `.refs` must be rebuilt.
+-- hashes taken outside the lock are reused under it (one segment.observer
+-- on both sides: only while a segment's stat identity is unchanged), so no
+-- unchanged sealed segment is read under the lock unless its `.refs` must
+-- be rebuilt.
 local GC_GRACE = 24 * 3600
 local GC_EVERY = 24 * 3600
 local SHA_RUN = segment.SHA_RUN
@@ -102,12 +104,12 @@ end
 local function is_sha(s) return type(s) == 'string' and #s == 64 and s:match('^%x+$') ~= nil end
 
 -- The hashes in the `.refs` of sealed segment `n` into `refs`, once its
--- sha is checked against the segment's bytes (hashed into `hashes`, see
--- segment.content_hash)
+-- sha is checked against the segment's bytes (`observe`, this GC's
+-- segment.observer)
 -- Returns: true, or false if it is missing (or unreadable, or in the old
 -- list format, or not of the segment's current bytes) and must be rebuilt
-local function read_refs(events, refs_dir, n, refs, hashes)
-  local h = segment.content_hash(events, n, hashes)
+local function read_refs(refs_dir, n, refs, observe)
+  local h = observe(n)
   if not h then return false end
   local raw = location.read_bytes(segment.refs_path(refs_dir, n))
   if not raw then return false end
@@ -152,25 +154,26 @@ function M.gc(loc, opts)
   local refs = {}
   -- The sealed segments whose .refs were read, outside the lock
   local done = {}
-  -- The sealed segments' { size, sha }, hashed once in this GC
-  local hashes = {}
+  -- The sealed segments' hashes in this GC, each unchanged one taken once
+  local observe, remember = segment.observer(loc.events)
   local first = segment.list(loc.events)
   if #first == 0 then return 0 end
   for i = 1, #first - 1 do
-    if read_refs(loc.events, loc.refs, first[i], refs, hashes) then done[first[i]] = true end
+    if read_refs(loc.refs, first[i], refs, observe) then done[first[i]] = true end
   end
 
   -- Rebuild the missing or stale .refs of sealed segment `n` from its bytes
   -- Returns: an error message, or nil once its hashes are in refs
   local function rebuild(n)
     local path = segment.path(loc.events, n)
-    local data, st = segment.read_fd(path)
-    if not data then return 'could not read ' .. path end
+    local snap = file.read(path)
+    if not snap then return 'could not read ' .. path end
+    local data, st = snap.data, snap.stat
     if not log.readable_header(data) then return path .. ' has no header this version reads' end
     for _, sha in ipairs(segment.refs_of(data)) do refs[sha] = true end
     local encoded, hash = segment.encode_refs(data)
     if not encoded then return hash .. ' ' .. path end
-    hashes[n] = hash
+    remember(n, snap, hash.sha)
     location.mkdir_for(segment.refs_path(loc.refs, n))
     local ok, err = segment.durable_write(segment.refs_path(loc.refs, n), encoded, bit.band(st.mode, 511))
     if not ok then
@@ -193,7 +196,7 @@ function M.gc(loc, opts)
       -- open a sealed segment, whose .refs already cover it
       for _, c in ipairs((checkpoint.list(loc.checkpoints))) do
         if c.seg ~= n then break end
-        cp = checkpoint.load(c.path, j, hashes)
+        cp = checkpoint.load(c.path, j, observe)
         if cp then break end
       end
     end
@@ -214,7 +217,7 @@ function M.gc(loc, opts)
     if #segs == 0 then return abort('no events found in ' .. loc.events) end
     for i = 1, #segs - 1 do
       local n = segs[i]
-      if not done[n] and not read_refs(loc.events, loc.refs, n, refs, hashes) then
+      if not done[n] and not read_refs(loc.refs, n, refs, observe) then
         local err = rebuild(n)
         if err then return abort(err) end
       end

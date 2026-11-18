@@ -173,26 +173,40 @@ function M.read_fd(path, upto)
   return snap.data, snap.stat
 end
 
--- The content hash of sealed segment `n` in `dir`: { size, sha } over its
--- whole file. `hashes` ({ [n] = { size, sha } }, optional) is a cache of
--- hashes taken earlier in the same operation: an entry is used, without
--- reading the segment, only when its size is the file's size now (fs_stat);
--- else the segment is read, hashed and the entry replaced. Never keep a
--- cache across operations: it would stand in for reading the bytes.
--- Returns: { size, sha }, or nil and an error
-function M.content_hash(dir, n, hashes)
-  local path = M.path(dir, n)
-  local st = uv.fs_stat(path)
-  if not st then return nil, path .. ' is missing' end
-  local cached = hashes and hashes[n]
-  if cached and cached.size == st.size then return cached end
-  local data, err = M.read_fd(path)
-  if not data then return nil, err end
-  local sha = M.sha(data)
-  if not sha then return nil, 'Could not hash ' .. path end
-  local h = { size = #data, sha = sha }
-  if hashes then hashes[n] = h end
-  return h
+-- An observer of the sealed segments in `dir`: one operation's memo of
+-- their content hashes (a replay, one GC), so each is read at most once in
+-- it while it is unchanged. Returns observe, remember:
+-- - observe(n): { size, sha, id } of the whole file of segment `n`, where
+--   `id` is the file.id of the read the sha was taken from (snap.id), or
+--   nil and an error. A remembered entry is answered without a read only
+--   while file.stat_id(path) is its id; else the segment is read, hashed and
+--   the entry replaced.
+-- - remember(n, snap, sha): record a whole-file read of segment `n`
+--   (file.read) that its caller already hashed as `sha`.
+-- Every field of the id counts, so only the whole id is compared: the size,
+-- as a rewrite (a git checkout of an in-repo journal) can keep it; the
+-- inode, as git can be given the same inode number back; the mtime and
+-- ctime, as an mtime can be set back (the ctime then still moves). Never
+-- keep an observer past one operation: within one the identity check makes
+-- reuse safe, across them it only saves a read nobody needs.
+function M.observer(dir)
+  local memo = {}
+  local function remember(n, snap, sha)
+    local e = { size = #snap.data, sha = sha, id = snap.id }
+    memo[n] = e
+    return e
+  end
+  local function observe(n)
+    local path = M.path(dir, n)
+    local e = memo[n]
+    if e and file.stat_id(path) == e.id then return e end
+    local snap, err = file.read(path)
+    if not snap then return nil, err end
+    local sha = M.sha(snap.data)
+    if not sha then return nil, 'Could not hash ' .. path end
+    return remember(n, snap, sha)
+  end
+  return observe, remember
 end
 
 -- The `.refs` sidecar of a sealed segment whose bytes are `data`:

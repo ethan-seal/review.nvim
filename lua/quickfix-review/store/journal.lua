@@ -194,10 +194,10 @@ function M.replay(events, checkpoints, ids, records)
   local from_seg, from_offset, from_lines = 1, 0, 0
   local out = { journal_id = j.journal_id, since = { events = 0, bytes = 0 }, sealed = {} }
   if checkpoints then
-    -- Each sealed segment hashed at most once in this replay
-    local hashes = {}
+    -- Each unchanged sealed segment hashed at most once in this replay
+    local observe = segment.observer(events)
     for _, cp in ipairs((checkpoint.list(checkpoints))) do
-      local got = checkpoint.load(cp.path, { events = events, journal_id = j.journal_id }, hashes)
+      local got = checkpoint.load(cp.path, { events = events, journal_id = j.journal_id }, observe)
       if got then
         state, imports = got.state, got.imports
         from_seg, from_offset, from_lines = got.seg, got.offset, got.lines
