@@ -133,12 +133,18 @@ position.
 - **Writers stay out of sealed segments.** Sealing and appending both hold
   the lock, and a writer always appends to the highest-numbered segment. So
   nothing is written to a sealed segment.
-- **Sync.** A reader holds its position `(seg, offset)` in memory. Sync
-  stats the active segment and reads from `offset`. If a newer segment
-  exists, it finishes the old segment first and moves on. There is no inode
-  or log_id check, because segments are never replaced. A segment whose
-  header `journal_id` differs from the one in memory means the journal was
-  replaced, so do a full reload.
+- **Sync.** A reader (`store/reader.lua`) holds its position in memory: the
+  segment, the offset read to, and what it saw there (the inode, the last
+  256 bytes before the offset, and each sealed segment's size and hash).
+  Sync reads in steps (`reader.read`): it reads the next segment first; if
+  that exists, it reads the current one whole and moves on, else it reads
+  the rest of the current one. Each file is read once per step, through one
+  fd, and the inode, tail, events and hash are all taken from that read. A
+  read is checked against the position (same inode, not shorter, same last
+  256 bytes) before the position moves; a git checkout that replaced,
+  removed or rewrote a segment fails the check, and so does a next segment
+  whose header `journal_id` differs from the one in memory. Either way the
+  review is loaded again.
 
 ## Checkpoints
 

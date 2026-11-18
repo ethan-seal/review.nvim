@@ -269,57 +269,17 @@ function M.readonly_error(loc)
   return string.format('%s is not writable: %s is shown read-only; the change was not saved', loc.dir, loc.path)
 end
 
--- Read what was appended since the last read: the tail of the file being
--- read, then any newer segment (the current one is finished first: once
--- N+1 exists, nothing more is written to N). A file that was replaced,
--- shrank or vanished, or a segment of another journal, means the review
--- must be loaded again (`stale`). On failure nothing changes.
+-- Read what was appended since the last read, through the reader
+-- (store/reader.lua: reader.read). A file that was replaced, shrank,
+-- vanished or was rewritten, or a segment of another journal, means the
+-- review must be loaded again (`stale`). On failure nothing changes.
 -- Returns: ok, err, changed, stale
 function M.read_tail(loc)
   if synced.key ~= loc.events or synced.mode ~= 'v3' then return true, nil, false, true end
-  local R = synced.reader
-  local st = uv.fs_stat(R.path)
-  if not st or st.ino ~= R.ino or st.size < R.offset then return true, nil, false, true end
-  -- Rewritten in place (same inode, no shorter): the bytes before the read
-  -- position are not the ones read
-  local tail = tail_at(R.path, R.offset)
-  if not tail or tail ~= R.tail then return true, nil, false, true end
-  local next_path = segment.path(loc.events, R.seg + 1)
-  local has_next = uv.fs_stat(next_path) ~= nil
-  if st.size == R.offset and not has_next then return true, nil, false, false end
   local sink, count = sink_into(reduced, synced.imports, synced.since)
-  local id = R.journal_id
-  local function read(path, from, lines)
-    local res, err = log.read(path, from, lines, seen_lines(path, id))
-    if not res then return nil, err end
-    sink(res.events, path, from, res.offset)
-    return res
-  end
-  if st.size > R.offset or has_next then
-    local res, err = read(R.path, R.offset, R.lines)
-    if not res then return false, err, count() > 0, false end
-    R.offset, R.lines = res.offset, res.lines
-    R.tail = tail_at(R.path, R.offset)
-  end
-  while has_next do
-    -- The segment read to its end is sealed: its hash, for checkpoints
-    R.sealed[R.seg] = hash_read(R.path, R.ino, R.offset)
-    local h, herr, hcode = log.read_header(next_path)
-    -- Gone since its stat: load again, as for any file that vanished
-    if herr and hcode == 'ENOENT' then return true, nil, count() > 0, true end
-    if herr then return false, herr, count() > 0, false end
-    -- Created complete (see segment.create): no header is another journal's
-    if not h or h.journal_id ~= R.journal_id then return true, nil, count() > 0, true end
-    local nst = uv.fs_stat(next_path)
-    local n = R.seg + 1
-    local after = segment.path(loc.events, n + 1)
-    has_next = uv.fs_stat(after) ~= nil
-    local res, err = read(next_path, 0, 0)
-    if not res then return false, err, count() > 0, false end
-    R.seg, R.path, R.ino, R.offset, R.lines = n, next_path, nst.ino, res.offset, res.lines
-    R.tail = tail_at(next_path, res.offset)
-    next_path = after
-  end
+  local res, err = reader.read(synced.reader, sink)
+  if res == 'stale' then return true, nil, count() > 0, true end
+  if not res then return false, err, count() > 0, false end
   return true, nil, count() > 0, false
 end
 
@@ -418,11 +378,9 @@ function M.seal_if_due(loc)
     vim.notify('quickfix-review: could not seal ' .. path .. ': ' .. tostring(e), vim.log.levels.WARN)
     return false
   end
-  local ok, err, hash = segment.write_refs(loc.events, loc.refs, n, mode)
+  local ok, err = segment.write_refs(loc.events, loc.refs, n, mode)
   if not ok then return warn(err) end
-  -- Read to its end under the lock: these are the bytes the state holds
-  -- (read_tail hashes it again as it moves on)
-  R.sealed[n] = hash
+  -- The sync below hashes segment n as it moves on (store/reader.lua)
   local tmp_dir, terr = location.ensure_tmp(loc)
   if terr then return warn(terr) end
   local created, cerr = segment.create(loc.events, n + 1, { log.segment_header(R.journal_id, n + 1) }, mode,

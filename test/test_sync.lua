@@ -176,23 +176,24 @@ assert.run_test(':ReviewDelete on a comment another Neovim deleted is a no-op', 
   reset()
 end)
 
-assert.run_test('a sync that finds nothing new stats only the active segment and the next', function()
+assert.run_test('a sync that finds nothing new opens only the next segment and the active one', function()
   reset()
   vim.fn.cursor(1, 1)
   qf.add_comment('NOTE')
   qf.comments()
-  local stats = {}
-  local orig = vim.uv.fs_stat
-  vim.uv.fs_stat = function(path, ...)
-    table.insert(stats, path)
+  local events_dir = test_helper.events_path()
+  local opens = {}
+  local orig = vim.uv.fs_open
+  vim.uv.fs_open = function(path, ...)
+    if type(path) == 'string' and path:sub(1, #events_dir) == events_dir then table.insert(opens, path) end
     return orig(path, ...)
   end
   local ok, err = pcall(qf.comments)
-  vim.uv.fs_stat = orig
+  vim.uv.fs_open = orig
   if not ok then error(err, 0) end
-  assert.length(stats, 2, 'two stats: ' .. table.concat(stats, ', '))
-  assert.equals(stats[1], log_file, 'of the active segment')
-  assert.equals(stats[2], test_helper.segment_path(2), 'and of the next, which would seal it')
+  assert.length(opens, 2, 'two opens: ' .. table.concat(opens, ', '))
+  assert.equals(opens[1], test_helper.segment_path(2), 'of the next segment, which would seal the active one')
+  assert.equals(opens[2], log_file, 'and of the active segment, from just before the read position')
   reset()
 end)
 
@@ -409,21 +410,21 @@ assert.run_test('two BufEnters 50 ms apart read the journal once; FocusGained st
   qf.add_comment('NOTE')
   qf.comments()
   local events_dir = test_helper.events_path()
-  local stats = {}
-  local orig = vim.uv.fs_stat
-  vim.uv.fs_stat = function(path, ...)
-    if type(path) == 'string' and path:sub(1, #events_dir) == events_dir then table.insert(stats, path) end
+  local opens = {}
+  local orig = vim.uv.fs_open
+  vim.uv.fs_open = function(path, ...)
+    if type(path) == 'string' and path:sub(1, #events_dir) == events_dir then table.insert(opens, path) end
     return orig(path, ...)
   end
   local ok, err = pcall(function()
     vim.api.nvim_exec_autocmds('BufEnter', { buffer = file_buf })
     vim.wait(50)
     vim.api.nvim_exec_autocmds('BufEnter', { buffer = file_buf })
-    assert.length(stats, 2, 'one sync (active segment and the next): ' .. table.concat(stats, ', '))
+    assert.length(opens, 2, 'one sync (the next segment and the active one): ' .. table.concat(opens, ', '))
     vim.api.nvim_exec_autocmds('FocusGained', {})
-    assert.length(stats, 4, 'FocusGained is not debounced: ' .. table.concat(stats, ', '))
+    assert.length(opens, 4, 'FocusGained is not debounced: ' .. table.concat(opens, ', '))
   end)
-  vim.uv.fs_stat = orig
+  vim.uv.fs_open = orig
   if not ok then error(err, 0) end
   reset()
 end)
