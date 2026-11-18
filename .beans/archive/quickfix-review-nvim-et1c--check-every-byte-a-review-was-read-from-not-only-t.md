@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-et1c
 title: Check every byte a review was read from, not only the last 256, before a checkpoint or a move-on
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-11-15T03:59:00Z
-updated_at: 2026-11-17T02:22:56Z
+updated_at: 2026-11-18T03:13:40Z
 parent: quickfix-review-nvim-xeal
 blocked_by:
     - quickfix-review-nvim-1cz5
