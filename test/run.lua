@@ -53,6 +53,8 @@ local default_files = {
   -- Event reducer, event log and lock
   'test/test_reduce.lua',
   'test/test_log.lua',
+  -- Seeded journal histories for property tests
+  'test/test_gen_journal.lua',
   'test/test_lock.lua',
   -- Persistence
   'test/test_persistence.lua',
