@@ -60,6 +60,8 @@ local default_files = {
   'test/test_persistence.lua',
   -- Multi-instance sync
   'test/test_sync.lua',
+  -- The journal's reader
+  'test/test_reader.lua',
   -- Log rotation and legacy migration
   'test/test_sealing.lua',
   -- Storage schema and upgrades

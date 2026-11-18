@@ -15,6 +15,7 @@ local location = require('quickfix-review.store.location')
 local lock = require('quickfix-review.store.lock')
 local log = require('quickfix-review.log')
 local notify = require('quickfix-review.notify')
+local reader = require('quickfix-review.store.reader')
 local reduce = require('quickfix-review.reduce')
 local segment = require('quickfix-review.store.segment')
 
@@ -28,16 +29,11 @@ M.CHECKPOINT_BYTES = 256 * 1024
 local reduced = reduce.new()
 -- What `reduced` reflects:
 -- { key = the review (loc.events), loc, mode = nil (no journal yet), 'v3'
---   or 'readonly', and for 'v3': path (the file read last: the active
---   segment), seg (its number), ino, offset and lines (how far it was read),
---   journal_id, tail (the last TAIL_BYTES bytes before offset, as read: a
---   file rewritten in place under the same inode no longer has them there),
---   imports (the source_sha256 of every import), since = { events, bytes } (the tail read
---   past the newest checkpoint this instance knows), sealed (the
---   { size, sha } of each segment before the active one, by number, as
---   its bytes were read into the state: what a checkpoint records, see
---   store/checkpoint.lua), readonly_key (the comments.json version loaded,
---   for 'readonly') }
+--   or 'readonly', reader (where the journal was read to: a cursor over its
+--   segments, store/reader.lua; non-nil exactly when mode is 'v3'), imports
+--   (the source_sha256 of every import), since = { events, bytes } (the tail
+--   read past the newest checkpoint this instance knows), readonly_key (the
+--   comments.json version loaded, for 'readonly') }
 local synced
 
 -- Unreadable lines already warned about, by file path and header id, so
@@ -51,8 +47,7 @@ local function seen_lines(path, id)
 end
 
 local function fresh(loc, mode)
-  return { key = loc and loc.events, loc = loc, mode = mode, imports = {}, since = { events = 0, bytes = 0 },
-    sealed = {} }
+  return { key = loc and loc.events, loc = loc, mode = mode, imports = {}, since = { events = 0, bytes = 0 } }
 end
 synced = fresh(nil, nil)
 
@@ -122,6 +117,22 @@ local function apply(state, imports, events, where, ids, records)
   end
 end
 
+-- Where events read from the journal go: sink(events, path, from, to), the
+-- events of bytes [from, to) of the segment at `path`, applies them to
+-- `state` (apply, with `ids` and `records`) and counts them, and the bytes
+-- read, into `since`. Returns sink, and a function giving how many events
+-- it was handed
+local function sink_into(state, imports, since, ids, records)
+  local count = 0
+  local function sink(events, path, from, to)
+    apply(state, imports, events, path, ids, records)
+    since.events = since.events + #events
+    since.bytes = since.bytes + to - from
+    count = count + #events
+  end
+  return sink, function() return count end
+end
+
 -- The headers of the segments of the journal in `events` (a dir), checked:
 -- numbered 1..N with no gap, all of one journal_id.
 -- Returns: { segs = { n... }, journal_id }, or nil and an error
@@ -150,13 +161,7 @@ function M.inspect(events)
   return { segs = segs, journal_id = journal_id }
 end
 
--- The { size, sha } of the whole of segment file `path`, once read to
--- `offset` (from inode `ino`) into the state, read through one fd: nil if
--- it is now another file or shorter, as the hash would then not be of the
--- bytes the state came from
--- How many bytes before the read position are kept to tell a segment
--- rewritten in place (a git checkout can reuse the inode) from one appended to
-local TAIL_BYTES = 256
+local TAIL_BYTES = reader.TAIL_BYTES
 
 -- The last TAIL_BYTES bytes of `path` before `offset` (fewer near its
 -- start), or nil when they can't be read
@@ -172,6 +177,10 @@ local function tail_at(path, offset)
   return data
 end
 
+-- The { size, sha } of the whole of segment file `path`, once read to
+-- `offset` (from inode `ino`) into the state, read through one fd: nil if
+-- it is now another file or shorter, as the hash would then not be of the
+-- bytes the state came from
 local function hash_read(path, ino, offset)
   local data, st = segment.read_fd(path)
   if not data or st.ino ~= ino or #data < offset then return nil end
@@ -206,6 +215,8 @@ function M.replay(events, checkpoints, ids, records)
       end
     end
   end
+  -- After the checkpoint: the state and imports are the ones it gave
+  local sink = sink_into(state, imports, out.since, ids, records)
   for _, n in ipairs(j.segs) do
     if n >= from_seg then
       local path = segment.path(events, n)
@@ -213,9 +224,7 @@ function M.replay(events, checkpoints, ids, records)
       local res, rerr = log.read(path, offset, n == from_seg and from_lines or 0,
         seen_lines(path, j.journal_id))
       if not res then return nil, rerr end
-      apply(state, imports, res.events, path, ids, records)
-      out.since.events = out.since.events + #res.events
-      out.since.bytes = out.since.bytes + res.offset - offset
+      sink(res.events, path, offset, res.offset)
       out.seg, out.path, out.ino, out.offset, out.lines = n, path, res.ino, res.offset, res.lines
       -- Missing when it can't be hashed: no checkpoint is written then
       if n < j.segs[#j.segs] then out.sealed[n] = hash_read(path, res.ino, res.offset) end
@@ -226,16 +235,17 @@ function M.replay(events, checkpoints, ids, records)
 end
 
 -- Load the journal at `loc` (from its newest valid checkpoint, unless
--- opts.full). On failure nothing changes.
+-- opts.full). On failure nothing changes: a position whose tail can't be
+-- read after the replay (the file changed under it) is refused.
 -- Returns: ok, err
 function M.load(loc, opts)
   local r, err = M.replay(loc.events, not (opts and opts.full) and loc.checkpoints or nil)
   if not r then return false, err end
+  local R = reader.new({ events = loc.events, journal_id = r.journal_id, seg = r.seg, path = r.path, ino = r.ino,
+    offset = r.offset, lines = r.lines, sealed = r.sealed, tail = tail_at(r.path, r.offset) })
+  if not R then return false, loc.events .. ' changed while it was read' end
   synced = fresh(loc, 'v3')
-  for _, k in ipairs({ 'journal_id', 'seg', 'path', 'ino', 'offset', 'lines', 'imports', 'since', 'sealed' }) do
-    synced[k] = r[k]
-  end
-  synced.tail = tail_at(synced.path, synced.offset)
+  synced.reader, synced.imports, synced.since = R, r.imports, r.since
   reduced = r.state
   return true, nil
 end
@@ -266,58 +276,57 @@ end
 -- Returns: ok, err, changed, stale
 function M.read_tail(loc)
   if synced.key ~= loc.events or synced.mode ~= 'v3' then return true, nil, false, true end
-  local st = uv.fs_stat(synced.path)
-  if not st or st.ino ~= synced.ino or st.size < synced.offset then return true, nil, false, true end
+  local R = synced.reader
+  local st = uv.fs_stat(R.path)
+  if not st or st.ino ~= R.ino or st.size < R.offset then return true, nil, false, true end
   -- Rewritten in place (same inode, no shorter): the bytes before the read
   -- position are not the ones read
-  local tail = tail_at(synced.path, synced.offset)
-  if not tail or tail ~= synced.tail then return true, nil, false, true end
-  local next_path = segment.path(loc.events, synced.seg + 1)
+  local tail = tail_at(R.path, R.offset)
+  if not tail or tail ~= R.tail then return true, nil, false, true end
+  local next_path = segment.path(loc.events, R.seg + 1)
   local has_next = uv.fs_stat(next_path) ~= nil
-  if st.size == synced.offset and not has_next then return true, nil, false, false end
-  local changed = false
-  local id = synced.journal_id
+  if st.size == R.offset and not has_next then return true, nil, false, false end
+  local sink, count = sink_into(reduced, synced.imports, synced.since)
+  local id = R.journal_id
   local function read(path, from, lines)
     local res, err = log.read(path, from, lines, seen_lines(path, id))
     if not res then return nil, err end
-    apply(reduced, synced.imports, res.events, path)
-    synced.since.events = synced.since.events + #res.events
-    synced.since.bytes = synced.since.bytes + res.offset - from
-    changed = changed or #res.events > 0
+    sink(res.events, path, from, res.offset)
     return res
   end
-  if st.size > synced.offset or has_next then
-    local res, err = read(synced.path, synced.offset, synced.lines)
-    if not res then return false, err, changed, false end
-    synced.offset, synced.lines = res.offset, res.lines
-    synced.tail = tail_at(synced.path, synced.offset)
+  if st.size > R.offset or has_next then
+    local res, err = read(R.path, R.offset, R.lines)
+    if not res then return false, err, count() > 0, false end
+    R.offset, R.lines = res.offset, res.lines
+    R.tail = tail_at(R.path, R.offset)
   end
   while has_next do
     -- The segment read to its end is sealed: its hash, for checkpoints
-    synced.sealed[synced.seg] = hash_read(synced.path, synced.ino, synced.offset)
+    R.sealed[R.seg] = hash_read(R.path, R.ino, R.offset)
     local h, herr, hcode = log.read_header(next_path)
     -- Gone since its stat: load again, as for any file that vanished
-    if herr and hcode == 'ENOENT' then return true, nil, changed, true end
-    if herr then return false, herr, changed, false end
+    if herr and hcode == 'ENOENT' then return true, nil, count() > 0, true end
+    if herr then return false, herr, count() > 0, false end
     -- Created complete (see segment.create): no header is another journal's
-    if not h or h.journal_id ~= synced.journal_id then return true, nil, changed, true end
+    if not h or h.journal_id ~= R.journal_id then return true, nil, count() > 0, true end
     local nst = uv.fs_stat(next_path)
-    local n = synced.seg + 1
+    local n = R.seg + 1
     local after = segment.path(loc.events, n + 1)
     has_next = uv.fs_stat(after) ~= nil
     local res, err = read(next_path, 0, 0)
-    if not res then return false, err, changed, false end
-    synced.seg, synced.path, synced.ino, synced.offset, synced.lines = n, next_path, nst.ino, res.offset, res.lines
-    synced.tail = tail_at(next_path, res.offset)
+    if not res then return false, err, count() > 0, false end
+    R.seg, R.path, R.ino, R.offset, R.lines = n, next_path, nst.ino, res.offset, res.lines
+    R.tail = tail_at(next_path, res.offset)
     next_path = after
   end
-  return true, nil, changed, false
+  return true, nil, count() > 0, false
 end
 
 -- The file mode of the review's files: the active file's, so a private
 -- review stays private
 local function file_mode()
-  local st = synced.path and uv.fs_stat(synced.path)
+  local R = synced.reader
+  local st = R and uv.fs_stat(R.path)
   return st and bit.band(st.mode, 511) or 420
 end
 
@@ -341,9 +350,10 @@ function M.append(loc, events)
   if synced.key ~= loc.events or synced.mode ~= 'v3' then
     return false, 'the review is not loaded'
   end
+  local path = synced.reader.path
   -- log.append creates a missing file: never a segment without its header
-  if not uv.fs_stat(synced.path) then return false, synced.path .. ' is missing' end
-  return log.append(synced.path, events)
+  if not uv.fs_stat(path) then return false, path .. ' is missing' end
+  return log.append(path, events)
 end
 
 -- A positive number option, or its default
@@ -353,22 +363,6 @@ local function option(name)
   return config.defaults[name]
 end
 
--- The active segment as read into the state, for a checkpoint at the
--- current position: the sha256 of its bytes up to it and the hashes those
--- name, read through one fd that must still be the file read (its inode,
--- and no shorter), so the hash is of the bytes the state came from
--- Returns: prefix_sha, refs; or nil and an error
-local function current_prefix()
-  local data, st = segment.read_fd(synced.path, synced.offset)
-  if not data then return nil, st end
-  if st.ino ~= synced.ino or #data ~= synced.offset then return nil, synced.path .. ' was replaced' end
-  -- Rewritten in place: these are not the bytes the state came from
-  if data:sub(-TAIL_BYTES) ~= synced.tail then return nil, synced.path .. ' was rewritten' end
-  local sha = segment.sha(data)
-  if not sha then return nil, 'could not hash ' .. synced.path end
-  return sha, segment.refs_of(data)
-end
-
 -- Write a checkpoint at the current position, the state encoded before the
 -- lock is taken (unless the caller holds it). The tail counts restart. Not
 -- written (an error) when the hashes of the bytes the state came from are
@@ -376,24 +370,27 @@ end
 -- Returns: ok, err
 function M.write_checkpoint(loc)
   if synced.mode ~= 'v3' or synced.key ~= loc.events then return true, nil end
-  local seg, offset = synced.seg, synced.offset
-  local prefix_sha, refs = current_prefix()
+  local R = synced.reader
+  local seg, offset = R.seg, R.offset
+  -- The active segment as read into the state, up to the position
+  local prefix_sha, refs = reader.prefix(R)
   if not prefix_sha then return false, 'no checkpoint written: ' .. tostring(refs) end
   local sealed = {}
   for i = 1, seg - 1 do
-    sealed[i] = synced.sealed[i]
+    sealed[i] = R.sealed[i]
     if not sealed[i] then return false, 'no checkpoint written: segment ' .. i .. ' was not hashed' end
   end
-  local encoded, err = checkpoint.encode(synced.journal_id, seg, offset, synced.lines, reduced, synced.imports,
+  local encoded, err = checkpoint.encode(R.journal_id, seg, offset, R.lines, reduced, synced.imports,
     refs, prefix_sha, sealed)
   if not encoded then return false, err end
-  local j = { events = loc.events, journal_id = synced.journal_id }
+  local j = { events = loc.events, journal_id = R.journal_id }
   local mode = file_mode()
   local got, ok, werr = M.locked(loc, function()
     return checkpoint.write(loc.checkpoints, j, seg, offset, encoded, mode, option('checkpoint_keep'))
   end)
   if not got then return false, ok end
-  if ok and synced.seg == seg and synced.offset == offset then synced.since = { events = 0, bytes = 0 } end
+  local now = synced.reader
+  if ok and now and now.seg == seg and now.offset == offset then synced.since = { events = 0, bytes = 0 } end
   return ok, werr
 end
 
@@ -410,26 +407,31 @@ end
 -- Returns: true if a new segment was started
 function M.seal_if_due(loc)
   if synced.mode ~= 'v3' or synced.key ~= loc.events then return false end
-  local st = uv.fs_stat(synced.path)
+  local R = synced.reader
+  local path = R.path
+  local st = uv.fs_stat(path)
   if not st or st.size < option('segment_max_bytes') then return false end
   local mode = file_mode()
-  local n = synced.seg
+  local n = R.seg
   local function warn(e)
-    vim.notify('quickfix-review: could not seal ' .. synced.path .. ': ' .. tostring(e), vim.log.levels.WARN)
+    vim.notify('quickfix-review: could not seal ' .. path .. ': ' .. tostring(e), vim.log.levels.WARN)
     return false
   end
   local ok, err, hash = segment.write_refs(loc.events, loc.refs, n, mode)
   if not ok then return warn(err) end
   -- Read to its end under the lock: these are the bytes the state holds
   -- (read_tail hashes it again as it moves on)
-  synced.sealed[n] = hash
+  R.sealed[n] = hash
   local tmp_dir, terr = location.ensure_tmp(loc)
   if terr then return warn(terr) end
-  local created, cerr = segment.create(loc.events, n + 1, { log.segment_header(synced.journal_id, n + 1) }, mode,
+  local created, cerr = segment.create(loc.events, n + 1, { log.segment_header(R.journal_id, n + 1) }, mode,
     tmp_dir)
   if not created then return warn(cerr) end
   local rok, rerr, _, stale = M.read_tail(loc)
-  if not rok or stale or synced.seg ~= n + 1 then return warn(rerr or 'the new segment could not be read') end
+  local now = synced.reader
+  if not rok or stale or not now or now.seg ~= n + 1 then
+    return warn(rerr or 'the new segment could not be read')
+  end
   M.write_checkpoint(loc)
   return true
 end
@@ -446,8 +448,8 @@ end
 
 -- Where the review is read to: { mode, path, seg, offset, journal_id }
 function M.position()
-  return { mode = synced.mode, path = synced.path, seg = synced.seg, offset = synced.offset,
-    journal_id = synced.journal_id }
+  local R = synced.reader or {}
+  return { mode = synced.mode, path = R.path, seg = R.seg, offset = R.offset, journal_id = R.journal_id }
 end
 
 -- Views of the state. Treat every table returned as read-only.
