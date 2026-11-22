@@ -8,7 +8,7 @@
 -- be restored. `removed` lists the trashed ids in the (file) order they were
 -- removed, with the removing event's op ('delete' or 'clear'), eid and ts:
 -- the comments of one clear share its eid. Both are bounded: after each
--- delete, clear or checkpoint only the newest M.TRASH_KEEP removals are kept,
+-- delete or clear only the newest M.TRASH_KEEP removals are kept,
 -- plus every removal of the newest removing event (a clear is never cut in
 -- half); older ones are dropped from both (see prune). The events stay in
 -- the journal. `rebases` lists the old project
@@ -19,8 +19,7 @@
 --
 -- `index` = { by_id = { [id] = record } } maps each live comment's id to its
 -- record in `comments`. It lives in memory only: every function here that
--- changes `comments` keeps it current, M.reindex rebuilds it, and it is never
--- serialised (encode M.persisted(state), not the state itself).
+-- changes `comments` keeps it current, and M.reindex rebuilds it.
 --
 -- Rules:
 -- - add (and each comment of an import) of an id that is live or still in
@@ -39,13 +38,8 @@
 --   silently (never 'duplicate': it is not a comment).
 local M = {}
 
--- The shape of the state a checkpoint (store/checkpoint.lua) holds. Bump it
--- when that shape changes: checkpoints of another STATE_VERSION are ignored
--- and rebuilt by replaying the events (docs/journal.md#checkpoints).
-M.STATE_VERSION = 4
-
 -- How many removals `trash`/`removed` keep (see prune). A module constant,
--- never a user option: replay and checkpoints must agree for every config.
+-- never a user option: every replay must agree for every config.
 M.TRASH_KEEP = 1000
 
 function M.new()
@@ -61,11 +55,6 @@ function M.reindex(state)
   end
   state.index = { by_id = by_id }
   return state
-end
-
--- The serialisable part of state: everything but the in-memory index
-function M.persisted(state)
-  return { comments = state.comments, trash = state.trash, removed = state.removed, rebases = state.rebases }
 end
 
 -- A comment record: a table with a non-empty string id
@@ -116,8 +105,8 @@ local function trash(state, id, ev)
   local c = state.index.by_id[id]
   if not c then return 'unknown' end
   table.remove(state.comments, position(state, c))
-  -- A malformed checkpoint or cache may hold another record of this id: it
-  -- becomes the one found, as the first-wins reindex would give (O(n); rare)
+  -- Should another record of this id be live, it becomes the one found, as
+  -- the first-wins reindex would give (O(n); rare)
   local next_c
   for _, x in ipairs(state.comments) do
     if x.id == id then
@@ -246,47 +235,6 @@ function handlers.restore(state, ev)
   unremove(state, id)
   table.insert(state.comments, ev.comment)
   state.index.by_id[id] = ev.comment
-  return nil
-end
-
--- Replace the whole of `state` with `s`, a checkpoint's state ({ comments,
--- trash, removed, rebases? }; any `index` there is ignored and rebuilt).
--- Records are kept as logged; when `s` has no rebases, the state's are kept.
--- Returns: nil, or 'invalid' (and `state` unchanged) for a malformed `s`
-function M.load_state(state, s)
-  if type(s) ~= 'table' or type(s.comments) ~= 'table' or type(s.trash) ~= 'table'
-      or type(s.removed) ~= 'table' then
-    return 'invalid'
-  end
-  for _, record in ipairs(s.comments) do
-    if not valid(record) then return 'invalid' end
-  end
-  for id, record in pairs(s.trash) do
-    if type(id) ~= 'string' or not valid(record) or record.id ~= id then return 'invalid' end
-  end
-  for _, e in ipairs(s.removed) do
-    if type(e) ~= 'table' or type(e.id) ~= 'string' then return 'invalid' end
-  end
-  if s.rebases ~= nil then
-    if type(s.rebases) ~= 'table' then return 'invalid' end
-    for _, root in ipairs(s.rebases) do
-      if type(root) ~= 'string' then return 'invalid' end
-    end
-  end
-  local comments, trashed, removed = {}, {}, {}
-  for i, record in ipairs(s.comments) do comments[i] = record end
-  for id, record in pairs(s.trash) do trashed[id] = record end
-  for i, e in ipairs(s.removed) do
-    removed[i] = { id = e.id, op = e.op, eid = e.eid, ts = type(e.ts) == 'number' and e.ts or nil }
-  end
-  state.comments, state.trash, state.removed = comments, trashed, removed
-  prune(state)
-  if s.rebases ~= nil then
-    local rebases = {}
-    for i, root in ipairs(s.rebases) do rebases[i] = root end
-    state.rebases = rebases
-  end
-  M.reindex(state)
   return nil
 end
 

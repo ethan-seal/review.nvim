@@ -3,17 +3,15 @@
 -- can't clobber the review. The source of truth is an append-only event
 -- journal (events/, numbered segments, see docs/journal.md and log.lua):
 -- every change is appended as an event, and the comments are the journal
--- replayed through reduce.lua, so no change can lose data. Checkpoints
--- (checkpoints/) are disposable caches of that replay, never needed for
--- correctness. Events another Neovim appends are picked up by reading the
--- journal's tail.
+-- replayed through reduce.lua, so no change can lose data. Events another
+-- Neovim appends are picked up by reading the journal's tail.
 -- Comments are the storage schema's records (see storage.lua); the quickfix
 -- list is only a view derived from them, which M.show() publishes.
 --
 -- This module is the store's public API; the work is done in store/:
 -- record (a comment record), location (where the review is stored),
--- journal (the journal read into memory, sealed and checkpointed),
--- segment and checkpoint (its files), lock, migrate (getting a review into
+-- journal (the journal read into memory, and sealed),
+-- segment (its files), lock, migrate (getting a review into
 -- a journal, from comments.json), maintenance (snapshot GC),
 -- view (the comments as shown, and the quickfix list) and sync (the order
 -- those run in for a sync or a change).
@@ -94,11 +92,6 @@ end
 -- The review's journal: its directory of event segments, the source of truth
 function M.events_dir()
   return location.resolve().events
-end
-
--- The review's checkpoints (disposable caches of the replayed journal)
-function M.checkpoints_dir()
-  return location.resolve().checkpoints
 end
 
 -- The directory of the review's file snapshots (see snapshots.lua):
@@ -452,17 +445,12 @@ function M.clear()
   end)
 end
 
--- Replay the whole journal, ignoring its checkpoints
+-- Replay the whole journal again
 -- Returns: ok (boolean), message (string)
 function M.reload()
   local ok, err = sync.sync({ full = true })
   if not ok then return false, err end
   return true, string.format('Review loaded: %d comments', #view.comments())
-end
-
--- Write a checkpoint if events were read past the newest one (on exit)
-function M.flush()
-  journal.flush()
 end
 
 -- Publish the comments as a quickfix list and make it the current one

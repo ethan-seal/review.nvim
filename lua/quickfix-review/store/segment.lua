@@ -1,6 +1,6 @@
 -- The files of a v3 journal (docs/journal.md#layout): the numbered event
 -- segments in `events/` (000001.jsonl, ...), their `.refs` sidecars, and the
--- durable writes the journal's derived files (refs, checkpoints) are made
+-- durable writes the journal's derived files (refs) are made
 -- with. No state: every function takes paths.
 --
 -- A segment file is never renamed, rewritten or truncated once it exists:

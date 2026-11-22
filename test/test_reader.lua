@@ -192,10 +192,8 @@ end
 
 -- The fields of reader R that say where it is, printed
 local function where(R)
-  local sealed = {}
-  for n, h in pairs(R.sealed) do sealed[n] = { size = h.size, sha = h.sha } end
   return vim.inspect({ seg = R.seg, path = R.path, ino = R.ino, offset = R.offset, lines = R.lines, tail = R.tail,
-    sealed = sealed })
+    sealed = R.sealed })
 end
 
 -- Run fn with file.read replaced by wrap(original, ...)

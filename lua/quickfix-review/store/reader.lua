@@ -8,16 +8,12 @@
 --   rewritten in place under the same inode no longer has them there),
 --   stretches (a list of { from, to, sha }: the sha256 of each stretch of
 --   bytes [from, to) of segment seg as read, tiling [0, offset): what a
---   move-on and M.prefix check the whole read against before hashing it),
---   sealed (the { size, sha } of each segment before seg, by number, over
---   its whole file as its bytes were read into the state: what a checkpoint
---   records, see store/checkpoint.lua; and `id`, the file.id of the read
---   whose bytes were checked and hashed at its move-on; sha is nil when it
---   could not be hashed), seen (seen(path): the table of
+--   move-on checks the whole read against), sealed (by number, for each
+--   segment before seg, the file.id of the read whose bytes were checked at
+--   its move-on), seen (seen(path): the table of
 --   unreadable lines already warned about in `path`, see log.parse) }
 -- M.new makes one at segment 1, where a load starts, and M.read brings it
--- up to date; M.prefix, once its checks pass, replaces the stretches with
--- one over the same bytes. Only this module assigns a reader's fields.
+-- up to date. Only this module assigns a reader's fields.
 local M = {}
 
 -- Through the module table, so tests can wrap file.read
@@ -140,7 +136,7 @@ local function move_on_step(R, next_path, nsnap)
   local snap = file.read(R.path)
   if not snap or not matches(R, snap) then return 'stale' end
   -- Rule 3: a byte read rewritten in place, even before the tail, and the
-  -- hash below would pair the new bytes with the old events
+  -- identity recorded below would pair the new bytes with the old events
   if not stretches_match(R, snap.data) then return 'stale' end
   local res = parse(R, snap, R.path, R.offset, R.lines)
   -- A header this version can't read: the load says so
@@ -148,13 +144,10 @@ local function move_on_step(R, next_path, nsnap)
   if not nres then return 'stale' end
   local nst = stretch(nsnap, 0, nres.offset)
   if not nst then return 'stale' end
-  local sha = segment.sha(snap.data)
   return {
     seg = R.seg + 1, path = next_path, ino = nsnap.stat.ino, offset = nres.offset, lines = nres.lines,
     tail = tail_of(nsnap.data, nres.offset), stretches = { nst },
-    -- sha nil when it can't be hashed: no checkpoint is written then
-    -- (checkpoint.encode), but the id is kept for sealed_changed
-    sealed_seg = R.seg, sealed = { size = #snap.data, sha = sha, id = snap.id },
+    sealed_seg = R.seg, sealed = snap.id,
     sinks = { { res.events, R.path, R.offset, res.offset }, { nres.events, next_path, 0, nres.offset } },
   }
 end
@@ -171,7 +164,7 @@ local function look(R)
 end
 
 -- Move R to where step `s` read to: the only assignments to a reader's
--- fields outside M.new, but for M.prefix's to its stretches
+-- fields outside M.new
 local function commit(R, s)
   if s.sealed_seg then R.sealed[s.sealed_seg] = s.sealed end
   if s.stretches then
@@ -208,8 +201,8 @@ end
 -- within one timestamp tick, or a filesystem without a real change time).
 local function sealed_changed(R)
   for n = 1, R.seg - 1 do
-    local e = R.sealed[n]
-    if not e or file.stat_id(segment.path(R.events, n)) ~= e.id then return true end
+    local id = R.sealed[n]
+    if not id or file.stat_id(segment.path(R.events, n)) ~= id then return true end
   end
   return false
 end
@@ -221,16 +214,15 @@ end
 --
 -- Property: after a call that does not return 'stale', the events sunk
 -- since R was made are exactly those in the bytes R says it has read. And
--- a hash goes into a checkpoint (M.prefix), or is kept for a sealed
--- segment (a move-on), only when it is of the bytes whose lines are the
--- comments shown.
+-- a sealed segment's stat identity is kept (a move-on) only when it is of
+-- the bytes whose lines are the comments shown.
 --
 -- It works in steps. A step reads the rest of the current segment, or, when
 -- the next segment exists, reads the current one whole and moves on to the
 -- next; then R moves and sink is called. The loop stops at a step with no
 -- complete new line, so a torn last line cannot loop.
 -- - Rule A, a step looks once. All a step keeps (the inode, the tail, the
---   events, a sealed segment's size, hash and stat identity) comes from its
+--   events, a sealed segment's stat identity) comes from its
 --   own reads, one file.read (one fd) per file: whatever git does to a
 --   path, R and the events sunk describe the same file.
 -- - Rule B, check, then change. A step checks its reads against R (the same
@@ -243,17 +235,16 @@ end
 --   sync.mutate_at), so that read holds every line of n. A step that finds
 --   n+1 and then fails is 'stale', so a change loads the review again rather
 --   than appending to n.
--- The stretches carry Rule B past the tail, for the reads that are hashed:
+-- The stretches carry Rule B past the tail, for the move-on:
 -- - Rule 1, the stretches tile the segment up to the position. Each starts
---   where the last ended (a rest step adds [R.offset, its offset)); prefix
---   replaces them with one over the same range; a move-on starts again at 0
---   of the next segment. No byte read is outside a stretch.
+--   where the last ended (a rest step adds [R.offset, its offset)); a
+--   move-on starts again at 0 of the next segment. No byte read is outside
+--   a stretch. The list grows by one per read with new lines until the next
+--   move-on.
 -- - Rule 2, a stretch is of bytes applied. Its hash is cut from the read its
---   events were parsed from, or is a prefix that a checkpoint's
---   verification or prefix just matched. One that can't be hashed is
---   'stale'.
--- - Rule 3, check before recording. The move-on and prefix compare every
---   stretch with the read they are about to hash, and record nothing on a
+--   events were parsed from. One that can't be hashed is 'stale'.
+-- - Rule 3, check before recording. The move-on compares every stretch with
+--   the read whose stat identity it records, and records nothing on a
 --   mismatch.
 -- After a step has moved R, a later 'stale', or an error reading the next
 -- segment, ends the call 'stale'; any other error ends it true, so what was
@@ -280,27 +271,6 @@ function M.read(R, sink)
     moved = true
     for _, b in ipairs(s.sinks) do sink(b[1], b[2], b[3], b[4]) end
   end
-end
-
--- The current segment as read into the state, for a checkpoint at the
--- reader's position: the sha256 of its bytes up to it and the hashes those
--- name, read through one fd that must still be the file read (its inode,
--- no shorter, and every stretch the same: Rule 3), so the hash is of the
--- bytes the state came from. Not a pure query: once every check passes it
--- replaces R's stretches with one over [0, R.offset), so their number stays
--- bounded.
--- Returns: prefix_sha, refs; or nil and an error
-function M.prefix(R)
-  local data, st = segment.read_fd(R.path, R.offset)
-  if not data then return nil, st end
-  if st.ino ~= R.ino or #data ~= R.offset then return nil, R.path .. ' was replaced' end
-  -- Rewritten in place: these are not the bytes the state came from
-  if data:sub(-M.TAIL_BYTES) ~= R.tail then return nil, R.path .. ' was rewritten' end
-  if not stretches_match(R, data) then return nil, R.path .. ' was rewritten' end
-  local sha = segment.sha(data)
-  if not sha then return nil, 'could not hash ' .. R.path end
-  R.stretches = { { from = 0, to = R.offset, sha = sha } }
-  return sha, segment.refs_of(data)
 end
 
 return M

@@ -1,5 +1,4 @@
 -- Keeping the review's storage bounded: snapshot garbage collection.
--- Checkpoint GC is in store/checkpoint.lua.
 local M = {}
 
 local file = require('quickfix-review.file')
@@ -50,8 +49,7 @@ local GC_EVERY = 24 * 3600
 
 -- Temp files (<name>.tmp.<pid>) a crashed writer left behind: those of
 -- storage.atomic_write in snapshots/, of segment.durable_write in events/,
--- and the segment.create temps beside events/ (checkpoints/
--- is checkpoint.gc's); in the repo, every temp file and adopt's staging
+-- and the segment.create temps beside events/; in the repo, every temp file and adopt's staging
 -- dirs (events.adopt-<pid>, events.replaced-<pid>) in local/tmp. Swept with the GC
 -- (outside the lock: a dead pid has no writer), when the writer's pid is
 -- dead and the file is older than TMP_MAX_AGE; a live (or reused) pid's

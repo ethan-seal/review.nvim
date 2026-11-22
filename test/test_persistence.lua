@@ -35,12 +35,8 @@ local function envelope(list)
   return vim.json.encode({ version = 2, comments = list })
 end
 
--- Simulate quitting and reopening Neovim: drop every module and set up again.
--- Quitting writes the cache (VimLeavePre), unless opts.no_flush.
-local function restart(path, opts)
-  if not (opts and opts.no_flush) and package.loaded['quickfix-review.store'] then
-    package.loaded['quickfix-review.store'].flush()
-  end
+-- Simulate quitting and reopening Neovim: drop every module and set up again
+local function restart(path)
   for name, _ in pairs(package.loaded) do
     if name:match('^quickfix%-review') then package.loaded[name] = nil end
   end
@@ -899,32 +895,6 @@ assert.run_test('two Neovims appending at once lose nothing and tear nothing', f
   if not ok then error(err, 0) end
 end)
 
-assert.run_test('deleting every checkpoint rebuilds the identical state from the journal', function()
-  reset()
-  vim.fn.cursor(1, 1)
-  qf.add_comment('ISSUE')
-  vim.fn.cursor(2, 1)
-  qf.add_comment('NOTE')
-  vim.fn.cursor(4, 1)
-  qf.add_comment('SUGGESTION')
-  qf.delete_comment({ 2, 2 })
-  vim.fn.cursor(5, 1)
-  qf.add_comment('PRAISE')
-
-  qf = restart() -- writes a checkpoint on the way out
-  local store = require('quickfix-review.store')
-  assert.truthy(test_helper.checkpoint_path() ~= nil, 'a checkpoint written')
-  local cached_comments, cached_trash = store.all(), store.trash()
-  assert.length(cached_comments, 3, 'three live comments')
-  assert.length(vim.tbl_keys(cached_trash), 1, 'one in the trash')
-
-  vim.fn.delete(test_helper.checkpoints_path(), 'rf')
-  qf = restart(nil, { no_flush = true })
-  store = require('quickfix-review.store')
-  assert.truthy(vim.deep_equal(store.all(), cached_comments), 'same comments after a rebuild')
-  assert.truthy(vim.deep_equal(store.trash(), cached_trash), 'same trash after a rebuild')
-end)
-
 assert.run_test('a migration that crashed before its rename is finished without duplicates', function()
   reset()
   local abs = vim.fn.fnamemodify(test_file, ':p')
@@ -974,7 +944,7 @@ assert.run_test('an unreadable line is warned about once on the first sync, with
     lnum = 2, end_lnum = 2, kind = 'note', body = 'stray', created_at = 1700000000 } }))
   fh:close()
   local calls = capture_notify(function()
-    qf = restart(nil, { no_flush = true })
+    qf = restart()
     qf.comments()
   end)
   local unreadable = 0
@@ -998,7 +968,7 @@ assert.run_test('a segment whose header is torn, with events after it, is refuse
   fh:write(bytes)
   fh:close()
   local calls = capture_notify(function()
-    qf = restart(nil, { no_flush = true })
+    qf = restart()
     qf.comments()
   end)
   local errs = errors_mentioning(calls, log_file)
@@ -1045,9 +1015,8 @@ assert.run_test('an empty object round-trips as {}', function()
   assert.falsy(bytes:find('"context":[]', 1, true), 'not logged as []')
   vim.fn.cursor(3, 1)
   qf.add_comment('NOTE')
-  qf = restart() -- writes and then reads a checkpoint
-  assert.truthy(read_bytes(test_helper.checkpoint_path()):find('"context":{}', 1, true), 'checkpointed as {}')
-  assert.equals(type(qf.comments()[1].context), 'table', 'reloads from the cache as a table')
+  qf = restart()
+  assert.equals(type(qf.comments()[1].context), 'table', 'reloads as a table')
 
   reset()
   require('quickfix-review.store').add({ filename = abs, lnum = 2, kind = 'note', body = 'x', context = vim.empty_dict() })
@@ -1141,8 +1110,6 @@ assert.run_test('the storage file keeps its permission bits', function()
     qf.add_comment('ISSUE')
     assert.length(saved(path), 1, 'comment saved')
     assert.equals(vim.fn.getfperm(test_helper.segment_path(1, path)), 'rw-------', 'segment gets mode 0600')
-    require('quickfix-review.store').flush()
-    assert.equals(vim.fn.getfperm(test_helper.checkpoint_path(path)), 'rw-------', 'checkpoint gets mode 0600')
   end)
   qf = restart()
   test_helper.remove_storage(path)
@@ -1384,7 +1351,7 @@ assert.run_test('replies survive a reload from the journal and a restart', funct
   assert.equals(store.reload(), true, 'the journal replays')
   assert.equals(turn_list(store.get(id)), want, 'the same after a full replay')
 
-  qf = restart(nil, { no_flush = true })
+  qf = restart()
   store = require('quickfix-review.store')
   assert.equals(turn_list(store.get(id)), want, 'the same after a restart')
 end)
@@ -1439,7 +1406,7 @@ assert.run_test('two replies to one comment in different segments both show, in 
   assert.truthy(where[1]:match('^%d+') ~= where[2]:match('^%d+'), 'in different segments: ' .. vim.inspect(where))
   assert.equals(where[1]:match(':(.*)$'), 'from one branch', 'file order')
 
-  qf = restart(nil, { no_flush = true })
+  qf = restart()
   store = require('quickfix-review.store')
   assert.equals(store.reload(), true, 'the journal replays')
   assert.equals(turn_list(store.get(id)), 'agent:reply:from one branch agent:reply:from the other',

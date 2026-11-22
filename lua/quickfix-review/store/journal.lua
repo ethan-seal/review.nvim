@@ -1,7 +1,7 @@
 -- The review's journal (docs/journal.md), read into memory: the events
 -- replayed through reduce.lua, and where reading got to. It reads, appends
--- to, seals and checkpoints the journal (numbered segments in `events/`,
--- checkpoints in `checkpoints/`); it also runs a review shown read-only
+-- to and seals the journal (numbered segments in `events/`); it also runs
+-- a review shown read-only
 -- from a comments.json (mode 'readonly'). Deciding which (and migrating
 -- comments.json) is store/migrate.lua's job.
 --
@@ -9,7 +9,6 @@
 -- removed, has_import) at each use, and never a table to keep or change.
 local M = {}
 
-local checkpoint = require('quickfix-review.store.checkpoint')
 local config = require('quickfix-review.config')
 local location = require('quickfix-review.store.location')
 local lock = require('quickfix-review.store.lock')
@@ -21,19 +20,14 @@ local segment = require('quickfix-review.store.segment')
 
 local uv = vim.uv or vim.loop
 
--- A checkpoint is written once the tail past the newest one is this large
--- (or checkpoint_every events long)
-M.CHECKPOINT_BYTES = 256 * 1024
-
 -- The journal replayed: records as logged, and the trash
 local reduced = reduce.new()
 -- What `reduced` reflects:
 -- { key = the review (loc.events), loc, mode = nil (no journal yet), 'v3'
 --   or 'readonly', reader (where the journal was read to: a cursor over its
 --   segments, store/reader.lua; non-nil exactly when mode is 'v3'), imports
---   (the source_sha256 of every import), since = { events, bytes } (the tail
---   read past the newest checkpoint this instance knows), readonly_key (the
---   comments.json version loaded, for 'readonly') }
+--   (the source_sha256 of every import), readonly_key (the comments.json
+--   version loaded, for 'readonly') }
 local synced
 
 -- Unreadable lines already warned about, by file path and header id, so
@@ -47,7 +41,7 @@ local function seen_lines(path, id)
 end
 
 local function fresh(loc, mode)
-  return { key = loc and loc.events, loc = loc, mode = mode, imports = {}, since = { events = 0, bytes = 0 } }
+  return { key = loc and loc.events, loc = loc, mode = mode, imports = {} }
 end
 synced = fresh(nil, nil)
 
@@ -119,15 +113,12 @@ end
 
 -- Where events read from the journal go: sink(events, path, from, to), the
 -- events of bytes [from, to) of the segment at `path`, applies them to
--- `state` (apply, with `ids` and `records`) and counts them, and the bytes
--- read, into `since`. Returns sink, and a function giving how many events
--- it was handed
-local function sink_into(state, imports, since, ids, records)
+-- `state` (apply, with `ids` and `records`) and counts them. Returns sink,
+-- and a function giving how many events it was handed
+local function sink_into(state, imports, ids, records)
   local count = 0
-  local function sink(events, path, from, to)
+  local function sink(events, path)
     apply(state, imports, events, path, ids, records)
-    since.events = since.events + #events
-    since.bytes = since.bytes + to - from
     count = count + #events
   end
   return sink, function() return count end
@@ -186,16 +177,15 @@ local TRIES = 3
 --   state, reader, ids and records, and only a try whose reader.read
 --   returned true is returned, its ids and records copied into the
 --   caller's: a stale try's lines are of bytes that no longer exist.
--- Returns: { state, imports, since = { events, bytes } (what was read),
--- reader, journal_id, ids, records }, or nil and an error
+-- Returns: { state, imports, reader, journal_id, ids, records }, or nil and
+-- an error
 function M.replay(events, ids, records)
   for _ = 1, TRIES do
     local j, err = M.inspect(events)
     if not j then return nil, err end
     local state, imports = reduce.new(), {}
-    local since = { events = 0, bytes = 0 }
     local try_ids, try_records = ids and {} or nil, records and {} or nil
-    local sink = sink_into(state, imports, since, try_ids, try_records)
+    local sink = sink_into(state, imports, try_ids, try_records)
     local function seen(path) return seen_lines(path, j.journal_id) end
     -- Through the module table, so tests can wrap reader.new and reader.read
     local R, rerr = reader.new(events, j.journal_id, sink, seen)
@@ -209,7 +199,7 @@ function M.replay(events, ids, records)
         end
         if records then vim.list_extend(records, try_records) end
         return {
-          state = state, imports = imports, since = since, reader = R, journal_id = j.journal_id,
+          state = state, imports = imports, reader = R, journal_id = j.journal_id,
           ids = ids, records = records,
         }
       end
@@ -226,7 +216,7 @@ function M.load(loc)
   local r, err = M.replay(loc.events)
   if not r then return false, err end
   synced = fresh(loc, 'v3')
-  synced.reader, synced.imports, synced.since = r.reader, r.imports, r.since
+  synced.reader, synced.imports = r.reader, r.imports
   reduced = r.state
   return true, nil
 end
@@ -256,7 +246,7 @@ end
 -- Returns: ok, err, changed, stale
 function M.read_tail(loc)
   if synced.key ~= loc.events or synced.mode ~= 'v3' then return true, nil, false, true end
-  local sink, count = sink_into(reduced, synced.imports, synced.since)
+  local sink, count = sink_into(reduced, synced.imports)
   local res, err = reader.read(synced.reader, sink)
   if res == 'stale' then return true, nil, count() > 0, true end
   if not res then return false, err, count() > 0, false end
@@ -304,46 +294,9 @@ local function option(name)
   return config.defaults[name]
 end
 
--- Write a checkpoint at the current position, the state encoded before the
--- lock is taken (unless the caller holds it). The tail counts restart. Not
--- written (an error) when the hashes of the bytes the state came from are
--- not all known: load would reject it.
--- Returns: ok, err
-function M.write_checkpoint(loc)
-  if synced.mode ~= 'v3' or synced.key ~= loc.events then return true, nil end
-  local R = synced.reader
-  local seg, offset = R.seg, R.offset
-  -- The active segment as read into the state, up to the position
-  local prefix_sha, refs = reader.prefix(R)
-  if not prefix_sha then return false, 'no checkpoint written: ' .. tostring(refs) end
-  local sealed = {}
-  for i = 1, seg - 1 do
-    sealed[i] = R.sealed[i]
-    if not sealed[i] then return false, 'no checkpoint written: segment ' .. i .. ' was not hashed' end
-  end
-  local encoded, err = checkpoint.encode(R.journal_id, seg, offset, R.lines, reduced, synced.imports,
-    refs, prefix_sha, sealed)
-  if not encoded then return false, err end
-  local j = { events = loc.events, journal_id = R.journal_id }
-  local mode = file_mode()
-  local got, ok, werr = M.locked(loc, function()
-    return checkpoint.write(loc.checkpoints, j, seg, offset, encoded, mode, option('checkpoint_keep'))
-  end)
-  if not got then return false, ok end
-  local now = synced.reader
-  if ok and now and now.seg == seg and now.offset == offset then synced.since = { events = 0, bytes = 0 } end
-  return ok, werr
-end
-
--- Whether the tail past the newest checkpoint is long enough for another
-function M.checkpoint_due()
-  return synced.mode == 'v3'
-    and (synced.since.events >= option('checkpoint_every') or synced.since.bytes >= M.CHECKPOINT_BYTES)
-end
-
 -- Seal the active segment if it has grown past segment_max_bytes: write
--- its .refs, create the next segment (its header only), move to it and
--- write a checkpoint there. Call with the lock held, right after a sync.
+-- its .refs, create the next segment (its header only) and move to it.
+-- Call with the lock held, right after a sync.
 -- A failure is only warned about: every event is already in the journal.
 -- Returns: true if a new segment was started
 function M.seal_if_due(loc)
@@ -376,18 +329,7 @@ function M.seal_if_due(loc)
   if not rok or not now or now.seg ~= n + 1 then
     return warn(rerr or 'the new segment could not be read')
   end
-  M.write_checkpoint(loc)
   return true
-end
-
--- Write a checkpoint if events were read past the newest one (on exit), or
--- always with `force`. Only a cache: a failure is returned,
--- never fatal.
--- Returns: ok, err
-function M.flush(force)
-  if synced.mode ~= 'v3' or not synced.loc then return true, nil end
-  if synced.since.events == 0 and not force then return true, nil end
-  return M.write_checkpoint(synced.loc)
 end
 
 -- Where the review is read to: { mode, path, seg, offset, journal_id }

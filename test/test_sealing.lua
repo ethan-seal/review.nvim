@@ -1,10 +1,10 @@
--- Tests for the v3 journal's segments and checkpoints (docs/journal.md):
--- sealing a full segment, checkpoint GC, loading from (or without)
--- checkpoints, history across segments, and snapshot GC over segments
+-- Tests for the v3 journal's segments (docs/journal.md): sealing a full
+-- segment, loading, history across segments, snapshot GC over segments,
+-- and the checkpoint files an older version left behind
 local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
 
-print('\nRunning journal segment and checkpoint tests...')
+print('\nRunning journal segment tests...')
 
 local qf = test_helper.setup_test_environment()
 local test_file = test_helper.create_test_file([[
@@ -20,12 +20,8 @@ local events = test_helper.events_path()
 local checkpoints = test_helper.checkpoints_path()
 local uv = vim.uv or vim.loop
 
--- Simulate quitting and reopening Neovim with these options. Quitting
--- writes a checkpoint, unless no_flush.
-local function restart(opts, no_flush)
-  if not no_flush and package.loaded['quickfix-review.store'] then
-    package.loaded['quickfix-review.store'].flush()
-  end
+-- Simulate quitting and reopening Neovim with these options
+local function restart(opts)
   for name, _ in pairs(package.loaded) do
     if name:match('^quickfix%-review') then package.loaded[name] = nil end
   end
@@ -39,7 +35,7 @@ end
 local function reset(opts)
   vim.fn.setqflist({}, 'f')
   test_helper.remove_storage()
-  qf, _ = restart(opts, true)
+  qf, _ = restart(opts)
   qf.clear_review()
 end
 
@@ -101,24 +97,24 @@ end)
 
 assert.run_test('log_max_bytes is an alias of segment_max_bytes; log_retention_days is ignored, each noted once', function()
   local calls = capture_notify(function()
-    restart({ log_max_bytes = 1234, log_retention_days = 3 }, true)
+    restart({ log_max_bytes = 1234, log_retention_days = 3 })
   end)
   local config = require('quickfix-review.config')
   assert.equals(config.options.segment_max_bytes, 1234, 'the alias applies')
   assert.length(mentioning(calls, 'log_max_bytes is deprecated'), 1, 'a deprecation note')
   assert.length(mentioning(calls, 'log_retention_days is ignored'), 1, 'retention is ignored')
   calls = capture_notify(function()
-    restart({ segment_max_bytes = -1, checkpoint_every = 'x', checkpoint_keep = 0 }, true)
+    restart({ segment_max_bytes = -1, checkpoint_every = 'x', checkpoint_keep = 0 })
   end)
   config = require('quickfix-review.config')
   assert.length(calls, 3, 'three warnings: ' .. vim.inspect(calls))
   assert.equals(config.options.segment_max_bytes, config.defaults.segment_max_bytes, 'bad size: default')
   assert.equals(config.options.checkpoint_every, 500, 'bad every: default')
   assert.equals(config.options.checkpoint_keep, 2, 'bad keep: default')
-  restart({}, true)
+  restart({})
 end)
 
-assert.run_test('sealing: N+1 holds only its header, N.refs exists, a checkpoint at (N+1, header end)', function()
+assert.run_test('sealing: N+1 holds only its header, N.refs exists', function()
   reset()
   local store = require('quickfix-review.store')
   local snapshots = require('quickfix-review.snapshots')
@@ -130,7 +126,7 @@ assert.run_test('sealing: N+1 holds only its header, N.refs exists, a checkpoint
   local ids = ids_of(store.all())
 
   local store2
-  qf, store2 = restart({ segment_max_bytes = 1 }, true)
+  qf, store2 = restart({ segment_max_bytes = 1 })
   assert.truthy(store2.add({ filename = abs, lnum = 2, kind = 'note', body = 'two' }), 'added, sealing')
   local after = segs()
   assert.length(after, 2, 'a second segment')
@@ -148,68 +144,22 @@ assert.run_test('sealing: N+1 holds only its header, N.refs exists, a checkpoint
   local refs_doc = vim.json.decode(read_bytes(events .. '/000001.refs'))
   assert.equals(refs_doc.sha, vim.fn.sha256(s1), 'segment 1\'s refs carry its hash')
   assert.truthy(vim.tbl_contains(refs_doc.refs, sha), 'segment 1\'s refs name its snapshot: ' .. vim.inspect(refs_doc))
-  local cp = checkpoints .. '/' .. string.format('%06d-%012d.json', 2, #s2)
-  assert.truthy(uv.fs_stat(cp) ~= nil, 'a checkpoint at the end of segment 2\'s header: ' ..
-    vim.inspect(test_helper.checkpoint_files()))
-  local doc = vim.json.decode(read_bytes(cp))
-  assert.equals(doc.seg, 2, 'its seg')
-  assert.equals(doc.offset, #s2, 'its offset')
-  assert.equals(doc.state.index, nil, 'no index in it')
-  assert.length(doc.state.comments, 2, 'both comments')
 
   -- The next change lands in segment 2 (and seals it)
   assert.truthy(store2.add({ filename = abs, lnum = 3, kind = 'note', body = 'three' }), 'added')
   assert.equals(uv.fs_stat(test_helper.segment_path(1)).ino, before[1], 'segment 1 still the same file')
   assert.equals(read_bytes(test_helper.segment_path(1)), s1, 'and no longer written')
   assert.length(test_helper.log_ops(test_helper.segment_path(2), 'add'), 1, 'the add went to segment 2')
-  local _, store3 = restart({}, true)
+  local _, store3 = restart({})
   assert.equals(ids_of(store3.all()), ids_of(store2.all()), 'the same after a restart')
   assert.truthy(ids_of(store3.all()):find(ids, 1, true) == 1, 'the first comment first')
   assert.length(test_helper.saved(), 3, 'three comments replayed from the segments')
 end)
 
-assert.run_test('checkpoint GC: 5 writes leave 2; temp, corrupt, foreign and past-EOF files are deleted', function()
-  reset()
-  local store
-  qf, store = restart({}, true)
-  add_at(1)
-  local header = vim.json.decode(vim.fn.readfile(test_helper.segment_path(1))[1])
-  vim.fn.mkdir(checkpoints, 'p')
-  local size = uv.fs_stat(test_helper.segment_path(1)).size
-  local planted = {
-    tmp = checkpoints .. '/000001-000000000001.json.tmp.99999',
-    corrupt = checkpoints .. '/000009-000000000001.json',
-    foreign = checkpoints .. '/000008-000000000001.json',
-    past = checkpoints .. '/000007-000000000001.json',
-  }
-  vim.fn.writefile({ '{"v":3,' }, planted.tmp)
-  vim.fn.writefile({ 'not json' }, planted.corrupt)
-  vim.fn.writefile({ vim.json.encode({ v = 3, state_v = require('quickfix-review.reduce').STATE_VERSION,
-    journal_id = 'ffffffffffffffff', seg = 1, offset = size, lines = 2,
-    state = { comments = {}, trash = vim.empty_dict(), removed = {} }, imports = {}, refs = {} }) }, planted.foreign)
-  vim.fn.writefile({ vim.json.encode({ v = 3, state_v = require('quickfix-review.reduce').STATE_VERSION,
-    journal_id = header.journal_id, seg = 7, offset = 1, lines = 1,
-    state = { comments = {}, trash = vim.empty_dict(), removed = {} }, imports = {}, refs = {} }) }, planted.past)
-  for i = 1, 5 do
-    add_at(i)
-    local ok = require('quickfix-review.store.journal').write_checkpoint(require('quickfix-review.store.location').resolve())
-    assert.truthy(ok, 'checkpoint ' .. i .. ' written')
-  end
-  local files = test_helper.checkpoint_files()
-  assert.length(files, 2, 'two kept: ' .. vim.inspect(files))
-  for what, p in pairs(planted) do
-    assert.falsy(uv.fs_stat(p), what .. ' deleted')
-  end
-  -- The newest two, both of this journal
-  local last = uv.fs_stat(test_helper.segment_path(1)).size
-  assert.equals(vim.fn.fnamemodify(files[1], ':t'), string.format('%06d-%012d.json', 1, last), 'the newest')
-  assert.equals(#store.all(), 6, 'the review is intact')
-end)
-
 assert.run_test('history reads back across segments', function()
   reset()
   local store
-  qf, store = restart({ segment_max_bytes = 1 }, true)
+  qf, store = restart({ segment_max_bytes = 1 })
   add_at(1)
   local id = store.all()[1].id
   assert.equals(store.edit(id, 'edited'), 'edited', 'edited')
@@ -270,9 +220,6 @@ assert.run_test('two Neovims appending while sealing lose and duplicate nothing'
     assert.equals(adds.one, 50, 'every add of writer one, once')
     assert.equals(adds.two, 50, 'every add of writer two, once')
     assert.length(test_helper.saved(test_helper.events_path(file)), 100, '100 live comments')
-    local cps = test_helper.checkpoint_files(file)
-    assert.truthy(#cps >= 1 and #cps <= 2, 'at most 2 checkpoints: ' .. #cps)
-    assert.length(vim.fn.glob(test_helper.checkpoints_path(file) .. '/*.tmp.*', true, true), 0, 'no temp file')
     assert.falsy(require('quickfix-review.store.lock').held(test_helper.flock_path(file)), 'no lock left behind')
   end)
   test_helper.remove_storage(file)
@@ -292,7 +239,7 @@ assert.run_test('snapshot GC reads sealed segments\' .refs, not the segments, un
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'n',
     anchor = { sha = named, lnum = 1, end_lnum = 1 } }), 'added')
   assert.equals(store.remove(store.all()[1].id), 1, 'deleted: only segment 1 names it')
-  qf, store = restart({ segment_max_bytes = 1 }, true)
+  qf, store = restart({ segment_max_bytes = 1 })
   add_at(2)
   add_at(3)
   assert.truthy(#segs() >= 3, 'sealed')
@@ -342,7 +289,7 @@ assert.run_test('snapshot GC rebuilds missing .refs from their segments and keep
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'n',
     anchor = { sha = named, lnum = 1, end_lnum = 1 } }), 'added')
   assert.equals(store.remove(store.all()[1].id), 1, 'deleted: only segment 1 names it')
-  qf, store = restart({ segment_max_bytes = 1 }, true)
+  qf, store = restart({ segment_max_bytes = 1 })
   add_at(2)
   add_at(3)
   local list = segs()
@@ -367,12 +314,10 @@ assert.run_test('snapshot GC rebuilds missing .refs from their segments and keep
     'the active segment has no .refs')
 end)
 
--- The comments shown after a full replay: every checkpoint deleted, then a
--- restart
+-- The comments shown after a restart, which replays every event
 local function full_replay()
-  vim.fn.delete(checkpoints, 'rf')
   local store
-  qf, store = restart({}, true)
+  qf, store = restart({})
   return store.all()
 end
 
@@ -389,11 +334,6 @@ local function write_bytes(path, data)
   fh:close()
 end
 
-local function journal_ref()
-  local h = vim.json.decode(vim.split(read_bytes(test_helper.segment_path(1)), '\n', { plain = true })[1])
-  return { events = events, journal_id = h.journal_id }
-end
-
 assert.run_test('snapshot GC rebuilds a .refs whose segment was replaced and keeps what the new bytes name', function()
   reset()
   local store = require('quickfix-review.store')
@@ -406,7 +346,7 @@ assert.run_test('snapshot GC rebuilds a .refs whose segment was replaced and kee
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'n',
     anchor = { sha = a, lnum = 1, end_lnum = 1 } }), 'added')
   assert.equals(store.remove(store.all()[1].id), 1, 'deleted: only segment 1 names it')
-  qf, store = restart({ segment_max_bytes = 1 }, true)
+  qf, store = restart({ segment_max_bytes = 1 })
   add_at(2)
   assert.truthy(#segs() >= 2, 'sealed')
   local refs_path = require('quickfix-review.store.segment').refs_path(events, 1)
@@ -439,7 +379,7 @@ assert.run_test('snapshot GC rebuilds a .refs in the old list format', function(
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'n',
     anchor = { sha = named, lnum = 1, end_lnum = 1 } }), 'added')
   assert.equals(store.remove(store.all()[1].id), 1, 'deleted: only segment 1 names it')
-  qf, store = restart({ segment_max_bytes = 1 }, true)
+  qf, store = restart({ segment_max_bytes = 1 })
   add_at(2)
   assert.truthy(#segs() >= 2, 'sealed')
   local refs_path = require('quickfix-review.store.segment').refs_path(events, 1)
@@ -459,7 +399,7 @@ assert.run_test('a segment from a newer version is refused, not shown empty', fu
   reset()
   add_at(1)
   local store
-  qf, store = restart() -- a checkpoint for this journal
+  qf, store = restart({})
   local seg = test_helper.segment_path(1)
   local lines = vim.fn.readfile(seg, 'b')
   local header = vim.json.decode(lines[1])
@@ -469,7 +409,7 @@ assert.run_test('a segment from a newer version is refused, not shown empty', fu
   vim.fn.writefile(lines, seg, 'b')
   local bytes = read_bytes(seg)
   local calls = capture_notify(function()
-    qf, store = restart({}, true)
+    qf, store = restart({})
     store.all()
     assert.falsy(store.add({ filename = abs, lnum = 2, kind = 'note', body = 'x' }), 'add refused')
   end)
@@ -485,7 +425,7 @@ assert.run_test('a new segment that cannot be read is an error, not another jour
   reset()
   add_at(1)
   local store
-  qf, store = restart()
+  qf, store = restart({})
   assert.length(store.all(), 1, 'loaded')
   local header = vim.json.decode(vim.fn.readfile(test_helper.segment_path(1))[1])
   header.seg = 2
@@ -609,7 +549,7 @@ assert.run_test('an observer reuses a hash only while the segment is the same fi
   reset()
   local store = require('quickfix-review.store')
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
-  qf, store = restart({ segment_max_bytes = 1 }, true)
+  qf, store = restart({ segment_max_bytes = 1 })
   assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = 'two' }), 'added, sealing')
   assert.truthy(#segs() >= 2, 'segment 1 sealed')
   local file = require('quickfix-review.file')
@@ -638,95 +578,6 @@ assert.run_test('an observer reuses a hash only while the segment is the same fi
   end)
   restore()
   if not ok then error(err, 0) end
-end)
-
--- A one-segment journal with a checkpoint at its end: the checkpoint's path
--- and its JSON
-local function one_checkpoint()
-  reset()
-  local store = require('quickfix-review.store')
-  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
-  assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = 'two' }), 'added two')
-  qf, store = restart() -- a checkpoint at the end of segment 1
-  local cp = test_helper.checkpoint_path()
-  assert.truthy(cp, 'a checkpoint')
-  return cp, read_bytes(cp)
-end
-
-assert.run_test('checkpoint.decode refuses what load refuses, for the same reason', function()
-  local cp, raw = one_checkpoint()
-  local checkpoint = require('quickfix-review.store.checkpoint')
-  local j = journal_ref()
-  local doc = checkpoint.decode(raw, j)
-  assert.truthy(doc, 'the checkpoint decodes')
-  assert.truthy(type(doc.prefix_sha) == 'string' and #doc.sealed == 0, 'with its content hashes')
-  local function with(fn)
-    local d = vim.json.decode(raw)
-    fn(d)
-    return vim.json.encode(d)
-  end
-  local cases = {
-    { 'does not parse', raw:sub(1, -10) },
-    { 'not v3', with(function(d) d.v = 2 end) },
-    { 'stale state_v', with(function(d) d.state_v = -1 end) },
-    { 'another journal', with(function(d) d.journal_id = 'other' end) },
-    { 'no position', with(function(d) d.offset = 0 end) },
-    { 'no content hash', with(function(d) d.prefix_sha = nil end) },
-    { 'no content hash', with(function(d) d.sealed = { { size = 1, sha = 'x' } } end) },
-    { 'bad state', with(function(d) d.state.comments = { x = 1 } end) },
-  }
-  for _, c in ipairs(cases) do
-    local got, why = checkpoint.decode(c[2], j)
-    assert.falsy(got, c[1] .. ': refused')
-    assert.equals(why, c[1], 'decode gives its reason')
-    write_bytes(cp, c[2])
-    local _, lwhy = checkpoint.load(cp, j)
-    assert.equals(lwhy, c[1], 'and so does load')
-  end
-end)
-
-assert.run_test('checkpoint.verify checks its segment against one read of it, whole', function()
-  local _, raw = one_checkpoint()
-  local checkpoint = require('quickfix-review.store.checkpoint')
-  local file = require('quickfix-review.file')
-  local j = journal_ref()
-  local seg = test_helper.segment_path(1)
-  local doc = checkpoint.decode(raw, j)
-  assert.truthy(doc, 'decoded')
-  -- A line after the checkpoint
-  local fh = io.open(seg, 'ab')
-  fh:write(vim.json.encode({ op = 'test_unknown_op', eid = 'after' }) .. '\n')
-  fh:close()
-  local function verify_counting(d, path)
-    local reads, restore_reads = count_calls(file, 'read', path)
-    local opens, restore_opens = count_calls(uv, 'fs_open', path)
-    local ok, got, why = pcall(checkpoint.verify, d, j)
-    restore_opens()
-    restore_reads()
-    if not ok then error(got, 0) end
-    assert.equals(reads.n, 1, 'one file.read of ' .. path)
-    assert.equals(opens.n, 1, 'one open of ' .. path)
-    return got, why
-  end
-  local at = verify_counting(doc, seg)
-  assert.truthy(at, 'valid with a line after it')
-  assert.equals(at.prefix_sha, doc.prefix_sha, 'with its prefix hash')
-  assert.equals(at.snap.data, read_bytes(seg), 'and the read it was checked on: the segment whole')
-  assert.equals(vim.fn.sha256(at.snap.data:sub(1, doc.offset)), doc.prefix_sha, 'whose prefix the hash is of')
-
-  local function case(why, d, path)
-    local got, reason = verify_counting(d, path or seg)
-    assert.falsy(got, why .. ': refused')
-    assert.equals(reason, why, 'for its reason')
-  end
-  case('past the end of the journal', vim.tbl_extend('force', doc, { offset = #read_bytes(seg) + 1 }))
-  case('past the end of the journal', vim.tbl_extend('force', doc, { seg = 7 }), test_helper.segment_path(7))
-  case('mid-line', vim.tbl_extend('force', doc, { offset = doc.offset - 1 }))
-  local before = read_bytes(seg)
-  local swapped = before:gsub('"body":"one"', '"body":"uno"')
-  assert.truthy(swapped ~= before and #swapped == #before, 'the same size, other bytes')
-  rewrite_in_place(seg, swapped)
-  case('content changed', doc)
 end)
 
 -- Start-up: what a load, and the replays of migrate and adopt, get from the
@@ -825,7 +676,6 @@ assert.run_test('a sealed segment rewritten at start-up: the new comments show, 
   local store = require('quickfix-review.store')
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one, sealing 1')
   assert.length(segs(), 2, 'segment 1 sealed')
-  vim.fn.delete(checkpoints, 'rf')
   local seg1 = test_helper.segment_path(1)
   local before = read_bytes(seg1)
   local at = before:find('"body":"one"', 1, true)
@@ -844,11 +694,8 @@ assert.run_test('a sealed segment rewritten at start-up: the new comments show, 
   assert.truthy(h.fired, 'segment 1 rewritten before its 3rd read')
   assert.equals(shown.loaded, 'ONE', 'the load holds the new comment')
   assert.equals(shown.shown, 'ONE', 'the new comment shows')
-  qf, store = restart() -- quitting writes a checkpoint
-  assert.truthy(test_helper.checkpoint_path(), 'a checkpoint was written')
+  qf, store = restart({})
   assert.equals(bodies(store.all()), 'ONE', 'still after a restart')
-  qf, store = restart({}, true)
-  assert.equals(bodies(store.all()), 'ONE', 'and from that checkpoint')
 end)
 
 -- A body long enough that a comment before it is more than 256 bytes
@@ -883,7 +730,6 @@ assert.run_test('Reproduction: a rewrite more than 256 bytes back before the mov
   assert.length(segs(), 1, 'not sealed yet')
   assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = LONG }), 'added a long one, sealing 1')
   assert.length(segs(), 2, 'segment 1 sealed')
-  vim.fn.delete(checkpoints, 'rf')
   local seg1 = test_helper.segment_path(1)
   local before = read_bytes(seg1)
   local at = before:find('"body":"one"', 1, true)
@@ -901,10 +747,8 @@ assert.run_test('Reproduction: a rewrite more than 256 bytes back before the mov
   assert.truthy(h.fired, 'segment 1 rewritten before its 3rd read')
   assert.equals(shown.loaded, 'ONE,' .. LONG, 'the load holds the new comment')
   assert.equals(shown.shown, 'ONE,' .. LONG, 'the new comment shows')
-  qf, store = restart() -- quitting writes a checkpoint
+  qf, store = restart({})
   assert.equals(bodies(store.all()), 'ONE,' .. LONG, 'still after a restart')
-  qf, store = restart({}, true)
-  assert.equals(bodies(store.all()), 'ONE,' .. LONG, 'and from that checkpoint')
 end)
 
 assert.run_test('sealing after a rewrite more than 256 bytes back warns of nothing, and the next sync shows the new comments', function()
@@ -983,7 +827,7 @@ local function in_memory() return shape(require('quickfix-review.store.journal')
 local function fresh_review()
   vim.fn.setqflist({}, 'f')
   test_helper.remove_storage()
-  qf = restart(nil, true)
+  qf = restart(nil)
 end
 
 -- One sync of this instance, with no Lua error: ok, err, and how many times
@@ -1071,22 +915,50 @@ assert.run_test('leftover checkpoint files: a review over two segments loads the
   reset()
   local store = require('quickfix-review.store')
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
-  local _, store2 = restart({ segment_max_bytes = 1 }, true)
+  local _, store2 = restart({ segment_max_bytes = 1 })
   assert.truthy(store2.add({ filename = abs, lnum = 2, kind = 'note', body = 'two' }), 'added two')
   assert.length(segs(), 2, 'two segments')
   test_helper.plant_checkpoints(checkpoints, events)
-  _, store2 = restart({}, true)
+  _, store2 = restart({})
   assert.truthy(store2.add({ filename = abs, lnum = 3, kind = 'note', body = 'three' }), 'added three')
-  _, store2 = restart({}, true)
+  _, store2 = restart({})
   local with = vim.inspect(store2.all())
   assert.length(store2.all(), 3, 'three comments with the leftover files')
   vim.fn.delete(checkpoints, 'rf')
-  _, store2 = restart({}, true)
+  _, store2 = restart({})
   assert.equals(vim.inspect(store2.all()), with, 'the same comments with the dir deleted')
 end)
 
+assert.run_test('leftover checkpoint files are never touched: adds past 500 events, a seal and a quit', function()
+  reset()
+  local store = require('quickfix-review.store')
+  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
+  assert.falsy(uv.fs_stat(checkpoints), 'a fresh review has no checkpoints dir')
+  test_helper.plant_checkpoints(checkpoints, events)
+  local function listing()
+    local out = {}
+    for _, name in ipairs(vim.fn.readdir(checkpoints)) do
+      local st = uv.fs_stat(checkpoints .. '/' .. name)
+      table.insert(out, string.format('%s %d %d.%d', name, st.size, st.mtime.sec, st.mtime.nsec))
+    end
+    return table.concat(out, '\n')
+  end
+  local before = listing()
+  _, store = restart({})
+  for i = 1, 510 do
+    assert.truthy(store.add({ filename = abs, lnum = 1 + i % 5, kind = 'note', body = 'n' .. i }), 'added ' .. i)
+  end
+  require('quickfix-review.config').options.segment_max_bytes = 1
+  assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = 'sealing' }), 'added, sealing')
+  assert.length(segs(), 2, 'sealed')
+  vim.api.nvim_exec_autocmds('VimLeavePre', {})
+  _, store = restart({})
+  assert.length(store.all(), 512, 'every comment')
+  assert.equals(listing(), before, 'the leftover files keep their names, sizes and mtimes')
+end)
+
 test_helper.remove_storage()
-qf = restart({}, true)
+qf = restart({})
 test_helper.cleanup_test_environment()
 
 return assert

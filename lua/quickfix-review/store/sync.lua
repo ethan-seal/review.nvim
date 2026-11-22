@@ -100,7 +100,7 @@ end
 
 -- Append the events build() returns to the journal, built against its
 -- latest state, all with the journal locked; then seal the segment if it is
--- full, and (after the lock) write a checkpoint if one is due. Memory changes
+-- full. Memory changes
 -- only by reading back what was appended, so it never holds a change that
 -- isn't on disk. Refuses to change anything if the journal (or a
 -- comments.json to migrate) is unusable (sync() reports that once) or the
@@ -172,8 +172,6 @@ function M.mutate_at(loc, build, opts)
   if not pok then error(got, 0) end
   if not got then result, err = nil, result end
   if err then vim.notify('quickfix-review: ' .. err, vim.log.levels.ERROR) end
-  -- Outside the lock: the state is encoded before it is taken
-  if journal.checkpoint_due() then journal.write_checkpoint(loc) end
   if result == nil and partial then return nil, 'partial', err end
   if result == nil then return nil, nil, err or sync_err end
   return result

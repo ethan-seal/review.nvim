@@ -12,14 +12,9 @@ local function rec(id, body)
     created_at = 1 }
 end
 
--- Replay `events` from a fresh state; returns the state and the ignore reasons
--- reduce.apply, but a { op = 'checkpoint', state = ... } (as a checkpoint
--- file holds it) is loaded with reduce.load_state
-local function apply(state, ev)
-  if ev.op == 'checkpoint' then return state, reduce.load_state(state, ev.state) end
-  return reduce.apply(state, ev)
-end
+local apply = reduce.apply
 
+-- Replay `events` from a fresh state; returns the state and the ignore reasons
 local function replay(events)
   local state, reasons = reduce.new(), {}
   for i, ev in ipairs(events) do
@@ -228,59 +223,6 @@ assert.run_test('unknown ops and malformed events change nothing', function()
   check_index(state, 'after ignored events')
 end)
 
--- The state of `events`, round-tripped through JSON as a checkpoint is
-local function as_checkpoint(state)
-  local decoded = vim.json.decode(vim.json.encode({ op = 'checkpoint', eid = 'cp', ts = 9, state = reduce.persisted(state) }),
-    { luanil = { object = true, array = true } })
-  return decoded
-end
-
-assert.run_test('a checkpoint of a replay replays to the same state', function()
-  local events = {
-    { op = 'header', v = 3, journal_id = 'x', seg = 1 },
-    { op = 'add', comment = rec('a') },
-    { op = 'add', comment = rec('b') },
-    { op = 'add', comment = rec('c') },
-    { op = 'add', comment = rec('d') },
-    { op = 'delete', id = 'b', eid = 'e1', ts = 5 },
-    { op = 'clear', comments = { rec('c'), rec('d') }, eid = 'e2', ts = 6 },
-    { op = 'add', comment = rec('e') },
-    { op = 'update', id = 'a', set = { body = 'new' } },
-  }
-  local state = replay(events)
-  local again, why = replay({ { op = 'header', v = 3, journal_id = 'y', seg = 1 }, as_checkpoint(state) })
-  assert.equals(why[2], false, 'applied')
-  assert.truthy(vim.deep_equal(again.comments, state.comments), 'same comments')
-  assert.truthy(vim.deep_equal(again.trash, state.trash), 'same trash')
-  assert.truthy(vim.deep_equal(again.removed, state.removed), 'same removals, in order')
-
-  -- Later events apply on top
-  local later = replay({
-    { op = 'header', v = 3, journal_id = 'y', seg = 1 }, as_checkpoint(state),
-    { op = 'update', id = 'e', set = { body = 'E' } },
-    { op = 'delete', id = 'a', eid = 'e3' },
-    { op = 'restore', id = 'c', comment = rec('c') },
-    { op = 'add', comment = rec('b') }, -- in the trash: still a duplicate
-  })
-  assert.equals(ids(later), 'e,c', 'updated, deleted and restored on top')
-  assert.equals(reduce.get(later, 'e').body, 'E', 'update applied')
-  assert.truthy(later.trash.a and later.trash.b and later.trash.d, 'trash carried over')
-  assert.equals(later.trash.c, nil, 'restored out of the trash')
-end)
-
-assert.run_test('a checkpoint keeps records verbatim', function()
-  local r = rec('a')
-  r.extra = { nested = true }
-  r.legacy_text = 'old text'
-  r.anchor = { sha = 'abc123', lnum = 1, end_lnum = 1, lines = { 'x' } }
-  local state = replay({ { op = 'add', comment = r } })
-  local again = replay({ as_checkpoint(state) })
-  local got = again.comments[1]
-  assert.truthy(vim.deep_equal(got, r), 'record unchanged: ' .. vim.inspect(got))
-  assert.equals(got.pos, nil, 'no pos')
-end)
-
-
 -- K adds, then K deletes each with its own eid, K = TRASH_KEEP + 500
 local function many_deletes()
   local K = reduce.TRASH_KEEP + 500
@@ -305,17 +247,6 @@ assert.run_test('removed and trash keep only the newest TRASH_KEEP removals', fu
     assert.truthy(state.trash[e.id], 'every removed id is in the trash: ' .. e.id)
   end
   check_index(state, 'after many deletes')
-
-  -- Replay from scratch equals a checkpoint of a prefix plus the rest
-  local split = 2 * K - 300
-  local prefix = {}
-  for i = 1, split do prefix[i] = events[i] end
-  local rest = { as_checkpoint(replay(prefix)) }
-  for i = split + 1, #events do table.insert(rest, events[i]) end
-  local again = replay(rest)
-  assert.truthy(vim.deep_equal(again.comments, state.comments), 'same comments')
-  assert.truthy(vim.deep_equal(again.trash, state.trash), 'same trash')
-  assert.truthy(vim.deep_equal(again.removed, state.removed), 'same removals, in order')
 end)
 
 assert.run_test('a restore of a pruned id makes it live', function()
@@ -359,21 +290,6 @@ assert.run_test('a clear larger than TRASH_KEEP is kept whole', function()
   assert.truthy(state.trash.k12, 'rest of the clear kept')
   assert.equals(vim.tbl_count(state.trash), reduce.TRASH_KEEP, 'trash bounded')
 end)
-assert.run_test('a malformed checkpoint is ignored and changes nothing', function()
-  local base = { { op = 'add', comment = rec('a') } }
-  for i, bad in ipairs({
-    { op = 'checkpoint' },
-    { op = 'checkpoint', state = { comments = {}, trash = {} } },
-    { op = 'checkpoint', state = { comments = { { body = 'no id' } }, trash = {}, removed = {} } },
-    { op = 'checkpoint', state = { comments = {}, trash = { x = rec('y') }, removed = {} } },
-    { op = 'checkpoint', state = { comments = {}, trash = {}, removed = { 'b' } } },
-  }) do
-    local state, why = replay(vim.list_extend(vim.deepcopy(base), { bad }))
-    assert.equals(why[2], 'invalid', 'case ' .. i .. ' invalid')
-    assert.equals(ids(state), 'a', 'case ' .. i .. ' unchanged')
-    check_index(state, 'malformed checkpoint ' .. i)
-  end
-end)
 
 assert.run_test('by_id stays equal to a rebuild after every op', function()
   local state = reduce.new()
@@ -405,40 +321,6 @@ assert.run_test('by_id stays equal to a rebuild after every op', function()
   assert.equals(ids(state), 'b,c,e', 'ops applied')
   assert.equals(reduce.get(state, 'b').body, 'B', 'get sees the updated record')
   assert.equals(reduce.get(state, 'a'), nil, 'deleted id not live')
-
-  apply(state, as_checkpoint(state))
-  check_index(state, 'checkpoint')
-  reduce.apply(state, { op = 'update', id = 'e', set = { body = 'E' } })
-  check_index(state, 'update after checkpoint')
-  assert.equals(reduce.get(state, 'e').body, 'E', 'get after checkpoint')
-end)
-
-assert.run_test('a checkpoint carrying an index has it rebuilt', function()
-  local state = replay({
-    { op = 'checkpoint', state = { comments = { rec('a'), rec('b') }, trash = {}, removed = {},
-      index = { by_id = { zz = rec('zz') } } } },
-  })
-  check_index(state, 'checkpoint with bogus index')
-  assert.equals(reduce.get(state, 'zz'), nil, 'bogus entry dropped')
-  assert.equals(reduce.get(state, 'b').id, 'b', 'real entry indexed')
-end)
-
-assert.run_test('deleting one of duplicate ids indexes the next copy', function()
-  local state = replay({
-    { op = 'checkpoint', state = { comments = { rec('a', 'first'), rec('b'), rec('a', 'second') }, trash = {},
-      removed = {} } },
-  })
-  assert.equals(reduce.get(state, 'a').body, 'first', 'the first copy wins')
-  reduce.apply(state, { op = 'delete', id = 'a', eid = 'd1' })
-  check_index(state, 'after deleting the first copy')
-  assert.equals(reduce.get(state, 'a').body, 'second', 'the second copy is found')
-end)
-
-assert.run_test('persisted state has no index', function()
-  local state = replay({ { op = 'add', comment = rec('a') } })
-  local decoded = vim.json.decode(vim.json.encode(reduce.persisted(state)))
-  assert.equals(decoded.index, nil, 'no index key')
-  assert.equals(decoded.comments[1].id, 'a', 'comments kept')
 end)
 
 assert.run_test('a rebase records its from_root; again it is a no-op, never a duplicate', function()
@@ -467,27 +349,6 @@ assert.run_test('a malformed rebase is invalid and changes nothing', function()
     assert.equals(why[1], 'invalid', 'case ' .. i .. ' invalid')
     assert.length(state.rebases, 0, 'case ' .. i .. ' nothing recorded')
   end
-end)
-
-assert.run_test('a checkpoint keeps the rebases; one without them keeps the state\'s', function()
-  local state = replay({ { op = 'add', comment = rec('a') }, { op = 'rebase', from_root = '/old' } })
-  assert.equals(reduce.persisted(state).rebases[1], '/old', 'persisted carries the rebases')
-  local again, why = replay({ as_checkpoint(state) })
-  assert.equals(why[1], false, 'applied')
-  assert.equals(table.concat(again.rebases, ','), '/old', 'rebases restored')
-  assert.truthy(again.rebases ~= state.rebases, 'copied')
-  -- A checkpoint without rebases: they are left as they are
-  local kept, kwhy = replay({
-    { op = 'rebase', from_root = '/old' },
-    { op = 'checkpoint', state = { comments = { rec('b') }, trash = {}, removed = {} } },
-  })
-  assert.equals(kwhy[2], false, 'a checkpoint without rebases is valid')
-  assert.equals(table.concat(kept.rebases, ','), '/old', 'rebases kept')
-  assert.equals(ids(kept), 'b', 'the state replaced')
-  local _, bwhy = replay({ { op = 'checkpoint', state = { comments = {}, trash = {}, removed = {}, rebases = 'x' } } })
-  assert.equals(bwhy[1], 'invalid', 'rebases not a list')
-  _, bwhy = replay({ { op = 'checkpoint', state = { comments = {}, trash = {}, removed = {}, rebases = { 1 } } } })
-  assert.equals(bwhy[1], 'invalid', 'a rebase not a string')
 end)
 
 assert.run_test('resolve_filename maps a path under a rebase root, the longest first', function()

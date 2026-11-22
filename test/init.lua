@@ -59,20 +59,13 @@ M.root = vim.env.QFR_TEST_ROOT
 -- Never touch the real review in stdpath('data')
 M.storage_file = vim.fn.tempname() .. '-quickfix-review.json'
 
--- The journal (events), its checkpoints and the lock of a review kept in
--- the explicit storage file `file` (see store/location.lua)
+-- The journal (events) and the lock of a review kept in the explicit
+-- storage file `file` (see store/location.lua), and where an older version
+-- of the plugin kept its checkpoints
 function M.events_path(file) return (file or M.storage_file) .. '.events' end
 function M.checkpoints_path(file) return (file or M.storage_file) .. '.checkpoints' end
 -- Segment `n` (default 1) of the journal of `file`
 function M.segment_path(n, file) return string.format('%s/%06d.jsonl', M.events_path(file), n or 1) end
--- The checkpoint files of the journal of `file`, newest first
-function M.checkpoint_files(file)
-  local out = vim.fn.glob(M.checkpoints_path(file) .. '/*.json', true, true)
-  table.sort(out, function(a, b) return a > b end)
-  return out
-end
--- The newest checkpoint file of the journal of `file`, or nil
-function M.checkpoint_path(file) return M.checkpoint_files(file)[1] end
 function M.lock_path(file) return (file or M.storage_file) .. '.lock' end
 -- The flock'ed lock file (the lock path above is the mkdir fallback's)
 function M.flock_path(file) return (file or M.storage_file) .. '.journal.lock' end

@@ -293,7 +293,7 @@ assert.run_test('a second migration keeps the earlier .pre-log.bak', function()
 
     -- The journal is gone (e.g. deleted by hand) and a new comments.json
     -- appears: it is migrated again, beside the earlier backup
-    for _, p in ipairs({ test_helper.events_path(path), test_helper.checkpoints_path(path), path .. '.snapshots' }) do
+    for _, p in ipairs({ test_helper.events_path(path), path .. '.snapshots' }) do
       vim.fn.delete(p, 'rf')
     end
     local other = string.format('[{"filename":%q,"lnum":1,"text":"[NOTE] later"}]', abs)

@@ -11,7 +11,7 @@ local uv = vim.uv or vim.loop
 
 -- Where the review lives. Per project, in the project's storage dir (next
 -- to where comments.json used to be): the journal's event segments in
--- `events/`, its checkpoints in `checkpoints/`, the flock'ed `journal.lock`
+-- `events/`, the flock'ed `journal.lock`
 -- (and the mkdir lock dir `lock` where flock is unavailable). See
 -- docs/journal.md. The project root is the git toplevel of
 -- the global cwd, else the cwd itself (symlinks resolved). Memoized on the
@@ -20,7 +20,7 @@ local uv = vim.uv or vim.loop
 --
 -- By default a git toplevel's review is in the repo, at
 -- <root>/.quickfix-review/ (in_repo): `events/` and `snapshots/` are
--- tracked, everything else (locks, checkpoints, `.refs`, gc.stamp, temp
+-- tracked, everything else (locks, `.refs`, gc.stamp, temp
 -- files) is under `local/`, which ignores itself (local/.gitignore is `*`);
 -- events/.gitattributes merges segments with git's union driver. No temp
 -- file is ever written into events/ or snapshots/ there: they go to
@@ -29,12 +29,12 @@ local uv = vim.uv or vim.loop
 -- stdpath('data') (stdpath_dir), laid out flat as before.
 --
 -- Every location has: dir, path (comments.json), lock, flock, events,
--- checkpoints, snapshots, refs (where the `.refs` sidecars go: events/
+-- snapshots, refs (where the `.refs` sidecars go: events/
 -- except in the repo), gc_stamp, and tmp (nil except in the repo: each
 -- writer then puts its temp file where it always has).
 --
 -- With the explicit (deprecated, global) storage_file, the same files sit
--- next to that file, named after it (<file>.events, <file>.checkpoints,
+-- next to that file, named after it (<file>.events,
 -- <file>.journal.lock, <file>.snapshots; <file>.lock is the mkdir lock), so several storage_file
 -- values in one directory never share a journal. The path is used as given,
 -- not resolved: migrating renames the file, which would change a resolved
@@ -95,7 +95,7 @@ function M.stdpath_location(dir)
   return {
     dir = dir, path = dir .. '/comments.json',
     lock = dir .. '/lock', flock = dir .. '/journal.lock',
-    events = events, checkpoints = dir .. '/checkpoints', snapshots = snapshots,
+    events = events, snapshots = snapshots,
     refs = events, gc_stamp = snapshots .. '/gc.stamp', tmp = nil,
   }
 end
@@ -106,7 +106,7 @@ function M.repo_location(dir)
   return {
     dir = dir, in_repo = true, path = l .. '/comments.json',
     lock = l .. '/lock', flock = l .. '/journal.lock',
-    events = dir .. '/events', checkpoints = l .. '/checkpoints', snapshots = dir .. '/snapshots',
+    events = dir .. '/events', snapshots = dir .. '/snapshots',
     refs = l .. '/refs', gc_stamp = l .. '/gc.stamp', tmp = l .. '/tmp',
   }
 end
@@ -177,7 +177,7 @@ function M.resolve()
       path = explicit, dir = vim.fn.fnamemodify(explicit, ':h'), explicit = true,
       lock = explicit .. '.lock',
       flock = explicit .. '.journal.lock',
-      events = explicit .. '.events', checkpoints = explicit .. '.checkpoints',
+      events = explicit .. '.events',
       snapshots = explicit .. '.snapshots',
       refs = explicit .. '.events', gc_stamp = explicit .. '.snapshots/gc.stamp', tmp = nil,
     }

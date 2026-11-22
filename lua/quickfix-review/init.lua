@@ -197,7 +197,7 @@ local function show_seen()
   end
 end
 
--- Replay the review's journal (ignoring checkpoints) and show it in the quickfix list
+-- Replay the review's whole journal and show it in the quickfix list
 function M.load_review()
   local ok, message = store.reload()
   if ok then show_seen() end
@@ -426,13 +426,6 @@ function M.setup(opts)
       track.forget_paths()
       store.all({ defer_view = args.match == 'auto' or in_jump })
     end,
-  })
-
-  -- Checkpoint the journal on exit when events were read past the newest
-  -- checkpoint, so the next start reads only the tail past it
-  vim.api.nvim_create_autocmd('VimLeavePre', {
-    group = augroup,
-    callback = function() store.flush() end,
   })
 
   -- Auto-show the comment float when navigating the review's quickfix list.

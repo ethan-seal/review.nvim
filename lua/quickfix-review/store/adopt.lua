@@ -3,7 +3,7 @@
 -- dir is keyed on the realpath of the project root), copied into the
 -- current project's dir. The event segments and snapshots are copied
 -- (never hard-linked: the active segment is appended to, and a shared inode
--- would make both reviews share every write); checkpoints and `.refs` are
+-- would make both reviews share every write); `.refs` are
 -- derived and rebuilt. The old dir is read in its own layout: an in-repo
 -- review's (another clone's or worktree's .quickfix-review, told by its
 -- marker file events/.gitattributes) or a flat stdpath dir's. It is only
