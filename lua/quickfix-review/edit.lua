@@ -388,6 +388,7 @@ local function delete_one(id)
   end
   return false
 end
+M.delete_one = delete_one
 
 -- Which comment on the cursor line? None prints a message, one is taken at
 -- once, several are offered in a picker (cancelling it takes none).
@@ -686,18 +687,23 @@ function M.edit_comment()
       print('No comment selected in quickfix list')
       return
     end
-    local c = store.get(id)
-    if not c then
-      print('Comment no longer exists')
-      return
-    end
-    open_editor(id, c)
+    M.edit_by_id(id)
     return
   end
 
   pick_at_cursor({ prompt = 'Edit which comment?' }, function(comment)
     open_editor(comment.id, comment)
   end)
+end
+
+-- Open the editor float on the comment with this id, or say it is gone
+function M.edit_by_id(id)
+  local c = store.get(id)
+  if not c then
+    print('Comment no longer exists')
+    return
+  end
+  open_editor(id, c)
 end
 
 -- A comment's approval state, as the approve picker shows it

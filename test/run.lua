@@ -83,6 +83,8 @@ local default_files = {
   'test/test_setup.lua',
   -- Quickfix window hooks
   'test/test_qf_window.lua',
+  -- Review comment picker
+  'test/test_picker.lua',
   -- Review trash
   'test/test_trash.lua',
   -- Headless entry point for external tools
