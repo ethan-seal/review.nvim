@@ -15,7 +15,18 @@
 --   releases it.
 -- - Directories: mkdir of an existing path fails EEXIST; rmdir removes only
 --   an empty directory; rename moves a directory with its entries.
+-- - Stores (S.new_store): production stores (store/state.lua) on the
+--   review M.LOC, every service of theirs the simulation's.
 local M = {}
+
+local state = require('quickfix-review.store.state')
+
+-- The review the simulated stores work on, laid out as a storage_file's
+local FILE = '/sim/review.json'
+M.LOC = {
+  dir = '/sim', lock = FILE .. '.lock', flock = FILE .. '.journal.lock',
+  events = FILE .. '.events', snapshots = FILE .. '.snapshots', tmp = nil,
+}
 
 local LOCK_EX_NB, LOCK_UN = 6, 8
 -- EWOULDBLOCK (EAGAIN on Linux, 11; 35 on macOS and the BSDs), as lock.lua
@@ -29,7 +40,7 @@ local function name(path) return vim.fs.basename(path) end
 -- A new simulation drawing from `rng` (gen_journal's PRNG)
 function M.new(rng)
   local S = { files = {}, paths = {}, dirs = { [''] = true, ['/'] = true }, handles = {}, locks = {}, trace = {},
-    clock = 0, next_ino = 1, next_fd = 3, actor = nil, flock_failed = {}, contended = 0 }
+    clock = 0, now_ns = 0, next_ino = 1, next_fd = 3, actor = nil, flock_failed = {}, contended = 0 }
 
   local function tick()
     S.clock = S.clock + 1
@@ -310,6 +321,35 @@ function M.new(rng)
       if not rest:find('/', 1, true) then table.insert(out, rest) end
     end
     return out
+  end
+
+  -- A store on this simulation, on the review M.LOC: its fs, clock and
+  -- wait are S's, its entropy drawn from `rng`, its pid `pid`. Its wait
+  -- yields to the scheduler and advances the clock: the holder moves while
+  -- this store waits, and it never sleeps.
+  function S.new_store(rng, pid)
+    return state.new({
+      review = function() return M.LOC end,
+      fs = fs,
+      hrtime = function() return S.now_ns end,
+      gettimeofday = function()
+        local us = math.floor(S.now_ns / 1000)
+        return 1700000000 + math.floor(us / 1e6), us % 1e6
+      end,
+      time = function() return 1700000000 + math.floor(S.now_ns / 1e9) end,
+      wait = function(ms)
+        S.now_ns = S.now_ns + ms * 1e6
+        table.insert(S.trace, S.actor .. ' wait ' .. ms .. ' ms')
+        coroutine.yield()
+      end,
+      random = function(n)
+        local out = {}
+        for i = 1, n do out[i] = string.char(rng:int(0, 255)) end
+        return table.concat(out)
+      end,
+      pid = function() return pid end,
+      pid_alive = function() return true end,
+    })
   end
 
   -- The scheduler: the seed picks the next live actor ({ name, co, store

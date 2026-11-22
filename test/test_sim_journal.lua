@@ -26,12 +26,8 @@ local state = require('quickfix-review.store.state')
 local store = require('quickfix-review.store')
 local sync = require('quickfix-review.store.sync')
 
--- The review the stores work on, laid out as a storage_file's
-local FILE = '/sim/review.json'
-local LOC = {
-  dir = '/sim', lock = FILE .. '.lock', flock = FILE .. '.journal.lock',
-  events = FILE .. '.events', snapshots = FILE .. '.snapshots', tmp = nil,
-}
+-- The review the stores work on (sim_fs.LOC)
+local LOC = sim_fs.LOC
 local EVENTS = LOC.events
 local MAX_BYTES = 700
 -- reader.TAIL_BYTES: the bytes before the read position a sync compares
@@ -47,33 +43,6 @@ local ALPHABET = 'abcdefxyz0123456789{}":,'
 local WORDS = { 'rename', 'this', 'leaks', 'why', 'off by one', 'nil here', 'ok', 'later' }
 -- The kinds the adds draw from
 local COMMENT_KINDS = config.type_order(config.default_comment_types)
-
--- A store on the simulation `S`: its fs, clock and wait are S's, its
--- entropy drawn from `rng`, its pid `pid`
-local function new_store(S, rng, pid)
-  return state.new({
-    review = function() return LOC end,
-    fs = S.fs,
-    hrtime = function() return S.now_ns end,
-    gettimeofday = function()
-      local us = math.floor(S.now_ns / 1000)
-      return 1700000000 + math.floor(us / 1e6), us % 1e6
-    end,
-    time = function() return 1700000000 + math.floor(S.now_ns / 1e9) end,
-    wait = function(ms)
-      S.now_ns = S.now_ns + ms * 1e6
-      table.insert(S.trace, S.actor .. ' wait ' .. ms .. ' ms')
-      coroutine.yield()
-    end,
-    random = function(n)
-      local out = {}
-      for i = 1, n do out[i] = string.char(rng:int(0, 255)) end
-      return table.concat(out)
-    end,
-    pid = function() return pid end,
-    pid_alive = function() return true end,
-  })
-end
 
 ---------------------------------------------------------------------------
 -- The simulated files, read and written here alone (never through the
@@ -405,10 +374,9 @@ local function run(seed, opts)
   opts = opts or {}
   local rng = gen.rng(seed * 17 + 1)
   local S = sim_fs.new(rng)
-  S.now_ns = 0
   S.mkdirs('/sim')
   local ctx = {
-    stores = { new_store(S, gen.rng(seed * 17 + 2), 1001), new_store(S, gen.rng(seed * 17 + 3), 1002) },
+    stores = { S.new_store(gen.rng(seed * 17 + 2), 1001), S.new_store(gen.rng(seed * 17 + 3), 1002) },
     index = {}, reads = { {}, {} }, reloads = { 0, 0 }, counter = 0, stores_done = 0, compared = 0,
     regions = { tail = 0, behind = 0, sealed = 0 }, appends = 0, lock_fd = {}, lock_at = {}, loading = {},
   }
@@ -569,7 +537,7 @@ local function run(seed, opts)
       end
     end
     -- A restart: a new store loads the final files
-    local fresh = new_store(S, gen.rng(seed * 17 + 9), 1003)
+    local fresh = S.new_store(gen.rng(seed * 17 + 9), 1003)
     local got = fresh:run(function()
       sync.sync_data()
       return shape(journal.comments())
@@ -688,9 +656,8 @@ end)
 -- (segment_max_bytes: max)
 local function one_store(n, max)
   local S = sim_fs.new(gen.rng(5))
-  S.now_ns = 0
   S.mkdirs('/sim')
-  local st = new_store(S, gen.rng(6), 1001)
+  local st = S.new_store(gen.rng(6), 1001)
   local ctx = { stores = { st }, regions = { tail = 0, behind = 0, sealed = 0 }, counter = 0 }
   local saved = config.options.segment_max_bytes
   config.options.segment_max_bytes = max

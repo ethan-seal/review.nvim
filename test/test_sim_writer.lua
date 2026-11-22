@@ -17,44 +17,11 @@ local abs = vim.fn.fnamemodify(test_file, ':p')
 local config = require('quickfix-review.config')
 local log = require('quickfix-review.log')
 local segment = require('quickfix-review.store.segment')
-local state = require('quickfix-review.store.state')
 local store = require('quickfix-review.store')
 
--- The review both stores work on, laid out as a storage_file's
-local FILE = '/sim/review.json'
-local LOC = {
-  dir = '/sim', lock = FILE .. '.lock', flock = FILE .. '.journal.lock',
-  events = FILE .. '.events', snapshots = FILE .. '.snapshots', tmp = nil,
-}
+-- The review both stores work on (sim_fs.LOC)
+local LOC = sim_fs.LOC
 local STEPS, MAX_BYTES = 12, 700
-
--- A store on the simulation `S`: its fs, clock and wait are S's, its
--- entropy drawn from `rng`, its pid `pid`
-local function new_store(S, rng, pid)
-  return state.new({
-    review = function() return LOC end,
-    fs = S.fs,
-    hrtime = function() return S.now_ns end,
-    gettimeofday = function()
-      local us = math.floor(S.now_ns / 1000)
-      return 1700000000 + math.floor(us / 1e6), us % 1e6
-    end,
-    time = function() return 1700000000 + math.floor(S.now_ns / 1e9) end,
-    -- Yields to the scheduler: the holder moves while this store waits
-    wait = function(ms)
-      S.now_ns = S.now_ns + ms * 1e6
-      table.insert(S.trace, S.actor .. ' wait ' .. ms .. ' ms')
-      coroutine.yield()
-    end,
-    random = function(n)
-      local out = {}
-      for i = 1, n do out[i] = string.char(rng:int(0, 255)) end
-      return table.concat(out)
-    end,
-    pid = function() return pid end,
-    pid_alive = function() return true end,
-  })
-end
 
 -- One run of `seed`: two stores take seeded adds and syncs, then each syncs
 -- once more. opts.max_bytes: segment_max_bytes (default MAX_BYTES);
@@ -65,9 +32,8 @@ local function run(seed, opts)
   opts = opts or {}
   local rng = gen.rng(seed * 13 + 1)
   local S = sim_fs.new(rng)
-  S.now_ns = 0
   S.mkdirs('/sim')
-  local stores = { new_store(S, gen.rng(seed * 13 + 2), 1001), new_store(S, gen.rng(seed * 13 + 3), 1002) }
+  local stores = { S.new_store(gen.rng(seed * 13 + 2), 1001), S.new_store(gen.rng(seed * 13 + 3), 1002) }
   local added, done = {}, {}
   local function actor(k)
     return coroutine.create(function()
