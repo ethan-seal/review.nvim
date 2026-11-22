@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-wpiv
 title: Replay a reader race from a seed
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-18T17:40:07Z
-updated_at: 2026-11-22T00:36:38Z
+updated_at: 2026-11-22T16:14:12Z
 parent: quickfix-review-nvim-lmmg
 blocked_by:
     - quickfix-review-nvim-xqhy
