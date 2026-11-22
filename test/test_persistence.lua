@@ -96,7 +96,7 @@ assert.run_test('every change is written through to disk', function()
   qf.add_comment('ISSUE')
 
   local list = saved()
-  assert.length(list, 1, 'comment saved without calling save_review')
+  assert.length(list, 1, 'comment saved as it was added')
   assert.equals(list[1].lnum, 3, 'correct line number')
   assert.equals(list[1].kind, 'issue', 'correct comment type')
 
@@ -156,7 +156,6 @@ assert.run_test('replacing the quickfix list does not touch the review', functio
 
   vim.fn.cursor(5, 1)
   qf.add_comment('NOTE')
-  qf.save_review()
 
   local list = saved()
   assert.length(list, 2, 'only review comments saved')

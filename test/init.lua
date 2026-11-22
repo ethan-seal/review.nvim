@@ -225,7 +225,6 @@ function M.setup_test_environment()
       export = false,
       clear = false,
       summary = false,
-      save = false,
       load = false,
       open_list = false,
       next_comment = false,

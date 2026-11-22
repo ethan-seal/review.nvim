@@ -389,8 +389,8 @@ Corrections to the plan above, and where the code differs from it.
   pruned from the bounded trash is not resurrected. An id-less record is
   matched by file name, line and body against every comment record those
   events carried (and the live comments), so a deleted one stays deleted too.
-- **`:ReviewSave` writes a checkpoint** (always).
-  `VimLeavePre` still calls `store.flush()`, which writes a checkpoint only
+- **No save command.** Every change is in the journal as it is made.
+  `VimLeavePre` calls `store.flush()`, which writes a checkpoint only
   when events were read since the last one.
 - **Code layout.** Segment files (listing, paths, `.refs`, `create`, durable
   writes) are in `store/segment.lua`; checkpoint encoding, validation,

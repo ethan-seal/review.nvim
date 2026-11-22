@@ -381,7 +381,7 @@ function M.seal_if_due(loc)
 end
 
 -- Write a checkpoint if events were read past the newest one (on exit), or
--- always with `force` (:ReviewSave). Only a cache: a failure is returned,
+-- always with `force`. Only a cache: a failure is returned,
 -- never fatal.
 -- Returns: ok, err
 function M.flush(force)

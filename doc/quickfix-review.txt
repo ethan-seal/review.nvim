@@ -124,7 +124,6 @@ options are optional; defaults are shown below.
         export = '<leader>ce',
         clear = '<leader>cc',
         summary = '<leader>cS',
-        save = '<leader>cw',
         load = '<leader>cr',
         open_list = '<leader>co',
         next_comment = ']r',
@@ -195,7 +194,7 @@ history is kept, and |:ReviewHistory| reads across them.
 
 `checkpoints/` holds the replayed review at a position in the journal,
 written every `checkpoint_every` events (500), when a segment is sealed,
-by |:ReviewSave|, and on exit when events were read since the last one.
+and on exit when events were read since the last one.
 The newest `checkpoint_keep` (2) are kept. They only make loading faster:
 delete them and the review is rebuilt from the journal. |:ReviewLoad|
 ignores them.
@@ -689,12 +688,6 @@ press `dd` to delete the comment under cursor.
                         Fixes are looked up only when this runs. Not
                         mapped by default; set `keymaps.fix` to map it.
 
-                                                             *:ReviewSave*
-:ReviewSave             Write a checkpoint of the review. Every change
-                        is already in the journal as it is made, so this
-                        only makes the next load faster (see
-                        |quickfix-review-segments|).
-
                                                              *:ReviewLoad*
 :ReviewLoad             Replay the review's journal from disk, ignoring
                         checkpoints, and show it in the quickfix list.
@@ -731,7 +724,6 @@ Default keymaps (normal and visual mode where applicable):
   `<leader>ce`    Export review to markdown
   `<leader>cc`    Clear all comments
   `<leader>cS`    Show review summary
-  `<leader>cw`    Write review to disk
   `<leader>cr`    Re-read review and show it in quickfix
   `<leader>co`    Show review in quickfix and open the window
   `]r`            Next review comment
@@ -799,10 +791,6 @@ require('quickfix-review').export_review()         *quickfix-review.export_revie
 require('quickfix-review').clear_review({opts})     *quickfix-review.clear_review()*
     Clear all comments and signs. With `{ confirm = true }` ask first
     (default No); without it, clear at once.
-
-require('quickfix-review').save_review()             *quickfix-review.save_review()*
-    Write a checkpoint of the review (every change is already in the
-    journal).
 
 require('quickfix-review').load_review()             *quickfix-review.load_review()*
     Replay the review's journal from disk, ignoring checkpoints, and show

@@ -153,7 +153,6 @@ require('quickfix-review').setup({
     export = '<leader>ce',
     clear = '<leader>cc',
     summary = '<leader>cS',
-    save = '<leader>cw',
     load = '<leader>cr',
     open_list = '<leader>co',
     next_comment = ']r',
@@ -198,7 +197,7 @@ e.g. `~/.local/share/nvim/quickfix-review/my-app-3f9a1c0b7d2e/events/000001.json
 **Reviews from before the move into the repo.** Earlier versions kept a git repo's review in that stdpath directory too. It is not moved, copied or deleted: the first time you open the project you get one warning naming it and its comment count, with the command that brings it over: `nvim --clean -l <plugin>/scripts/qfr.lua adopt <that dir>` (both paths shell-quoted), to paste into a shell at the project root. Run it before adding a comment in the project (once the in-repo review has a comment, adopt refuses). A review there that only has a `comments.json` (from before the journal) can't be adopted and is left as it is. To adopt every git project's old review at once, run `nvim --clean -l scripts/adopt-stdpath.lua [--dry-run] [search dir ...]` from the plugin checkout: it finds each old dir's project under the search dirs (default `$HOME`, six levels deep) and runs the adopt in it, skipping projects outside git and repos that already have a review. The storage directory must be on a local filesystem: the journal relies on `flock(2)` and hard links. After updating the plugin, restart every running Neovim, so that no older version keeps writing next to it. On a filesystem that refuses `flock`, the plugin warns once and falls back to a lock directory.
 
 - **The journal**: `events/000001.jsonl`, `events/000002.jsonl`, ... (segments), one JSON object per line. Each segment starts with a header; every later line is an event (`add`, `delete`, `clear`, `restore`, `import`, ...), and the review is every segment's events replayed in order. Only the highest-numbered segment is written, and only appended to, in a single write under a lock, so several Neovims can share a review and no change can overwrite another. Once it grows past `segment_max_bytes` (4 MiB by default) it is sealed: the next segment is started, and the sealed one is never written again. Segments are never renamed, rewritten or deleted, so the whole history is kept: `:ReviewHistory` reads across them. A line that can't be read is skipped with a warning naming its line number. A segment written by a newer version of the plugin is refused with an ERROR and left unmodified, rather than shown empty.
-- **`checkpoints/`**: the replayed review at a position in the journal, written every `checkpoint_every` events (500), when a segment is sealed, by `:ReviewSave`, and on exit when events were read since the last one; the newest `checkpoint_keep` (2) are kept. They only make loading faster: delete them and the review is rebuilt from the journal. `:ReviewLoad` ignores them.
+- **`checkpoints/`**: the replayed review at a position in the journal, written every `checkpoint_every` events (500), when a segment is sealed, and on exit when events were read since the last one; the newest `checkpoint_keep` (2) are kept. They only make loading faster: delete them and the review is rebuilt from the journal. `:ReviewLoad` ignores them.
 - **Reviews from v2 (`log.jsonl`)**: no longer read. A review kept in `log.jsonl` (with rotated `log.<unix ms>.jsonl` and `state.json`) by a version before the journal must be opened once with a version that still migrates it (up to commit 2b05db0) before upgrading.
 
 - **Project root**: the git toplevel of Neovim's global working directory, or that directory itself outside git (symlinks resolved). Each git worktree has its own toplevel, so each worktree gets its own review.
@@ -371,7 +370,6 @@ A pattern that doesn't accept those four values falls back to the default with a
 | `:ReviewHistory [id]` | Show the logged history of one comment, or the last 50 events |
 | `:ReviewReanchor` | Accept the current lines of the outdated comment at cursor: re-anchor it there, no longer outdated |
 | `:ReviewFix` | Open the fix commit of the comment at cursor (the commit whose `Review-Comment: <id>` trailer names it) as `git show` output in a split (you pick one when several commits or comments match) |
-| `:ReviewSave` | Write a checkpoint (every change is already in the journal as it is made) |
 | `:ReviewLoad` | Replay the review's journal from disk, ignoring checkpoints, and show it in the quickfix list |
 | `:ReviewSummary` | Show comment summary |
 | `:ReviewGoto` | Jump to real file from diff |

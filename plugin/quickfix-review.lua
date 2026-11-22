@@ -47,10 +47,6 @@ vim.api.nvim_create_user_command('ReviewFix', function()
   require('quickfix-review').fix()
 end, { desc = 'Open the fix commit of the comment on current line' })
 
-vim.api.nvim_create_user_command('ReviewSave', function()
-  require('quickfix-review').save_review()
-end, { desc = 'Checkpoint the review (every change is already on disk)' })
-
 vim.api.nvim_create_user_command('ReviewLoad', function()
   require('quickfix-review').load_review()
 end, { desc = 'Reload the review from its journal, ignoring checkpoints' })

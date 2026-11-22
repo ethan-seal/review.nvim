@@ -907,23 +907,6 @@ assert.run_test('Reproduction: a rewrite more than 256 bytes back before the mov
   assert.equals(bodies(store.all()), 'ONE,' .. LONG, 'and from that checkpoint')
 end)
 
-assert.run_test(':ReviewSave after a rewrite more than 256 bytes back writes no checkpoint and says why', function()
-  local store, seg1, swapped = one_far_back()
-  rewrite_in_place(seg1, swapped)
-  local files = vim.inspect(test_helper.checkpoint_files())
-  local ok, msg
-  capture_notify(function() ok, msg = store.save() end)
-  assert.falsy(ok, ':ReviewSave fails')
-  assert.truthy(tostring(msg):find('Could not write a checkpoint in', 1, true), 'reported: ' .. tostring(msg))
-  assert.truthy(tostring(msg):find('no checkpoint written:', 1, true), 'no checkpoint: ' .. tostring(msg))
-  assert.truthy(tostring(msg):find('was rewritten', 1, true), 'and why: ' .. tostring(msg))
-  assert.equals(vim.inspect(test_helper.checkpoint_files()), files, 'no new checkpoint file')
-  assert.equals(bodies(store.all()), 'one,' .. LONG, 'the old comments are still listed')
-  qf, store = restart() -- a quit tries again
-  assert.equals(vim.inspect(test_helper.checkpoint_files()), files, 'the quit wrote none either')
-  assert.equals(bodies(store.all()), 'ONE,' .. LONG, 'a restart shows the rewritten comments')
-end)
-
 assert.run_test('sealing after a rewrite more than 256 bytes back warns of nothing, and the next sync shows the new comments', function()
   local store, seg1, swapped = one_far_back()
   rewrite_in_place(seg1, swapped)

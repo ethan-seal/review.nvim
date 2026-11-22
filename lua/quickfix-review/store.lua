@@ -460,26 +460,6 @@ function M.reload()
   return true, string.format('Review loaded: %d comments', #view.comments())
 end
 
--- Write a checkpoint at the end of the journal now. Every change is
--- already in the journal, so this is never needed for the review to be
--- saved: it only makes the next load quicker.
--- Returns: ok (boolean), message (string)
-function M.save()
-  local ok, err = sync.sync()
-  if not ok then return false, err end
-  local loc = location.resolve()
-  local mode = journal.mode()
-  if mode == 'readonly' then
-    return false, string.format('%s is not writable: %s is shown read-only', loc.dir, loc.path)
-  end
-  if mode == nil then return true, 'Review saved (no comments yet)' end
-  local wrote, werr = journal.flush(true)
-  if not wrote then
-    return false, 'Could not write a checkpoint in ' .. loc.checkpoints .. ': ' .. tostring(werr)
-  end
-  return true, string.format('Review saved to %s (%d comments; checkpoint written)', loc.events, #view.comments())
-end
-
 -- Write a checkpoint if events were read past the newest one (on exit)
 function M.flush()
   journal.flush()

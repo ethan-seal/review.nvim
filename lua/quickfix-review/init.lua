@@ -188,17 +188,6 @@ function M.comments()
   return out
 end
 
--- Save the review. Every change is already appended to the review's journal as
--- it is made; this only writes a checkpoint (a cache of the replayed journal).
-function M.save_review()
-  local ok, message = store.save()
-  if ok then
-    print(message)
-  else
-    vim.notify('quickfix-review: ' .. message, vim.log.levels.ERROR)
-  end
-end
-
 -- Show the review as the current quickfix list, its selected entry seen:
 -- the list appearing is not navigation
 local function show_seen()
@@ -322,9 +311,6 @@ local function setup_keymaps()
     map('n', keymaps.summary, M.summary, 'Show review summary')
   end
 
-  if keymaps.save then
-    map('n', keymaps.save, M.save_review, 'Save review to disk')
-  end
   if keymaps.load then
     map('n', keymaps.load, M.load_review, 'Load review from disk')
   end

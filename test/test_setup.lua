@@ -524,6 +524,52 @@ assert.run_test('keymaps = false: setup completes with no plugin maps', function
   if not ok then error(err, 0) end
 end)
 
+assert.run_test(':ReviewSave, its map and save_review() are gone', function()
+  local ok, err = pcall(vim.cmd, 'ReviewSave')
+  assert.falsy(ok, ':ReviewSave fails')
+  assert.truthy(tostring(err):find('E492: Not an editor command: ReviewSave', 1, true), 'E492: ' .. tostring(err))
+  assert.equals(vim.fn.maparg('<leader>cw', 'n'), '', 'no map at <leader>cw')
+  assert.equals(qf.save_review, nil, 'save_review is nil')
+end)
+
+assert.run_test('keymaps.save warns once and maps nothing; keymaps = false warns nothing', function()
+  local message = 'quickfix-review: keymaps.save is ignored: :ReviewSave was removed'
+  local notify = require('quickfix-review.notify')
+  local function count(warns)
+    local n = 0
+    for _, w in ipairs(warns) do
+      if w == message then n = n + 1 end
+    end
+    return n
+  end
+  local ok2, err2 = pcall(function()
+    notify.forget('deprecated-keymaps.save')
+    local ok, err, warns = capture_warnings(function()
+      qf.setup({ storage_file = test_helper.storage_file, keymaps = { save = '<leader>x' } })
+    end)
+    assert.truthy(ok, 'setup does not throw: ' .. tostring(err))
+    assert.equals(count(warns), 1, 'one WARN: ' .. vim.inspect(warns))
+    assert.equals(vim.fn.maparg('<leader>x', 'n'), '', '<leader>x unmapped')
+    _, _, warns = capture_warnings(function()
+      qf.setup({ storage_file = test_helper.storage_file, keymaps = { save = '<leader>x' } })
+    end)
+    assert.equals(count(warns), 0, 'a second setup warns no more')
+    -- As in a fresh Neovim
+    notify.forget('deprecated-keymaps.save')
+    _, _, warns = capture_warnings(function()
+      qf.setup({ storage_file = test_helper.storage_file, keymaps = { save = false } })
+    end)
+    assert.equals(count(warns), 1, 'save = false: one WARN too')
+    notify.forget('deprecated-keymaps.save')
+    _, _, warns = capture_warnings(function()
+      qf.setup({ storage_file = test_helper.storage_file, keymaps = false })
+    end)
+    assert.equals(count(warns), 0, 'keymaps = false: no WARN')
+  end)
+  test_helper.setup_test_environment()
+  if not ok2 then error(err2, 0) end
+end)
+
 assert.run_test('export = false warns and keeps the default export format', function()
   local config = require('quickfix-review.config')
   local ok, err, warns = capture_warnings(function()

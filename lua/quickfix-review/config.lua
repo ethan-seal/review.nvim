@@ -92,7 +92,6 @@ M.defaults = {
     export = '<leader>ce',
     clear = '<leader>cc',
     summary = '<leader>cS',
-    save = '<leader>cw',
     load = '<leader>cr',
     open_list = '<leader>co',
     next_comment = ']r',
@@ -192,6 +191,11 @@ local function derive(user_opts)
     vim.notify('quickfix-review: keymaps must be a table or false; using the default keymaps',
       vim.log.levels.WARN)
     M.options.keymaps = vim.deepcopy(M.defaults.keymaps)
+  end
+  -- :ReviewSave is gone: its keymap (even false) is noted once and dropped
+  if type(user_opts.keymaps) == 'table' and user_opts.keymaps.save ~= nil then
+    notify.once('deprecated-keymaps.save', 'keymaps.save is ignored: :ReviewSave was removed', vim.log.levels.WARN)
+    M.options.keymaps.save = nil
   end
   -- export has no "disabled" meaning: a non-table falls back to the default
   if type(M.options.export) ~= 'table' then

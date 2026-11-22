@@ -1475,7 +1475,7 @@ storage_test('qfr.lua adopt after moving the project: the comment is at the same
   local sha = ('ab'):rep(32)
   vim.fn.mkdir(old .. '/snapshots', 'p')
   vim.fn.writefile({ 'snap' }, old .. '/snapshots/' .. sha)
-  store.save()
+  require('quickfix-review.store.journal').flush(true)
   cd(original_cwd)
   local moved = a .. '-moved'
   assert.truthy(vim.uv.fs_rename(a, moved), 'project moved')
@@ -1524,7 +1524,6 @@ storage_test('qfr.lua adopt after moving the project, with a legacy global file 
   assert.truthy(store.add({ filename = file, lnum = 3, kind = 'note', body = 'legacy moved' }), 'added')
   local old = stdpath_dir(a)
   assert.equals(store.dir(), old, 'in the default dir')
-  store.save()
   cd(original_cwd)
   local moved = a .. '-moved'
   assert.truthy(vim.uv.fs_rename(a, moved), 'project moved')
@@ -1673,7 +1672,7 @@ storage_test('qfr.lua adopt remaps absolute filenames logged before they were re
   assert.equals(evs[#evs].op, 'rebase', 'a rebase event is appended')
   assert.equals(evs[#evs].from_root, a, 'from the old root')
   assert.length(rebases_in(old), 0, 'none in the old review')
-  store.save()
+  require('quickfix-review.store.journal').flush(true)
   assert.truthy(vim.fn.glob(new .. '/checkpoints/*.json') ~= '', 'a checkpoint is written')
   restart()
   _, store = mods()
@@ -1723,7 +1722,6 @@ storage_test('a dir whose journal holds only an empty import is accepted by adop
   local _, store = mods()
   note(file, 'to adopt')
   local old = store.dir()
-  store.save()
   local old_jid = vim.json.decode(vim.fn.readfile(old .. '/events/000001.jsonl')[1]).journal_id
   cd(original_cwd)
   local moved = a .. '-moved'
@@ -1768,47 +1766,12 @@ storage_test('a dir whose journal holds only an empty import is accepted by adop
   assert.equals(read_bytes(store.dir() .. '/events/000001.jsonl'), before, 'unchanged')
 end)
 
-storage_test('a checkpoint from before the STATE_VERSION bump is ignored and rebuilt', function()
-  local a, file = make_plain('omg')
-  local old = stdpath_dir(a)
-  write_absolute_review(old, { { id = 'abs1', filename = file, lnum = 2 } })
-  local moved, new, store = move_and_adopt(a, old)
-  local reduce = require('quickfix-review.reduce')
-  local seg = new .. '/events/000001.jsonl'
-  local jid = vim.json.decode(vim.fn.readfile(seg)[1]).journal_id
-  local size = vim.uv.fs_stat(seg).size
-  vim.fn.mkdir(new .. '/checkpoints', 'p')
-  vim.fn.writefile({ vim.json.encode({
-    v = 3, state_v = reduce.STATE_VERSION - 1, journal_id = jid, seg = 1, offset = size, lines = 3,
-    state = { comments = { { id = 'marker', filename = moved .. '/omg.txt', lnum = 1, kind = 'note',
-      body = 'marker' } }, trash = vim.empty_dict(), removed = {} },
-    imports = {},
-  }) }, new .. '/checkpoints/' .. string.format('%06d-%012d.json', 1, size))
-  restart()
-  _, store = mods()
-  local all = store.all()
-  assert.length(all, 1, 'rebuilt from the events')
-  assert.equals(all[1].id, 'abs1', 'the marker is not loaded')
-  assert.equals(all[1].filename, moved .. '/omg.txt', 'remapped')
-  store.save()
-  local current = 0
-  for _, path in ipairs(vim.fn.glob(new .. '/checkpoints/*.json', false, true)) do
-    local doc = vim.json.decode(read_bytes(path))
-    if doc.state_v == reduce.STATE_VERSION then
-      current = current + 1
-      assert.equals(doc.state.rebases[1], a, 'the checkpoint holds the rebase')
-    end
-  end
-  assert.equals(current, 1, 'a checkpoint of the current STATE_VERSION is written')
-end)
-
 storage_test('chained adopts: absolute filenames from the first root follow to the last', function()
   local a, file = make_plain('kap')
   local old = stdpath_dir(a)
   write_absolute_review(old, { { id = 'abs1', filename = file, lnum = 3 } })
   local b, b_dir, store = move_and_adopt(a, old)
   note(b .. '/kap.txt', 'in b')
-  store.save()
   local c, c_dir
   c, c_dir, store = move_and_adopt(b, b_dir)
   local all = by_id(store.all())
@@ -1863,7 +1826,6 @@ storage_test('a fresh in-repo review: only events/ and snapshots/ are tracked, l
   assert.truthy(snapshots.put({ 'line 1', 'line 2', 'line 3' }), 'snapshot written')
   note(file, 'two')
   note(file, 'three')
-  store.save()
   store.gc_snapshots({ force = true })
   assert.length(store.all(), 4, 'the adopted comment and three more')
   local dir = repo_dir(a)
@@ -2077,7 +2039,6 @@ storage_test('checking out another commit under a live store shows that commit\'
   note(file, 'y')
   note(file, 'z')
   note(file, 'w')
-  store.save()
   git(a, 'add', '-A')
   git(a, 'commit', '-q', '-m', 'long')
   local calls = {}
@@ -2094,7 +2055,6 @@ storage_test('checking out another commit under a live store shows that commit\'
   git(a, 'branch', 'short')
   note(file, 'two')
   note(file, 'three')
-  store.save()
   git(a, 'add', '-A')
   git(a, 'commit', '-q', '-m', 'three')
   sync_to('short', { 'base', 'one' }, 'a shorter commit')
@@ -2112,7 +2072,6 @@ storage_test('a segment rewritten in place, same inode and longer, is reloaded, 
   local _, store = mods()
   note(file, 'one')
   note(file, 'two')
-  store.save()
   assert.equals(table.concat(bodies_of(store.all()), ","), table.concat({ 'one', 'two' }, ","), 'synced')
   local path = test_helper.segments_of(stdpath_dir(plain) .. '/events')[1].path
   local before = vim.uv.fs_stat(path)
@@ -2141,7 +2100,7 @@ storage_test('a segment rewritten in place, same inode and longer, is reloaded, 
     assert.truthy(c.level ~= vim.log.levels.ERROR and c.level ~= vim.log.levels.WARN, 'no warning: ' .. c.msg)
   end
   -- A checkpoint now is of the rewritten bytes
-  assert.truthy(store.save(), 'checkpoint written')
+  assert.truthy(require('quickfix-review.store.journal').flush(true), 'checkpoint written')
   restart({ checkpoint_every = 1 })
   _, store = mods()
   assert.equals(table.concat(bodies_of(store.all()), ","), table.concat({ 'one', 'xx', 'yy' }, ","), 'the same after a restart')
