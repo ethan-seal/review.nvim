@@ -12,7 +12,7 @@
 -- record (a comment record), location (where the review is stored),
 -- journal (the journal read into memory, and sealed),
 -- segment (its files), lock, migrate (opening a review),
--- maintenance (snapshot GC),
+-- maintenance (sweeping crashed writers' temp files),
 -- view (the comments as shown, and the quickfix list) and sync (the order
 -- those run in for a sync or a change).
 local M = {}
@@ -104,17 +104,16 @@ function M.root()
   return location.resolve().root
 end
 
--- Delete the review's unreferenced snapshots older than a day, at most once
--- a day unless `opts.force` (see maintenance.gc).
--- Returns: how many were deleted
-function M.gc_snapshots(opts)
-  return maintenance.gc_snapshots(opts)
+-- Delete the temp files crashed writers left in the review's dirs (see
+-- maintenance.sweep_tmp)
+function M.sweep_tmp()
+  maintenance.sweep_tmp(location.resolve())
 end
 
--- Collect the snapshots of the review once this session, 5s after startup
--- (not in the test suite, which sets vim.g._quickfix_review_no_startup_gc)
-function M.schedule_startup_gc()
-  maintenance.schedule_startup_gc()
+-- Sweep the review's temp files once this session, 5s after startup (not in
+-- the test suite, which sets vim.g._quickfix_review_no_startup_sweep)
+function M.schedule_startup_sweep()
+  maintenance.schedule_startup_sweep()
 end
 
 -- Call fn(loc, ...) with the location resolved once and pinned, so

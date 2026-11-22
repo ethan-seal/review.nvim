@@ -92,9 +92,7 @@ local function read_file(path)
 end
 
 -- Store `lines` and return their sha. An existing snapshot with the right
--- content is kept and its mtime touched: store.gc_snapshots deletes only
--- unreferenced snapshots untouched for a day, so this keeps one that another
--- Neovim is about to reference alive. One whose content is wrong is rewritten.
+-- content is kept; one whose content is wrong is rewritten.
 -- Returns: sha (string) or nil, err (string or nil)
 function M.put(lines)
   local content = canonical(lines)
@@ -105,8 +103,6 @@ function M.put(lines)
 
   local stat = uv.fs_stat(path)
   if stat and stat.type == 'file' and stat.size == #content and read_file(path) == content then
-    local now = os.time()
-    uv.fs_utime(path, now, now)
     return sha, nil
   end
 

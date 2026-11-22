@@ -169,7 +169,7 @@ Each project has its own review, kept as an append-only event journal, `events/`
 .quickfix-review/
   events/       the journal (tracked), with .gitattributes: *.jsonl merge=union
   snapshots/    copies of the commented files (tracked)
-  local/        everything else (locks, .refs, gc.stamp, temp files);
+  local/        everything else (locks, temp files);
                 its .gitignore is `*`, so it is never tracked
 ```
 

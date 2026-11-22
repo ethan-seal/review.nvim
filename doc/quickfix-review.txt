@@ -141,7 +141,7 @@ In a git repo the default storage directory is `.quickfix-review/` at the
 repo's toplevel: >
     .quickfix-review/events/      the journal (tracked)
     .quickfix-review/snapshots/   copies of commented files (tracked)
-    .quickfix-review/local/       locks, .refs, temp files
+    .quickfix-review/local/       locks, temp files
 <
 `local/.gitignore` is `*`, so `local/` ignores itself, and
 `events/.gitattributes` is `*.jsonl merge=union`. Both are created once

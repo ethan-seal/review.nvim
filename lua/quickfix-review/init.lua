@@ -407,8 +407,8 @@ function M.setup(opts)
   store.set_on_change(signs.refresh_all)
   store.set_on_refill(jump.on_refill)
   signs.refresh_all(store.all())
-  -- Unreferenced old snapshots are collected once a session, in the background
-  store.schedule_startup_gc()
+  -- Crashed writers' temp files are swept once a session, in the background
+  store.schedule_startup_sweep()
 
   -- The project follows the global cwd: after :cd, re-read the review from the
   -- new project's storage dir (the list view and signs refresh on change).

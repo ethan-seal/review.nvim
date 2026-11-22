@@ -110,13 +110,10 @@ assert.run_test('log_max_bytes is an alias of segment_max_bytes; log_retention_d
   restart({})
 end)
 
-assert.run_test('sealing: N+1 holds only its header, N.refs exists', function()
+assert.run_test('sealing: N+1 holds only its header', function()
   reset()
   local store = require('quickfix-review.store')
-  local snapshots = require('quickfix-review.snapshots')
-  local sha = snapshots.put({ 'line 1' })
-  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one',
-    anchor = { sha = sha, lnum = 1, end_lnum = 1 } }), 'added')
+  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added')
   local before = inodes()
   local seg1 = read_bytes(test_helper.segment_path(1))
   local ids = ids_of(store.all())
@@ -137,9 +134,6 @@ assert.run_test('sealing: N+1 holds only its header, N.refs exists', function()
   assert.equals(h2.op, 'header', 'a header')
   assert.equals(h2.journal_id, h1.journal_id, 'of the same journal')
   assert.equals(h2.seg, 2, 'numbered')
-  local refs_doc = vim.json.decode(read_bytes(events .. '/000001.refs'))
-  assert.equals(refs_doc.sha, vim.fn.sha256(s1), 'segment 1\'s refs carry its hash')
-  assert.truthy(vim.tbl_contains(refs_doc.refs, sha), 'segment 1\'s refs name its snapshot: ' .. vim.inspect(refs_doc))
 
   -- The next change lands in segment 2 (and seals it)
   assert.truthy(store2.add({ filename = abs, lnum = 3, kind = 'note', body = 'three' }), 'added')
@@ -222,93 +216,6 @@ assert.run_test('two Neovims appending while sealing lose and duplicate nothing'
   if not ok then error(err, 0) end
 end)
 
-assert.run_test('snapshot GC reads sealed segments\' .refs, not the segments, under the lock and keeps what any segment names', function()
-  reset()
-  local store = require('quickfix-review.store')
-  local snapshots = require('quickfix-review.snapshots')
-  local day_ago = os.time() - 25 * 3600
-  local snap_dir = storage_file .. '.snapshots'
-  local function path(sha) return snap_dir .. '/' .. sha end
-
-  local named = snapshots.put({ 'named' })
-  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'n',
-    anchor = { sha = named, lnum = 1, end_lnum = 1 } }), 'added')
-  assert.equals(store.remove(store.all()[1].id), 1, 'deleted: only segment 1 names it')
-  qf, store = restart({ segment_max_bytes = 1 })
-  add_at(2)
-  add_at(3)
-  assert.truthy(#segs() >= 3, 'sealed')
-  local old = snapshots.put({ 'old' })
-  for _, sha in ipairs({ named, old }) do uv.fs_utime(path(sha), day_ago, day_ago) end
-
-  local lock = require('quickfix-review.store.lock')
-  local original_lock, original_open = lock.with_lock, io.open
-  local in_lock, opened = false, {}
-  lock.with_lock = function(loc, fn)
-    return original_lock(loc, function(...)
-      in_lock = true
-      local res = vim.F.pack_len(pcall(fn, ...))
-      in_lock = false
-      if not res[1] then error(res[2], 0) end
-      return unpack(res, 2, res.n)
-    end)
-  end
-  io.open = function(file, ...)
-    if in_lock then table.insert(opened, vim.fn.fnamemodify(file, ':p')) end
-    return original_open(file, ...)
-  end
-  local ok, removed = pcall(store.gc_snapshots)
-  lock.with_lock, io.open = original_lock, original_open
-  assert.truthy(ok, 'gc ran: ' .. tostring(removed))
-  assert.equals(removed, 1, 'one snapshot collected')
-  assert.falsy(uv.fs_stat(path(old)), 'unreferenced old deleted')
-  assert.truthy(uv.fs_stat(path(named)), 'named by sealed segment 1: kept')
-  local under_lock = {}
-  for _, f in ipairs(opened) do under_lock[f] = true end
-  local list = segs()
-  assert.truthy(under_lock[vim.fn.fnamemodify(list[#list].path, ':p')], 'the active segment is read under the lock')
-  for i = 1, #list - 1 do
-    assert.falsy(under_lock[vim.fn.fnamemodify(list[i].path, ':p')], 'not read under the lock: ' .. list[i].path)
-  end
-end)
-
-assert.run_test('snapshot GC rebuilds missing .refs from their segments and keeps what they name', function()
-  reset()
-  local store = require('quickfix-review.store')
-  local snapshots = require('quickfix-review.snapshots')
-  local day_ago = os.time() - 25 * 3600
-  local snap_dir = storage_file .. '.snapshots'
-  local function path(sha) return snap_dir .. '/' .. sha end
-
-  local named = snapshots.put({ 'named in segment 1' })
-  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'n',
-    anchor = { sha = named, lnum = 1, end_lnum = 1 } }), 'added')
-  assert.equals(store.remove(store.all()[1].id), 1, 'deleted: only segment 1 names it')
-  qf, store = restart({ segment_max_bytes = 1 })
-  add_at(2)
-  add_at(3)
-  local list = segs()
-  assert.truthy(#list >= 3, 'sealed')
-  for _, f in ipairs(vim.fn.glob(events .. '/*.refs', true, true)) do os.remove(f) end
-  assert.length(vim.fn.glob(events .. '/*.refs', true, true), 0, 'every .refs deleted')
-  local old = snapshots.put({ 'old' })
-  for _, sha in ipairs({ named, old }) do uv.fs_utime(path(sha), day_ago, day_ago) end
-
-  assert.equals(store.gc_snapshots({ force = true }), 1, 'only the unreferenced one collected')
-  assert.falsy(uv.fs_stat(path(old)), 'unreferenced old deleted')
-  assert.truthy(uv.fs_stat(path(named)), 'named by sealed segment 1: kept')
-  for i = 1, #list - 1 do
-    local raw = read_bytes(require('quickfix-review.store.segment').refs_path(events, list[i].n))
-    assert.truthy(raw, 'rebuilt: .refs of segment ' .. list[i].n)
-    local doc = vim.json.decode(raw)
-    assert.equals(doc.sha, vim.fn.sha256(read_bytes(list[i].path)), 'the segment\'s hash')
-    assert.truthy(type(doc.refs) == 'table', 'a list')
-    if list[i].n == 1 then assert.truthy(vim.tbl_contains(doc.refs, named), 'segment 1\'s names the snapshot') end
-  end
-  assert.falsy(uv.fs_stat(require('quickfix-review.store.segment').refs_path(events, list[#list].n)),
-    'the active segment has no .refs')
-end)
-
 -- The comments shown after a restart, which replays every event
 local function full_replay()
   local store
@@ -328,65 +235,6 @@ local function write_bytes(path, data)
   fh:write(data)
   fh:close()
 end
-
-assert.run_test('snapshot GC rebuilds a .refs whose segment was replaced and keeps what the new bytes name', function()
-  reset()
-  local store = require('quickfix-review.store')
-  local snapshots = require('quickfix-review.snapshots')
-  local day_ago = os.time() - 25 * 3600
-  local snap_dir = storage_file .. '.snapshots'
-  local function path(sha) return snap_dir .. '/' .. sha end
-
-  local a = snapshots.put({ 'named in the old segment 1' })
-  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'n',
-    anchor = { sha = a, lnum = 1, end_lnum = 1 } }), 'added')
-  assert.equals(store.remove(store.all()[1].id), 1, 'deleted: only segment 1 names it')
-  qf, store = restart({ segment_max_bytes = 1 })
-  add_at(2)
-  assert.truthy(#segs() >= 2, 'sealed')
-  local refs_path = require('quickfix-review.store.segment').refs_path(events, 1)
-  assert.truthy(vim.tbl_contains(vim.json.decode(read_bytes(refs_path)).refs, a), 'the .refs names A')
-  local b = snapshots.put({ 'named in the new segment 1' })
-  local seg = test_helper.segment_path(1)
-  local before = read_bytes(seg)
-  local replaced = before:gsub(a, b)
-  assert.truthy(replaced ~= before and #replaced == #before, 'A\'s hash replaced by B\'s')
-  os.remove(seg)
-  write_bytes(seg, replaced)
-  for _, sha in ipairs({ a, b }) do uv.fs_utime(path(sha), day_ago, day_ago) end
-
-  store.gc_snapshots({ force = true })
-  assert.truthy(uv.fs_stat(path(b)), 'B, named by the new bytes: kept')
-  assert.falsy(uv.fs_stat(path(a)), 'A, named by no segment now: deleted')
-  local doc = vim.json.decode(read_bytes(refs_path))
-  assert.equals(doc.sha, vim.fn.sha256(replaced), 'the .refs is of the new bytes')
-  assert.truthy(vim.tbl_contains(doc.refs, b), 'and names B')
-  assert.falsy(vim.tbl_contains(doc.refs, a), 'not A')
-end)
-
-assert.run_test('snapshot GC rebuilds a .refs in the old list format', function()
-  reset()
-  local store = require('quickfix-review.store')
-  local snapshots = require('quickfix-review.snapshots')
-  local day_ago = os.time() - 25 * 3600
-  local snap_dir = storage_file .. '.snapshots'
-  local named = snapshots.put({ 'named' })
-  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'n',
-    anchor = { sha = named, lnum = 1, end_lnum = 1 } }), 'added')
-  assert.equals(store.remove(store.all()[1].id), 1, 'deleted: only segment 1 names it')
-  qf, store = restart({ segment_max_bytes = 1 })
-  add_at(2)
-  assert.truthy(#segs() >= 2, 'sealed')
-  local refs_path = require('quickfix-review.store.segment').refs_path(events, 1)
-  write_bytes(refs_path, vim.json.encode({ named }) .. '\n')
-  uv.fs_utime(snap_dir .. '/' .. named, day_ago, day_ago)
-  store.gc_snapshots({ force = true })
-  assert.truthy(uv.fs_stat(snap_dir .. '/' .. named), 'named by segment 1: kept')
-  local doc = vim.json.decode(read_bytes(refs_path))
-  assert.truthy(type(doc) == 'table' and not vim.islist(doc), 'now an object')
-  assert.equals(doc.sha, vim.fn.sha256(read_bytes(test_helper.segment_path(1))), 'with the segment\'s hash')
-  assert.truthy(vim.tbl_contains(doc.refs, named), 'and its refs')
-end)
 
 assert.run_test('a segment from a newer version is refused, not shown empty', function()
   local log = require('quickfix-review.log')
@@ -442,7 +290,7 @@ assert.run_test('a new segment that cannot be read is an error, not another jour
   os.remove(seg2)
 end)
 
--- test_helper.rewrite_before, on scratch files and segment.read_fd
+-- test_helper.rewrite_before, on scratch files and file.read
 local function scratch(bytes)
   local path = vim.fn.tempname()
   local fh = io.open(path, 'wb')
@@ -452,20 +300,27 @@ local function scratch(bytes)
   return path
 end
 
+-- The bytes file.read gives for `path`, and the stat
+local function read_data(file, path)
+  local snap, err = file.read(path)
+  if not snap then error(err, 0) end
+  return snap.data, snap.stat
+end
+
 assert.run_test('rewrite_before fires on the nth call', function()
-  local segment = require('quickfix-review.store.segment')
+  local file = require('quickfix-review.file')
   local path = scratch('old bytes\n')
   local ino = uv.fs_stat(path).ino
-  local h = test_helper.rewrite_before(segment, 'read_fd', path, path, 'new bytes, longer\n', 2)
+  local h = test_helper.rewrite_before(file, 'read', path, path, 'new bytes, longer\n', 2)
   local ok, err = pcall(function()
-    assert.equals((segment.read_fd(path)), 'old bytes\n', '1st call reads the old bytes')
+    assert.equals((read_data(file, path)), 'old bytes\n', '1st call reads the old bytes')
     assert.falsy(h.fired, 'not fired after the 1st call')
-    local data, st = segment.read_fd(path)
+    local data, st = read_data(file, path)
     assert.equals(data, 'new bytes, longer\n', '2nd call reads the new bytes')
     assert.truthy(st, 'the stat is returned too')
     assert.truthy(h.fired, 'fired after the 2nd call')
     assert.equals(uv.fs_stat(path).ino, ino, 'the inode number is unchanged')
-    assert.equals((segment.read_fd(path)), 'new bytes, longer\n', 'later calls do not rewrite')
+    assert.equals((read_data(file, path)), 'new bytes, longer\n', 'later calls do not rewrite')
   end)
   h.restore()
   os.remove(path)
@@ -473,17 +328,17 @@ assert.run_test('rewrite_before fires on the nth call', function()
 end)
 
 assert.run_test('rewrite_before ignores other paths and restores', function()
-  local segment = require('quickfix-review.store.segment')
-  local original = segment.read_fd
+  local file_mod = require('quickfix-review.file')
+  local original = file_mod.read
   local on = scratch('on\n')
   local file = scratch('file old\n')
   local other = scratch('other\n')
-  local h = test_helper.rewrite_before(segment, 'read_fd', on, file, 'file new\n')
+  local h = test_helper.rewrite_before(file_mod, 'read', on, file, 'file new\n')
   local ok, err = pcall(function()
-    assert.equals((segment.read_fd(other)), 'other\n', 'another file reads unchanged')
-    assert.equals((segment.read_fd(file)), 'file old\n', 'a call on file itself does not fire')
+    assert.equals((read_data(file_mod, other)), 'other\n', 'another file reads unchanged')
+    assert.equals((read_data(file_mod, file)), 'file old\n', 'a call on file itself does not fire')
     assert.falsy(h.fired, 'not fired by other paths')
-    assert.equals((segment.read_fd(on)), 'on\n', 'the call on on reads on')
+    assert.equals((read_data(file_mod, on)), 'on\n', 'the call on on reads on')
     assert.truthy(h.fired, 'fired by the call on on')
     assert.equals(read_bytes(file), 'file new\n', 'file is rewritten')
   end)
@@ -491,14 +346,14 @@ assert.run_test('rewrite_before ignores other paths and restores', function()
   h.restore()
   for _, p in ipairs({ on, file, other }) do os.remove(p) end
   if not ok then error(err, 0) end
-  assert.equals(segment.read_fd, original, 'restore() puts the original back')
+  assert.equals(file_mod.read, original, 'restore() puts the original back')
 end)
 
 assert.run_test('rewrite_before shrinks a file', function()
-  local segment = require('quickfix-review.store.segment')
+  local file = require('quickfix-review.file')
   local path = scratch('a much longer original content\n')
-  local h = test_helper.rewrite_before(segment, 'read_fd', path, path, 'short\n')
-  local ok, data = pcall(segment.read_fd, path)
+  local h = test_helper.rewrite_before(file, 'read', path, path, 'short\n')
+  local ok, data = pcall(read_data, file, path)
   h.restore()
   os.remove(path)
   if not ok then error(data, 0) end
@@ -506,11 +361,11 @@ assert.run_test('rewrite_before shrinks a file', function()
 end)
 
 assert.run_test('rewrite_before on a missing file raises and creates nothing', function()
-  local segment = require('quickfix-review.store.segment')
+  local file_mod = require('quickfix-review.file')
   local on = scratch('on\n')
   local file = vim.fn.tempname()
-  local h = test_helper.rewrite_before(segment, 'read_fd', on, file, 'bytes\n')
-  local ok, err = pcall(segment.read_fd, on)
+  local h = test_helper.rewrite_before(file_mod, 'read', on, file, 'bytes\n')
+  local ok, err = pcall(read_data, file_mod, on)
   h.restore()
   os.remove(on)
   assert.falsy(ok, 'the call raises')
@@ -518,18 +373,6 @@ assert.run_test('rewrite_before on a missing file raises and creates nothing', f
     'names the file: ' .. tostring(err))
   assert.falsy(uv.fs_stat(file), 'file still does not exist')
 end)
-
--- Count the calls of mod[name] whose first argument is `on`; returns a
--- counter table ({ n }) and a restore function
-local function count_calls(mod, name, on)
-  local original = mod[name]
-  local counter = { n = 0 }
-  mod[name] = function(p, ...)
-    if p == on then counter.n = counter.n + 1 end
-    return original(p, ...)
-  end
-  return counter, function() mod[name] = original end
-end
 
 -- Rewrite `path` in place (same inode) with `bytes`
 local function rewrite_in_place(path, bytes)
@@ -539,41 +382,6 @@ local function rewrite_in_place(path, bytes)
   assert.equals(uv.fs_write(fd, bytes, 0), #bytes, 'written')
   uv.fs_close(fd)
 end
-
-assert.run_test('an observer reuses a hash only while the segment is the same file', function()
-  reset()
-  local store = require('quickfix-review.store')
-  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
-  qf, store = restart({ segment_max_bytes = 1 })
-  assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = 'two' }), 'added, sealing')
-  assert.truthy(#segs() >= 2, 'segment 1 sealed')
-  local file = require('quickfix-review.file')
-  local segment = require('quickfix-review.store.segment')
-  local path = test_helper.segment_path(1)
-  local counter, restore = count_calls(file, 'read', path)
-  local ok, err = pcall(function()
-    local observe = segment.observer(events)
-    local a = observe(1)
-    local b = observe(1)
-    assert.equals(counter.n, 1, 'read once for two observes')
-    assert.equals(b.sha, a.sha, 'the same sha')
-    assert.equals(a.sha, vim.fn.sha256(read_bytes(path)), 'of the segment')
-    assert.equals(a.id, file.stat_id(path), 'its id is the file\'s')
-    local before = read_bytes(path)
-    local swapped = before:gsub('"body":"one"', '"body":"uno"')
-    assert.truthy(swapped ~= before and #swapped == #before, 'the same size, other bytes')
-    local ino = uv.fs_stat(path).ino
-    rewrite_in_place(path, swapped)
-    assert.equals(uv.fs_stat(path).ino, ino, 'the same inode')
-    assert.truthy(file.stat_id(path) ~= a.id, 'precondition: the stat identity changed')
-    local c = observe(1)
-    assert.equals(counter.n, 2, 'read again once rewritten')
-    assert.equals(c.sha, vim.fn.sha256(swapped), 'the new sha')
-    assert.equals(c.id, file.stat_id(path), 'under the new id')
-  end)
-  restore()
-  if not ok then error(err, 0) end
-end)
 
 -- Start-up: what a load, and the replays of migrate and adopt, get from the
 -- journal

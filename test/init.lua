@@ -28,9 +28,9 @@ for name in pairs(package.loaded) do
   if name:match('^quickfix%-review') then package.loaded[name] = nil end
 end
 
--- The 5s startup snapshot GC must never fire mid-suite (tests backdate
--- snapshots); store.gc_snapshots is called directly instead
-vim.g._quickfix_review_no_startup_gc = true
+-- The 5s startup temp-file sweep must never fire mid-suite (tests plant
+-- temp files); store.sweep_tmp is called directly instead
+vim.g._quickfix_review_no_startup_sweep = true
 
 -- Source plugin/ as Neovim's startup would have, had this checkout been on
 -- the runtimepath then (--clean, and the rtp is only prepended above), so the

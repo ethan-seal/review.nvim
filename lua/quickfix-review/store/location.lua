@@ -20,18 +20,17 @@ local uv = vim.uv or vim.loop
 --
 -- By default a git toplevel's review is in the repo, at
 -- <root>/.quickfix-review/ (in_repo): `events/` and `snapshots/` are
--- tracked, everything else (locks, `.refs`, gc.stamp, temp
--- files) is under `local/`, which ignores itself (local/.gitignore is `*`);
+-- tracked, everything else (locks, temp files) is under `local/`, which
+-- ignores itself (local/.gitignore is `*`);
 -- events/.gitattributes merges segments with git's union driver. No temp
 -- file is ever written into events/ or snapshots/ there: they go to
 -- local/tmp (loc.tmp, see ensure_tmp), so a crash leaves nothing for
 -- `git add -A` to pick up. Outside a git repo the review is in
 -- stdpath('data') (stdpath_dir), laid out flat as before.
 --
--- Every location has: dir, lock, flock, events,
--- snapshots, refs (where the `.refs` sidecars go: events/
--- except in the repo), gc_stamp, and tmp (nil except in the repo: each
--- writer then puts its temp file where it always has).
+-- Every location has: dir, lock, flock, events, snapshots, and tmp (nil
+-- except in the repo: each writer then puts its temp file where it always
+-- has).
 --
 -- With the explicit (deprecated, global) storage_file, the same files sit
 -- next to that file, named after it (<file>.events,
@@ -94,8 +93,7 @@ function M.stdpath_location(dir)
   return {
     dir = dir,
     lock = dir .. '/lock', flock = dir .. '/journal.lock',
-    events = events, snapshots = snapshots,
-    refs = events, gc_stamp = snapshots .. '/gc.stamp', tmp = nil,
+    events = events, snapshots = snapshots, tmp = nil,
   }
 end
 
@@ -105,8 +103,7 @@ function M.repo_location(dir)
   return {
     dir = dir, in_repo = true,
     lock = l .. '/lock', flock = l .. '/journal.lock',
-    events = dir .. '/events', snapshots = dir .. '/snapshots',
-    refs = l .. '/refs', gc_stamp = l .. '/gc.stamp', tmp = l .. '/tmp',
+    events = dir .. '/events', snapshots = dir .. '/snapshots', tmp = l .. '/tmp',
   }
 end
 
@@ -176,8 +173,7 @@ function M.resolve()
       lock = explicit .. '.lock',
       flock = explicit .. '.journal.lock',
       events = explicit .. '.events',
-      snapshots = explicit .. '.snapshots',
-      refs = explicit .. '.events', gc_stamp = explicit .. '.snapshots/gc.stamp', tmp = nil,
+      snapshots = explicit .. '.snapshots', tmp = nil,
     }
   end
   local cwd = vim.fn.getcwd(-1, -1)

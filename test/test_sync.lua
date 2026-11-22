@@ -260,7 +260,6 @@ assert.run_test('sealing by another Neovim leaves comments, signs and trash as t
   other(seal .. string.format('assert(store.edit(%q, "Test comment") == "edited")', before[1]))
   assert.truthy(vim.uv.fs_stat(test_helper.segment_path(3)) ~= nil, 'sealed twice')
   assert.equals(vim.uv.fs_stat(log_file).ino, ino, 'segment 1 is the same file')
-  assert.truthy(vim.uv.fs_stat(test_helper.events_path() .. '/000002.refs') ~= nil, 'sealed with its refs')
 
   local _, notified = capture(function() vim.api.nvim_exec_autocmds('CursorHold', {}) end)
   local errors = vim.tbl_filter(function(n) return n.level == vim.log.levels.ERROR end, notified)
@@ -416,31 +415,6 @@ assert.run_test('an anchor update from another Neovim clears the outdated state 
   vim.cmd('bwipeout! ' .. scratch)
   reset()
   if not ok then error(err, 0) end
-end)
-
-assert.run_test('a snapshot another Neovim wrote, before its event is appended, survives GC here', function()
-  reset()
-  local store = require('quickfix-review.store')
-  local snapshots = require('quickfix-review.snapshots')
-  other_add(1) -- the review's log exists
-  local lines = { 'written by the other one', 'no event yet' }
-  other(string.format('assert(require("quickfix-review.snapshots").put(%s))', vim.inspect(lines)))
-  local path = store.snapshots_dir() .. '/' .. snapshots.hash(lines)
-  assert.truthy(vim.uv.fs_stat(path), 'written')
-  store.gc_snapshots({ force = true })
-  assert.truthy(vim.uv.fs_stat(path), 'fresh: kept')
-
-  -- An old one the other Neovim puts again (about to reference it) is touched
-  local day_ago = os.time() - 25 * 3600
-  vim.uv.fs_utime(path, day_ago, day_ago)
-  other(string.format('assert(require("quickfix-review.snapshots").put(%s))', vim.inspect(lines)))
-  store.gc_snapshots({ force = true })
-  assert.truthy(vim.uv.fs_stat(path), 'touched by the put: kept')
-
-  -- Untouched, it goes
-  vim.uv.fs_utime(path, day_ago, day_ago)
-  assert.equals(store.gc_snapshots({ force = true }), 1, 'collected once old')
-  assert.falsy(vim.uv.fs_stat(path), 'deleted')
 end)
 
 assert.run_test('two BufEnters 50 ms apart read the journal once; FocusGained still reads', function()

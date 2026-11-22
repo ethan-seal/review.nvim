@@ -303,7 +303,7 @@ assert.run_test('inspect refuses a segment it cannot read with the read\'s error
 end)
 
 assert.run_test('a short read loses nothing', function()
-  local segment = require('quickfix-review.store.segment')
+  local file = require('quickfix-review.file')
   local path = fresh()
   local bytes = HEADER .. line('a') .. line('b') .. line('c')
   write_bytes(path, bytes)
@@ -315,13 +315,13 @@ assert.run_test('a short read loses nothing', function()
   assert.equals(result.offset, #bytes, 'offset at the end')
   assert.equals(result.ino, vim.uv.fs_stat(path).ino, "the file's inode")
 
-  local data, st
-  with_uv('fs_read', half_once(), function() data, st = segment.read_fd(path) end)
-  assert.equals(data, bytes, 'read_fd gives every byte')
-  assert.equals(st.size, #bytes, 'with the stat')
-  with_uv('fs_read', half_once(), function() data = segment.read_fd(path, #HEADER) end)
-  assert.equals(data, HEADER, 'and every byte of a prefix')
-  assert.equals(segment.read_fd(path, #bytes + 100), bytes, 'a file shorter than upto gives all it has')
+  local snap
+  with_uv('fs_read', half_once(), function() snap = file.read(path) end)
+  assert.equals(snap.data, bytes, 'file.read gives every byte')
+  assert.equals(snap.stat.size, #bytes, 'with the stat')
+  with_uv('fs_read', half_once(), function() snap = file.read(path, 0, #HEADER) end)
+  assert.equals(snap.data, HEADER, 'and every byte of a prefix')
+  assert.equals(file.read(path, 0, #bytes + 100).data, bytes, 'a file shorter than upto gives all it has')
   os.remove(path)
 end)
 

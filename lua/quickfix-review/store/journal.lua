@@ -250,8 +250,8 @@ local function option(name)
   return config.defaults[name]
 end
 
--- Seal the active segment if it has grown past segment_max_bytes: write
--- its .refs, create the next segment (its header only) and move to it.
+-- Seal the active segment if it has grown past segment_max_bytes: create
+-- the next segment (its header only) and move to it.
 -- Call with the lock held, right after a sync.
 -- A failure is only warned about: every event is already in the journal.
 -- Returns: true if a new segment was started
@@ -267,8 +267,6 @@ function M.seal_if_due(loc)
     vim.notify('quickfix-review: could not seal ' .. path .. ': ' .. tostring(e), vim.log.levels.WARN)
     return false
   end
-  local ok, err = segment.write_refs(loc.events, loc.refs, n, mode)
-  if not ok then return warn(err) end
   -- The sync below hashes segment n as it moves on (store/reader.lua)
   local tmp_dir, terr = location.ensure_tmp(loc)
   if terr then return warn(terr) end

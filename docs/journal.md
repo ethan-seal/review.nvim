@@ -2,7 +2,7 @@
 
 This doc carries the argument for the storage redesign. The edits are in the
 beans that link here: flock locking, the segmented journal
-and the `comments.json` migration, reducer indexes, and snapshot refs/GC. Line references are as
+and the `comments.json` migration, and reducer indexes. Line references are as
 of the store split (quickfix-review-nvim-b8r8).
 
 ## Goals
@@ -12,9 +12,8 @@ of the store split (quickfix-review-nvim-b8r8).
    history of every comment.
 2. **Sync cost does not grow with history.** A sync reads only the tail
    since the last one; a load replays every event.
-3. **Derived data is disposable.** Refs sidecars and in-memory
-   indexes can be deleted at any time. The next load rebuilds them from the
-   events. They are never the source of truth, so a corrupt or stale one can
+3. **Derived data is disposable.** In-memory indexes are rebuilt from the
+   events on every load. They are never the source of truth, so they can
    only cost time, never data.
 4. **No liveness heuristics in locking.** A lock is released when its holder
    exits, however it exits.
@@ -36,7 +35,6 @@ stdpath('data') dir, a `storage_dir` option's dir or next to `storage_file`):
 ```
 events/
   000001.jsonl          sealed segment
-  000001.refs           snapshot hashes referenced by 000001 (derived)
   000002.jsonl          active segment: the only file appended to
 snapshots/                    unchanged, content-addressed
 journal.lock                  empty file, locked with flock
@@ -54,8 +52,6 @@ snapshots/                    tracked
 local/                        untracked
   .gitignore                  `*`: local/ ignores itself
   journal.lock, lock
-  refs/000001.refs            the `.refs` sidecars
-  gc.stamp
   tmp/                        every temp file (seal, snapshot, adopt staging)
 ```
 
@@ -71,7 +67,7 @@ also merges the add/add of the two `00000N+1.jsonl` files, keeping both
 sides' lines. Their headers name the same journal and segment, so the merged
 file holds one header, or two when they differ in key order; a header line
 after the first is ignored on replay. Sealed segment N changes on such a
-merge, and its `.refs` is rejected by its content hash and rebuilt. A
+merge. A
 running Neovim compares each sealed segment's stat identity
 (device, inode, size, mtime and ctime, as of the read it checked) on every
 sync, and loads the review again when one changed.
@@ -114,15 +110,9 @@ Segment names are zero-padded, so sorting by name sorts by position.
   and releases. Readers do not lock. They tolerate a partial last line, as
   today.
 - **Sealing** happens when the active segment passes `segment_max_bytes`
-  (default 4 MiB). This replaces `log_max_bytes`. Under the lock, in order:
-  1. Write `N.refs`: `{"sha": <sha256 of segment N>, "refs": [...]}`, the
-     hashes referenced by segment N and the hash of the bytes they were
-     read from, written with an atomic rename.
-  2. Create `N+1.jsonl` with O_EXCL, containing only its header, then fsync
-     it and the directory.
-
-  A crash after step 1 leaves an extra refs file, which is harmless. Sealing
-  never renames or links an event file.
+  (default 4 MiB). This replaces `log_max_bytes`. Under the lock, create
+  `N+1.jsonl` with O_EXCL, containing only its header, then fsync it and the
+  directory. Sealing never renames or links an event file.
 - **Writers stay out of sealed segments.** Sealing and appending both hold
   the lock, and a writer always appends to the highest-numbered segment. So
   nothing is written to a sealed segment.
@@ -167,8 +157,8 @@ Neovim on this machine (it returned 0 on 2026-09-29) and needs no library
 beyond libc.
 
 - **Taking the lock.** Retry the non-blocking call with a short sleep, up to
-  the current 1 s budget. Hold it only for appends, sealing
-  and GC, never while rendering. x5ft already moved rendering out.
+  the current 1 s budget. Hold it only for appends and sealing, never while
+  rendering. x5ft already moved rendering out.
 - **Release is automatic.** The kernel releases the lock when the process
   exits or crashes. The mkdir lock taken inside it (below) still relies on
   its pid file, `stale()` and `STALE_SECONDS`.
@@ -221,27 +211,23 @@ records are replaced rather than changed in place.
 ## Snapshots
 
 Every event is kept, so every snapshot an event references must be kept
-too, or history can't show its code. GC therefore only removes orphans:
-snapshots that were written but whose event never landed (a crash between
-`snapshots.put` and the append).
+too, or history can't show its code. Snapshots are never deleted.
 
-- **Live set.** The union of every sealed segment's `.refs` and the hashes
-  in the whole active segment. A
-  `.refs` whose `sha` is not the segment's current hash (the segment was
-  replaced), or in the old bare-list format, is treated as missing. A
-  sealed segment with no `.refs` (crash) is rebuilt
-  under the lock from a 64-hex scan of its bytes (`segment.refs_of`, the same
-  scan as at seal time), and the `.refs` file is written then.
-- **Removal rule.** Delete a snapshot only if it is not in the live set and
-  older than 24 h. The 24 h grace covers a put whose event is still being
-  written.
-- **When GC runs.** At most once a day per review, gated by the mtime of a
-  `gc.stamp` file, under the lock. It no longer runs at every Neovim start.
-- **What is still scanned.** The regex scan over all segments is gone. The
-  whole active segment is still scanned.
-- **When GC stops.** GC deletes nothing when it finds no segments
-  (events/ missing, or its listing failed), or when a file it needs
-  can't be read or has a header this version doesn't read.
+- **Write order.** `snapshots.put` writes the snapshot (temp file, fsync,
+  rename, directory fsync) before the event naming it is appended. An event
+  never names a missing snapshot: when the put fails, the event carries no
+  sha, or the change is not made.
+- **Orphans stay.** A crash or failed append between the put and the append
+  leaves a snapshot no event names. It is kept: it only follows a failure,
+  and costs one file's size (tens of KB). Snapshots are content-addressed, so
+  deleting one would need proof that no event, and no other Neovim about to
+  append, names it; that proof was a garbage collector with per-segment
+  `.refs` sidecars, a daily stamp and a grace period, removed as not worth
+  its cost.
+- **Leftovers of the GC.** `.refs` files (in `events/`, or `local/refs/` in
+  the repo) and `gc.stamp` written by older versions are never read, written
+  or deleted by this version, and may be deleted by hand; an older version
+  beside it still writes them and collects orphans.
 
 ## Migration
 
@@ -274,8 +260,7 @@ snapshots that were written but whose event never landed (a crash between
   one, every `events/NNNNNN.jsonl` is copied (read and write, fsync'ed,
   never `link`: the active segment is appended to) into
   `events.adopt-<pid>/`, which is renamed to `events/`. Then `snapshots/`
-  is copied, while `.refs` are skipped (derived and
-  rebuilt). It refuses when the current dir already holds a segment (no
+  is copied. It refuses when the current dir already holds a segment (no
   merge semantics), when the old dir
   has no journal, and outside the per-project dir. Records logged with
   absolute names keep naming the old location: they are not remapped.
@@ -313,8 +298,8 @@ Corrections to the plan above, and where the code differs from it.
   unsaved`; they use `switch`, `load`,
   `read_tail`, `create`, `append` and the state views.
 - **No save command.** Every change is in the journal as it is made.
-- **Code layout.** Segment files (listing, paths, `.refs`, `create`, durable
-  writes) are in `store/segment.lua`.
+- **Code layout.** Segment files (listing, paths, `create`) are in
+  `store/segment.lua`.
 - **The tail read checks the inode** of the active segment: a segment
   replaced by another file (e.g. the journal deleted and started again by
   another Neovim) makes the journal reload from the start.
@@ -327,6 +312,9 @@ Corrections to the plan above, and where the code differs from it.
   `checkpoint_keep` are ignored with a warning. Old `checkpoints/` dirs are
   never read, written or deleted by this version, and may be deleted by
   hand; an older version beside it still writes and prunes them.
+- **No snapshot GC.** Orphan snapshots are kept (see Snapshots). The temp
+  files crashed writers leave are still swept, once a session
+  (`store/maintenance.lua`).
 - **Tests.** Tests of in-place log rewrites are replaced by "a journal
   replaced by another one is loaded from the start": segments are never
   rewritten in place. `test_sealing.lua` covers sealing.

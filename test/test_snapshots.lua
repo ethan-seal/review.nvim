@@ -61,14 +61,11 @@ assert.run_test('put/get round-trip in <storage_dir>/snapshots', function()
   same_lines(snapshots.get(sha), lines, 'read back from cache')
 end)
 
-assert.run_test('identical content is stored once and its mtime touched', function()
+assert.run_test('identical content is stored once', function()
   use_dir()
   local sha = snapshots.put({ 'a', 'b' })
-  local path = store.snapshots_dir() .. '/' .. sha
-  vim.uv.fs_utime(path, 1000, 1000)
   assert.equals(snapshots.put({ 'a', 'b' }), sha, 'same sha')
   assert.length(entries(store.snapshots_dir()), 1, 'one file')
-  assert.truthy(vim.uv.fs_stat(path).mtime.sec > 1000, 'mtime touched')
 end)
 
 assert.run_test('CRLF and a missing final newline hash like LF content', function()
@@ -224,171 +221,35 @@ assert.run_test('canonical is idempotent on what get returns', function()
   assert.equals(snapshots.canonical(got), snapshots.canonical({ 'x\r\r' }), 'old CR CR snapshot')
 end)
 
--- GC: snapshots unreferenced by the review's logs and untouched for a day
-local DAY_AGO = os.time() - 25 * 3600
-
-local function backdate(sha)
-  vim.uv.fs_utime(store.snapshots_dir() .. '/' .. sha, DAY_AGO, DAY_AGO)
-end
-
-local function exists(sha)
-  return vim.uv.fs_stat(store.snapshots_dir() .. '/' .. sha) ~= nil
-end
-
--- A comment anchored to a new snapshot of `lines`; returns its id and sha
-local function anchored(lines, body)
-  local sha = snapshots.put(lines)
-  assert.truthy(sha, "snapshot written")
-  assert.truthy(store.add({
-    filename = vim.fn.tempname(), lnum = 1, kind = 'note', body = body or 'x',
-    anchor = { sha = sha, lnum = 1, end_lnum = 1 },
-  }), 'added')
-  local id
-  for _, c in ipairs(store.all()) do
-    if c.anchor and c.anchor.sha == sha then id = c.id end
-  end
-  return id, sha
-end
-
-assert.run_test('gc: unreferenced old deleted; fresh, live and trash kept', function()
-  use_dir()
-  local _, live = anchored({ 'live' })
-  local trashed_id, trashed = anchored({ 'trashed' })
-  assert.equals(store.remove(trashed_id), 1, 'moved to the trash')
-  local old = snapshots.put({ 'old' })
-  local fresh = snapshots.put({ 'fresh' })
-  local tmp = store.snapshots_dir() .. '/' .. old .. '.tmp.' .. vim.uv.os_getpid()
-  write_bytes(tmp, 'x')
-  vim.uv.fs_utime(tmp, DAY_AGO, DAY_AGO)
-  for _, sha in ipairs({ live, trashed, old }) do backdate(sha) end
-
-  assert.equals(store.gc_snapshots(), 1, 'one deleted')
-  assert.falsy(exists(old), 'unreferenced old snapshot deleted')
-  assert.truthy(exists(fresh), 'unreferenced fresh snapshot kept')
-  assert.truthy(exists(live), 'a live comment\'s kept')
-  assert.truthy(exists(trashed), 'a trash entry\'s kept')
-  assert.truthy(vim.uv.fs_stat(tmp), 'a non-sha file kept')
-end)
-
-assert.run_test('gc: a sha in a torn log line still counts; a newer log stops it', function()
-  use_dir()
-  anchored({ 'something' })
-  local torn = snapshots.put({ 'torn' })
-  local old = snapshots.put({ 'old' })
-  backdate(torn)
-  backdate(old)
-  local fh = io.open(store.events_dir() .. '/000001.jsonl', 'ab')
-  fh:write('{"op":"add","comment":{"anchor":{"sha":"' .. torn:upper() .. '"')
-  fh:close()
-  assert.equals(store.gc_snapshots(), 1, 'one deleted')
-  assert.truthy(exists(torn), 'named only by a torn line: kept')
-  assert.falsy(exists(old), 'the unreferenced one deleted')
-
-  use_dir()
-  local sha = snapshots.put({ 'future' })
-  backdate(sha)
-  vim.fn.mkdir(store.events_dir(), 'p')
-  write_bytes(store.events_dir() .. '/000001.jsonl', '{"op":"header","v":99,"journal_id":"abc","seg":1}\n')
-  assert.equals(store.gc_snapshots(), 0, 'nothing deleted')
-  assert.truthy(exists(sha), 'kept')
-
-  use_dir()
-  assert.equals(store.gc_snapshots(), 0, 'no snapshots dir: nothing to do')
-end)
-
-
-assert.run_test('gc: an unreferenced snapshot 25 h old is deleted, 1 h old kept', function()
-  use_dir()
-  anchored({ 'something' })
-  local aged = snapshots.put({ 'aged' })
-  local recent = snapshots.put({ 'recent' })
-  backdate(aged)
-  local hour_ago = os.time() - 3600
-  vim.uv.fs_utime(store.snapshots_dir() .. '/' .. recent, hour_ago, hour_ago)
-  assert.equals(store.gc_snapshots(), 1, 'one deleted')
-  assert.falsy(exists(aged), '25 h old: deleted')
-  assert.truthy(exists(recent), '1 h old: kept')
-end)
-
-assert.run_test('gc: runs at most once a day, gated by gc.stamp', function()
-  use_dir()
-  anchored({ 'something' })
-  local first = snapshots.put({ 'first' })
-  backdate(first)
-  assert.equals(store.gc_snapshots(), 1, 'the first run collects')
-  assert.falsy(exists(first), 'deleted')
-  local stamp = store.snapshots_dir() .. '/gc.stamp'
-  assert.truthy(vim.uv.fs_stat(stamp), 'gc.stamp written')
-  local second = snapshots.put({ 'second' })
-  backdate(second)
-  assert.equals(store.gc_snapshots(), 0, 'within a day: a no-op')
-  assert.truthy(exists(second), 'kept meanwhile')
-  vim.uv.fs_utime(stamp, DAY_AGO, DAY_AGO)
-  assert.equals(store.gc_snapshots(), 1, 'a day later: collects again')
-  assert.falsy(exists(second), 'deleted')
-  assert.truthy(os.time() - vim.uv.fs_stat(stamp).mtime.sec < 3600, 'gc.stamp touched')
-end)
-
-assert.run_test('gc: stale tmp files of dead pids are swept; live-pid and recent ones kept', function()
+assert.run_test('sweep: stale tmp files of dead pids are removed; live-pid and recent ones kept', function()
   local dir = use_dir()
-  anchored({ 'x' })
+  assert.truthy(store.add({ filename = vim.fn.tempname(), lnum = 1, kind = 'note', body = 'x' }), 'added')
+  vim.fn.mkdir(store.snapshots_dir(), 'p')
   local log = require('quickfix-review.log')
   local dead = 4194303
   while log.pid_alive(dead) and dead > 1 do dead = dead - 1 end
   assert.falsy(log.pid_alive(dead), 'found a dead pid')
+  local day_ago = os.time() - 25 * 3600
   local half_hour_ago = os.time() - 1800
   local function plant(path, t)
     write_bytes(path, 'x')
     vim.uv.fs_utime(path, t, t)
     return path
   end
-  local snap_dead = plant(store.snapshots_dir() .. '/' .. ('a'):rep(64) .. '.tmp.' .. dead, DAY_AGO)
-  local refs_dead = plant(store.events_dir() .. '/000001.refs.tmp.' .. dead, DAY_AGO)
-  local create_dead = plant(store.events_dir() .. '.tmp.' .. dead, DAY_AGO)
-  local snap_live = plant(store.snapshots_dir() .. '/' .. ('b'):rep(64) .. '.tmp.' .. vim.uv.os_getpid(), DAY_AGO)
+  local snap_dead = plant(store.snapshots_dir() .. '/' .. ('a'):rep(64) .. '.tmp.' .. dead, day_ago)
+  local refs_dead = plant(store.events_dir() .. '/000001.refs.tmp.' .. dead, day_ago)
+  local create_dead = plant(store.events_dir() .. '.tmp.' .. dead, day_ago)
+  local snap_live = plant(store.snapshots_dir() .. '/' .. ('b'):rep(64) .. '.tmp.' .. vim.uv.os_getpid(), day_ago)
   local refs_recent = plant(store.events_dir() .. '/000002.refs.tmp.' .. dead, half_hour_ago)
-  local foreign = plant(dir .. '/foreign.tmp.' .. dead, DAY_AGO)
+  local foreign = plant(dir .. '/foreign.tmp.' .. dead, day_ago)
 
-  assert.equals(store.gc_snapshots({ force = true }), 0, 'tmp files are not counted')
+  store.sweep_tmp()
   assert.falsy(vim.uv.fs_stat(snap_dead), 'dead pid in snapshots/: removed')
   assert.falsy(vim.uv.fs_stat(refs_dead), 'dead pid in events/: removed')
   assert.falsy(vim.uv.fs_stat(create_dead), 'dead pid segment temp beside events/: removed')
   assert.truthy(vim.uv.fs_stat(snap_live), 'this process\'s pid: kept')
   assert.truthy(vim.uv.fs_stat(refs_recent), 'under an hour old: kept')
   assert.truthy(vim.uv.fs_stat(foreign), 'a name the plugin does not write in the review dir: kept')
-end)
-
-assert.run_test('gc: no segments (events/ unlisted) collects nothing', function()
-  use_dir()
-  local _, live = anchored({ 'live' })
-  local orphan = snapshots.put({ 'orphan' })
-  backdate(live)
-  backdate(orphan)
-  local events = store.events_dir()
-  local aside = events .. '.aside'
-  assert.truthy(os.rename(events, aside), 'events/ moved aside')
-  local stamp = store.snapshots_dir() .. '/gc.stamp'
-  assert.falsy(vim.uv.fs_stat(stamp), 'no gc.stamp yet')
-  assert.equals(store.gc_snapshots({ force = true }), 0, 'nothing deleted')
-  assert.truthy(exists(live), 'the referenced one kept')
-  assert.truthy(exists(orphan), 'the orphan kept too')
-  assert.falsy(vim.uv.fs_stat(stamp), 'gc.stamp not written')
-  os.rename(aside, events)
-end)
-
-assert.run_test('gc: leftover checkpoint files: snapshots named before and after the newest one are kept', function()
-  local dir = use_dir()
-  local _, before = anchored({ 'named before the checkpoint' })
-  test_helper.plant_checkpoints(dir .. '/checkpoints', store.events_dir())
-  local _, after = anchored({ 'named after the checkpoint' })
-  local orphan = snapshots.put({ 'orphan' })
-  backdate(before)
-  backdate(after)
-  backdate(orphan)
-  assert.equals(store.gc_snapshots({ force = true }), 1, 'only the orphan deleted')
-  assert.truthy(exists(before), 'named before the checkpoint\'s position: kept')
-  assert.truthy(exists(after), 'named after it: kept')
-  assert.falsy(exists(orphan), 'the orphan deleted')
 end)
 
 config.options.storage_file = original_file
