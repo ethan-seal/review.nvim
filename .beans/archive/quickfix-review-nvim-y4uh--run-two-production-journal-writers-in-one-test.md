@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-y4uh
 title: Run two production journal writers in one test
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-18T17:40:07Z
-updated_at: 2026-11-22T01:32:34Z
+updated_at: 2026-11-22T16:45:19Z
 parent: quickfix-review-nvim-lmmg
 blocked_by:
     - quickfix-review-nvim-wpiv
