@@ -301,18 +301,39 @@ function M._set_retry_ns(ns)
   end
 end
 
--- Run `git rev-parse --show-toplevel` in `dir`. After a transient failure
--- git is not spawned there again until the retry window has passed (a
--- missing or always-slow git would otherwise cost a spawn, or a 1 s
--- timeout, on every call).
--- Returns: root (or false), transient (true when git gave no definitive answer)
-local function rev_parse_toplevel(dir)
-  local after = retry_after[dir]
-  if after and uv.hrtime() < after then return false, true end
+-- Why a finished (or failed) git gave no output: git's first stderr line,
+-- a timeout, or the spawn error. `ok` and `result` are pcall's results of
+-- vim.system(...):wait(timeout_ms).
+local function git_failure(ok, result, timeout_ms)
+  if not ok then
+    return (tostring(result):gsub('\n.*', ''))
+  end
+  if result == nil or result.code == 124 then
+    return string.format('timed out after %g s', timeout_ms / 1000)
+  end
+  local first = vim.trim((result.stderr or ''):match('^%s*([^\n]*)') or '')
+  if first ~= '' then return first end
+  if (result.signal or 0) ~= 0 then return 'killed by signal ' .. result.signal end
+  return 'exited with code ' .. tostring(result.code)
+end
 
+-- Run `git rev-parse --show-toplevel` in `dir`, waiting at most
+-- `timeout_ms` (default 1000). After a transient failure git is not
+-- spawned there again until the retry window has passed (a missing or
+-- always-slow git would otherwise cost a spawn, or a timeout, on every
+-- call).
+-- Returns: root (or false), transient (true when git gave no definitive
+-- answer), and with transient, why
+local function rev_parse_toplevel(dir, timeout_ms)
+  local after = retry_after[dir]
+  if after and uv.hrtime() < after then
+    return false, true, string.format('no answer from git here in the last %g s', RETRY_NS / 1e9)
+  end
+
+  timeout_ms = timeout_ms or 1000
   local root = false
   local ok, result = pcall(function()
-    return vim.system({ 'git', '-C', dir, 'rev-parse', '--show-toplevel' }, { text = true, timeout = 1000 }):wait()
+    return vim.system({ 'git', '-C', dir, 'rev-parse', '--show-toplevel' }, { text = true }):wait(timeout_ms)
   end)
   if ok and result and result.code == 0 and result.stdout then
     local trimmed = vim.trim(result.stdout)
@@ -320,7 +341,7 @@ local function rev_parse_toplevel(dir)
   end
   if not definitive(ok, result) then
     retry_after[dir] = uv.hrtime() + RETRY_NS
-    return false, true
+    return false, true, git_failure(ok, result, timeout_ms)
   end
   retry_after[dir] = nil
   return root, false
@@ -333,8 +354,10 @@ end
 -- While the path's directory does not exist yet, git is asked about its
 -- nearest existing ancestor and the answer is not cached (the directory may be
 -- created later, possibly as a repo of its own).
--- Returns: root (or nil), transient (true when git gave no definitive answer)
-function M.git_toplevel(dir)
+-- `timeout_ms` bounds the wait for git (default 1000).
+-- Returns: root (or nil), transient (true when git gave no definitive
+-- answer), and with transient, why (git's error, or a timeout)
+function M.git_toplevel(dir, timeout_ms)
   if not dir or dir == '' then return nil, false end
   local cached = toplevel_cache[dir]
   if cached ~= nil then return cached or nil, false end
@@ -350,41 +373,33 @@ function M.git_toplevel(dir)
     query = up
   end
 
-  local root, transient = rev_parse_toplevel(query)
-  if transient then return nil, true end
+  local root, transient, why = rev_parse_toplevel(query, timeout_ms)
+  if transient then return nil, true, why end
   if not missing then toplevel_cache[dir] = root end
   return root or nil, false
 end
 
 local GIT_TIMEOUT_MS = 2000
 
--- stdout lines of a finished git, or nil on non-zero exit or timeout
-local function git_lines(result)
-  if not result or result.code ~= 0 or not result.stdout then return nil end
-  local out = vim.split(result.stdout, '\n', { plain = true })
-  if out[#out] == '' then table.remove(out) end
-  return out
-end
-
--- Run git in `dir` (argv form: no shell quoting, no shell rc). Returns stdout
--- lines, or nil on non-zero exit, timeout, or failure to spawn. `env` is
--- merged into the inherited environment. With `on_done`, git runs in the
--- background and on_done(lines or nil) is called on the main loop once it
--- exits (straight away when it can't be spawned); nothing is returned.
-function M.git(dir, args, env, on_done)
+-- Run git in `dir` (argv form: no shell quoting, no shell rc), waiting at
+-- most `timeout_ms` (default GIT_TIMEOUT_MS) through SystemObj:wait, which
+-- runs fast events only. `env` is merged into the inherited environment.
+-- Returns: stdout lines; or nil, why (git's first stderr line, `timed out
+-- after N s`, or the spawn error) and git's exit code when it exited
+function M.git(dir, args, env, timeout_ms)
+  timeout_ms = timeout_ms or GIT_TIMEOUT_MS
   local cmd = { 'git', '-C', dir }
   vim.list_extend(cmd, args)
-  local opts = { text = true, timeout = GIT_TIMEOUT_MS, env = env }
-  if on_done then
-    local ok = pcall(vim.system, cmd, opts, function(result)
-      vim.schedule(function() on_done(git_lines(result)) end)
-    end)
-    if not ok then vim.schedule(function() on_done(nil) end) end
-    return
+  local ok, result = pcall(function()
+    return vim.system(cmd, { text = true, env = env }):wait(timeout_ms)
+  end)
+  if ok and result and result.code == 0 and (result.signal or 0) == 0 then
+    local out = vim.split(result.stdout or '', '\n', { plain = true })
+    if out[#out] == '' then table.remove(out) end
+    return out
   end
-  local ok, result = pcall(function() return vim.system(cmd, opts):wait() end)
-  if not ok then return nil end
-  return git_lines(result)
+  local code = ok and result and result.code ~= 124 and result.code or nil
+  return nil, git_failure(ok, result, timeout_ms), code
 end
 
 -- Resolve `rel` against the repo containing `root` (or cwd when root is nil)

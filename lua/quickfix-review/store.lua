@@ -307,34 +307,6 @@ function M.update(changes, opts)
   end, opts)
 end
 
--- The events key of the review now (location.resolve().events): pass it to
--- set_context so a context found later is logged only in that review
-function M.review_key()
-  return location.resolve().events
-end
-
--- A fresh comment id, for a caller that needs it before add (see set_context)
-function M.new_id()
-  return record.new_id()
-end
-
--- Set the git context of comment `id`, found after it was added: one update
--- event setting `context`, with the previous one in `prev`. Nothing is
--- logged when the review is no longer the one whose key (review_key()) is
--- `key`, the comment is gone, or the context is unchanged.
--- Returns: true if it was logged, false if not (or nil if refused)
-function M.set_context(key, id, ctx)
-  if location.resolve().events ~= key then return false end
-  return mutate(function()
-    -- The location is pinned; the sync inside the lock may still have found
-    -- the journal switched, so compare against what it now holds
-    if location.resolve().events ~= key or journal.key() ~= key then return {}, false end
-    local r = journal.get(id)
-    if not r or vim.deep_equal(r.context, ctx) then return {}, false end
-    return { log.event('update', { id = id, set = { context = ctx }, prev = { context = r.context } }) }, true
-  end)
-end
-
 -- Change a comment's text and/or type: one update event setting whichever
 -- of `body` and `kind` (a type key, any case; optional) differ from the
 -- comment, with their previous values (as shown, so a legacy record's

@@ -732,7 +732,8 @@ local function with_failing_git(fn)
   local original = vim.system
   local state = { fail = true }
   vim.system = function(cmd, opts)
-    if state.fail and vim.tbl_contains(cmd, 'rev-parse') then
+    -- state.only: fail only git run in that dir
+    if state.fail and vim.tbl_contains(cmd, 'rev-parse') and (not state.only or cmd[3] == state.only) then
       return { wait = function() return { code = 124, signal = 15, stdout = '', stderr = '' } end }
     end
     return original(cmd, opts)
@@ -1263,6 +1264,9 @@ storage_test('a retry window expiring between the snapshot and the add keeps bot
   vim.fn.mkdir(sub, 'p')
   cd(sub)
   with_failing_git(function(git)
+    -- Only the review's lookup (in the cwd) fails: an add whose own git
+    -- context can't be had is refused
+    git.only = sub
     capture_notify(function() restart() end)
     local _, store = mods()
     local fallback = store.dir()

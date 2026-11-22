@@ -492,9 +492,12 @@ assert.run_test('an add followed by an update of its context replays with the co
   reset()
 end)
 
--- A repo with file.txt committed twice (so HEAD~1 exists and its diff has a
--- hunk at line 2); returns its dir and the file's path
-local function repo_file()
+-- A repo with file.txt whose line 2 changed: committed twice (commits 2,
+-- the default: HEAD~1 exists and its diff has a hunk at line 2), committed
+-- once and changed on disk (1), or never committed (0). Returns its dir and
+-- the file's path
+local function repo_file(commits)
+  commits = commits or 2
   local dir = vim.fn.tempname()
   vim.fn.mkdir(dir, 'p')
   local function git(...)
@@ -504,102 +507,207 @@ local function repo_file()
   end
   git('init', '-q')
   vim.fn.writefile({ 'a', 'b', 'c' }, dir .. '/file.txt')
-  git('add', 'file.txt')
-  git('commit', '-q', '-m', 'one')
+  if commits >= 1 then
+    git('add', 'file.txt')
+    git('commit', '-q', '-m', 'one')
+  end
   vim.fn.writefile({ 'a', 'changed', 'c' }, dir .. '/file.txt')
-  git('commit', '-q', '-am', 'two')
+  if commits >= 2 then git('commit', '-q', '-am', 'two') end
   return dir, dir .. '/file.txt'
 end
 
--- Run fn with the context's background git calls (rev-parse HEAD, diff)
--- answering 1 s late; fn gets a function returning how many answered
-local function with_slow_git(fn)
-  local real = vim.system
-  local answered = 0
-  vim.system = function(cmd, opts, on_exit)
-    if on_exit and cmd[1] == 'git' and (vim.tbl_contains(cmd, 'HEAD') or vim.tbl_contains(cmd, 'diff')) then
-      return real(cmd, opts, function(r)
-        vim.schedule(function()
-          vim.defer_fn(function()
-            answered = answered + 1
-            on_exit(r)
-          end, 1000)
-        end)
-      end)
-    end
-    return real(cmd, opts, on_exit)
-  end
-  local ok, err = pcall(fn, function() return answered end)
-  vim.system = real
-  if not ok then error(err, 0) end
-end
-
-assert.run_test('add_comment does not wait for git; the context is logged by an update', function()
-  reset()
-  local dir, file = repo_file()
+-- Open `file` at line 2 and run fn(buf); the buffer and `dir` go after
+local function in_file(dir, file, fn)
   local buf = vim.fn.bufadd(file)
   vim.fn.bufload(buf)
   vim.api.nvim_set_current_buf(buf)
-  with_slow_git(function(answered)
-    vim.fn.cursor(2, 1)
-    local t0 = vim.uv.hrtime()
-    qf.add_comment('NOTE')
-    local ms = (vim.uv.hrtime() - t0) / 1e6
-    assert.truthy(ms < 100, 'returns in under 100 ms, took ' .. ms)
-    local c = qf.comments()[1]
-    assert.truthy(c, 'added')
-    assert.equals(c.context.snippet_source, 'buffer', 'the buffer snippet for now')
-    assert.falsy(c.context.commit, 'no commit yet')
-    assert.length(test_helper.log_ops(log_file, 'update'), 0, 'no update yet')
-
-    assert.truthy(vim.wait(5000, function()
-      local now = qf.comments()[1]
-      return now and now.context.commit ~= nil
-    end, 20), 'the commit appears on the record')
-    local now = qf.comments()[1]
-    assert.equals(now.context.snippet_source, 'diff', 'the diff snippet')
-    assert.contains(now.context.snippet, '+changed', 'hunk of the change')
-    assert.equals(answered(), 2, 'rev-parse and diff HEAD~1 (no fallback to HEAD)')
-    local updates = test_helper.log_ops(log_file, 'update')
-    assert.length(updates, 1, 'one update')
-    assert.equals(updates[1].id, now.id, 'of the comment')
-    assert.truthy(updates[1].set and updates[1].set.context, 'setting the context')
-  end)
+  vim.fn.cursor(2, 1)
+  local ok, err = pcall(fn, buf)
   vim.api.nvim_set_current_buf(file_buf)
   vim.api.nvim_buf_delete(buf, { force = true })
+  vim.fn.delete(dir, 'rf')
+  if not ok then error(err, 0) end
+end
+
+-- Run fn with `git` on PATH a stub: a call whose arguments contain `match`
+-- runs the shell code `run`, any other runs the real git
+local function with_git_stub(match, run, fn)
+  local bin = vim.fn.tempname()
+  vim.fn.mkdir(bin, 'p')
+  vim.fn.writefile({
+    '#!/bin/sh',
+    'case "$*" in',
+    '  *' .. vim.fn.shellescape(match) .. '*) ' .. run .. ' ;;',
+    'esac',
+    'exec ' .. vim.fn.shellescape(vim.fn.exepath('git')) .. ' "$@"',
+  }, bin .. '/git')
+  vim.fn.setfperm(bin .. '/git', 'rwxr-xr-x')
+  local path = vim.env.PATH
+  vim.env.PATH = bin .. ':' .. path
+  local ok, err = pcall(fn)
+  vim.env.PATH = path
+  vim.fn.delete(bin, 'rf')
+  if not ok then error(err, 0) end
+end
+
+-- add_comment('ISSUE') timed, with what it printed and notified
+local function timed_add()
+  local t0 = vim.uv.hrtime()
+  local printed, notified = capture(function() qf.add_comment('ISSUE') end)
+  return (vim.uv.hrtime() - t0) / 1e6, printed, notified
+end
+
+-- How many events the review's journal holds (0 with no journal yet)
+local function events_logged()
+  if not vim.uv.fs_stat(log_file) then return 0 end
+  return #test_helper.log_records(log_file)
+end
+
+-- The add was refused by git: nothing logged, one ERROR naming `step` and
+-- `why`, the text kept in register "
+local function assert_refused(notified, step, why)
+  assert.length(qf.comments(), 0, 'nothing added')
+  assert.equals(events_logged(), 0, 'no event logged')
+  assert.length(notified, 1, 'one message')
+  assert.equals(notified[1].level, vim.log.levels.ERROR, 'an ERROR')
+  assert.equals(notified[1].msg, 'quickfix-review: ISSUE comment was not added (' .. step .. ': ' .. why
+    .. '); the text is in register "', 'naming the git step and why')
+  assert.equals(vim.fn.getreg('"'), 'Test comment', 'the text is in register "')
+end
+
+assert.run_test('a comment added just before Neovim quits keeps its commit and diff snippet', function()
+  reset()
+  local dir, file = repo_file()
+  local result = vim.system({
+    vim.v.progpath, '--headless', '--clean',
+    '--cmd', 'set rtp^=' .. test_helper.root,
+    '-c', string.format('lua require("quickfix-review").setup({ storage_file = %q }); '
+      .. 'vim.fn.input = function() return "at once" end; '
+      .. 'vim.cmd("edit " .. vim.fn.fnameescape(%q)); vim.fn.cursor(2, 1); '
+      .. 'require("quickfix-review").add_comment("ISSUE")', test_helper.storage_file, file),
+    '-c', 'qall!',
+  }):wait(30000)
+  assert.equals(result.code, 0, 'the other Neovim exits cleanly: ' .. tostring(result.stderr))
+  vim.api.nvim_exec_autocmds('FocusGained', {})
+  local c = qf.comments()[1]
+  assert.truthy(c, 'added')
+  assert.truthy(c.context.commit, 'with the commit')
+  assert.equals(c.context.snippet_source, 'diff', 'and the diff snippet')
+  assert.contains(c.context.snippet, '+changed', 'of the change')
+  assert.length(test_helper.log_ops(log_file, 'add'), 1, 'one add')
+  assert.length(test_helper.log_ops(log_file, 'update'), 0, 'no update')
   vim.fn.delete(dir, 'rf')
   reset()
 end)
 
-assert.run_test('a context git finds after the review switched is not logged in either review', function()
+assert.run_test('an add whose git rev-parse HEAD hangs is refused within the time limit', function()
   reset()
-  local config = require('quickfix-review.config')
   local dir, file = repo_file()
-  local buf = vim.fn.bufadd(file)
-  vim.fn.bufload(buf)
-  vim.api.nvim_set_current_buf(buf)
-  local other_file = vim.fn.tempname() .. '-other-review.json'
-  local original = config.options.storage_file
-  local ok, err = pcall(with_slow_git, function(answered)
-    vim.fn.cursor(2, 1)
-    qf.add_comment('NOTE')
-    assert.length(qf.comments(), 1, 'added')
-    config.options.storage_file = other_file
-    assert.length(qf.comments(), 0, 'the other review is empty')
-    assert.truthy(vim.wait(5000, function() return answered() >= 2 end, 20), 'git answered')
-    -- Let the scheduled callbacks run
-    vim.wait(200)
-    config.options.storage_file = original
-    assert.length(test_helper.log_ops(log_file, 'update'), 0, 'no update in the first review')
-    assert.falsy(qf.comments()[1].context.commit, 'its comment keeps the buffer context')
-    assert.falsy(vim.uv.fs_stat(test_helper.events_path(other_file)), 'nothing written to the other review')
+  in_file(dir, file, function()
+    with_git_stub('rev-parse --verify --quiet HEAD', 'exec sleep 5', function()
+      local ms, _, notified = timed_add()
+      assert.truthy(ms < 1000, 'returns in under 1 s, took ' .. ms)
+      assert_refused(notified, 'git rev-parse HEAD', 'timed out after 0.5 s')
+    end)
+    local offered
+    local input = vim.fn.input
+    vim.fn.input = function(opts)
+      offered = opts.default
+      return ''
+    end
+    local ok, err = pcall(qf.add_comment, 'ISSUE')
+    vim.fn.input = input
+    if not ok then error(err, 0) end
+    assert.equals(offered, 'Test comment', 'the next prompt on that line offers the text')
   end)
-  config.options.storage_file = original
-  test_helper.remove_storage(other_file)
-  vim.api.nvim_set_current_buf(file_buf)
-  vim.api.nvim_buf_delete(buf, { force = true })
-  vim.fn.delete(dir, 'rf')
+  reset()
+end)
+
+assert.run_test('an add whose git diff is late or fails is refused naming it', function()
+  reset()
+  local dir, file = repo_file()
+  in_file(dir, file, function()
+    with_git_stub('diff --no-color --unified=3 HEAD~1', 'exec sleep 5', function()
+      local ms, _, notified = timed_add()
+      assert.truthy(ms < 1000, 'returns in under 1 s, took ' .. ms)
+      assert_refused(notified, 'git diff HEAD~1', 'timed out after 0.5 s')
+    end)
+    with_git_stub('diff --no-color', 'echo "fatal: boom" >&2; exit 128', function()
+      local _, _, notified = timed_add()
+      assert_refused(notified, 'git diff HEAD', 'fatal: boom')
+    end)
+  end)
+  reset()
+end)
+
+assert.run_test('an add whose repository lookup hangs is refused, and so is the next in that folder', function()
+  reset()
+  local dir, file = repo_file()
+  in_file(dir, file, function()
+    with_git_stub('rev-parse --show-toplevel', 'exec sleep 5', function()
+      local ms, _, notified = timed_add()
+      assert.truthy(ms < 1000, 'returns in under 1 s, took ' .. ms)
+      assert_refused(notified, 'git rev-parse --show-toplevel', 'timed out after 0.5 s')
+    end)
+    local ms, _, notified = timed_add()
+    assert.truthy(ms < 100, 'the second add is refused at once, took ' .. ms)
+    assert.length(notified, 1, 'one message')
+    assert.equals(notified[1].level, vim.log.levels.ERROR, 'an ERROR')
+    assert.truthy(notified[1].msg:find('(git rev-parse --show-toplevel: ', 1, true),
+      'naming the lookup: ' .. notified[1].msg)
+    assert.equals(events_logged(), 0, 'no event logged')
+  end)
+  reset()
+end)
+
+-- An add on line 2 of the current file succeeds silently with the buffer
+-- snippet and no commit
+local function assert_added_without_git()
+  local _, printed, notified = timed_add()
+  assert.length(notified, 0, 'no message')
+  assert.length(printed, 1, 'only the added line')
+  local c = qf.comments()[1]
+  assert.truthy(c, 'added')
+  assert.falsy(c.context.commit, 'no commit')
+  assert.equals(c.context.snippet_source, 'buffer', 'the buffer snippet')
+end
+
+assert.run_test('outside git, without git, and with no commit an add has the buffer snippet', function()
+  reset()
+  local plain = vim.fn.tempname()
+  vim.fn.mkdir(plain, 'p')
+  vim.fn.writefile({ 'a', 'b', 'c' }, plain .. '/file.txt')
+  in_file(plain, plain .. '/file.txt', assert_added_without_git)
+
+  reset()
+  local dir, file = repo_file()
+  local empty = vim.fn.tempname()
+  vim.fn.mkdir(empty, 'p')
+  local path = vim.env.PATH
+  vim.env.PATH = empty
+  local ok, err = pcall(in_file, dir, file, assert_added_without_git)
+  vim.env.PATH = path
+  vim.fn.delete(empty, 'rf')
   if not ok then error(err, 0) end
+
+  reset()
+  dir, file = repo_file(0)
+  in_file(dir, file, assert_added_without_git)
+  reset()
+end)
+
+assert.run_test('an add on a repo\'s first commit has the commit and the diff snippet', function()
+  reset()
+  local dir, file = repo_file(1)
+  in_file(dir, file, function()
+    local _, _, notified = timed_add()
+    assert.length(notified, 0, 'no message')
+    local c = qf.comments()[1]
+    assert.truthy(c, 'added')
+    assert.truthy(c.context.commit, 'with the commit')
+    assert.equals(c.context.snippet_source, 'diff', 'and the diff snippet')
+    assert.contains(c.context.snippet, '+changed', 'of the change')
+  end)
   reset()
 end)
 

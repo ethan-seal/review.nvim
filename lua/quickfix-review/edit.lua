@@ -178,23 +178,23 @@ function M.add_comment(comment_type, range)
   if text ~= '' then
     local bufnr = vim.api.nvim_get_current_buf()
     -- One location for the anchor's snapshot and the add event naming it.
-    -- The git callback is scheduled, so it runs after the add has returned
-    local stored = false
+    -- The git context is captured first, so the one add event holds it;
+    -- when git fails nothing is written
+    local git_failed = false
     local added, err = store.with_location(function()
-      -- git runs in the background: its context is logged by an update
-      -- once it is done, to this comment in this review only
-      local id, key = store.new_id(), store.review_key()
+      local ctx, git_err = context.capture(file, start_line, end_line, bufnr)
+      if not ctx then
+        git_failed = true
+        return false, git_err
+      end
       return store.add({
-        id = id,
         filename = file,
         kind = comment_type:lower(),
         body = text,
         lnum = start_line,
         end_lnum = end_line,
         anchor = context.anchor(start_line, end_line, bufnr),
-        context = context.capture_async(file, start_line, end_line, bufnr, function(ctx)
-          if stored then store.set_context(key, id, ctx) end
-        end),
+        context = ctx,
         created_at = os.time(),
       })
     end)
@@ -202,10 +202,10 @@ function M.add_comment(comment_type, range)
       drafts[key] = text
       keep_typed(text)
       vim.notify('quickfix-review: ' .. comment_type:upper() .. ' comment was not added ('
-        .. (err or UNCHANGED) .. '); the text is in register "', vim.log.levels.WARN)
+        .. (err or UNCHANGED) .. '); the text is in register "',
+        git_failed and vim.log.levels.ERROR or vim.log.levels.WARN)
       return
     end
-    stored = true
     drafts[key] = nil
 
     local display_file = vim.fn.fnamemodify(file, ':.')

@@ -53,17 +53,6 @@ local function diff_args(rel, base)
   return { 'diff', '--no-color', '--unified=3', base, '--', rel }, { GIT_LITERAL_PATHSPECS = '1' }
 end
 
-local function diff_hunk(toplevel, rel, lnum, base)
-  local args, env = diff_args(rel, base)
-  return hunk_for(utils.git(toplevel, args, env), lnum)
-end
-
--- As diff_hunk, in the background: on_done(lines or nil) on the main loop
-local function diff_hunk_async(toplevel, rel, lnum, base, on_done)
-  local args, env = diff_args(rel, base)
-  utils.git(toplevel, args, env, function(diff) on_done(hunk_for(diff, lnum)) end)
-end
-
 -- Snippet from the commenting buffer, so it always matches the commented
 -- lines even when the buffer has unsaved edits.
 local function buffer_snippet(bufnr, start_line, end_line)
@@ -92,37 +81,13 @@ local function repo_relative(toplevel, abs)
   return real:sub(#prefix + 1)
 end
 
--- What capture needs before git runs: the file's repo (toplevel, nil
--- outside git), its path in it when a diff snippet is wanted (rel, nil
--- otherwise), and the context without git (the buffer snippet)
-local function prepare(file, start_line, end_line, bufnr)
-  bufnr = (bufnr == nil or bufnr == 0) and vim.api.nvim_get_current_buf() or bufnr
-  local buffer_modified = vim.api.nvim_buf_is_valid(bufnr) and vim.bo[bufnr].modified or false
+-- How long one capture may wait for git in all: every git call it makes,
+-- the repository lookup on a cache miss included, shares this
+local CAPTURE_TIMEOUT_MS = 500
 
-  local abs = vim.fn.fnamemodify(file, ':p')
-  local toplevel = utils.git_toplevel(abs)
-
-  -- The diff is against the file on disk; with unsaved edits, or in a
-  -- diffview/fugitive buffer showing another revision, its line numbers
-  -- would not match the commented buffer lines.
-  local rel
-  if toplevel and not buffer_modified and not utils.is_special_buffer(bufnr) then
-    rel = repo_relative(toplevel, abs)
-  end
-
-  local base = {
-    snippet = buffer_snippet(bufnr, start_line, end_line),
-    snippet_source = 'buffer',
-  }
-  if buffer_modified then base.buffer_modified = true end
-  return toplevel, rel, base
-end
-
--- `base` with what git found: the HEAD lines (head, or nil) and the diff
--- snippet (or nil)
-local function with_git(base, head, snippet)
+-- `base` with what git found: the commit (or nil) and the diff snippet (or nil)
+local function with_git(base, commit, snippet)
   local ctx = vim.deepcopy(base)
-  local commit = head and head[1] ~= '' and head[1] or nil
   ctx.commit = commit
   ctx.commit_short = commit and commit:sub(1, 8) or nil
   if snippet then ctx.snippet, ctx.snippet_source = snippet, 'diff' end
@@ -131,42 +96,71 @@ end
 
 -- Capture git context for `file` (absolute or cwd-relative) lines
 -- start_line..end_line. `bufnr` is the buffer the comment is made from
--- (default: current). git runs in the file's own repo, never nvim's cwd;
--- any git failure leaves the commit fields nil and uses the buffer snippet.
+-- (default: current). git runs in the file's own repo, never nvim's cwd,
+-- and all of it within CAPTURE_TIMEOUT_MS. Outside git, without git, or in
+-- a repo with no commit, the context has no commit and the buffer snippet.
+-- Returns: the context; or nil and `<git step>: <why>` when git failed or
+-- ran out of time
 function M.capture(file, start_line, end_line, bufnr)
-  local toplevel, rel, base = prepare(file, start_line, end_line, bufnr)
+  local deadline = vim.uv.hrtime() + CAPTURE_TIMEOUT_MS * 1e6
+  local function left() return math.floor((deadline - vim.uv.hrtime()) / 1e6) end
+  local timed_out = string.format('timed out after %g s', CAPTURE_TIMEOUT_MS / 1000)
+
+  bufnr = (bufnr == nil or bufnr == 0) and vim.api.nvim_get_current_buf() or bufnr
+  local buffer_modified = vim.api.nvim_buf_is_valid(bufnr) and vim.bo[bufnr].modified or false
+  local base = {
+    snippet = buffer_snippet(bufnr, start_line, end_line),
+    snippet_source = 'buffer',
+  }
+  if buffer_modified then base.buffer_modified = true end
+
+  local abs = vim.fn.fnamemodify(file, ':p')
+  -- A git call timed out with what was left of the limit: name the limit
+  local function why_of(err)
+    return err and err:match('^timed out after ') and timed_out or err
+  end
+  local toplevel, transient, why = utils.git_toplevel(abs, math.max(left(), 1))
+  if transient then return nil, 'git rev-parse --show-toplevel: ' .. why_of(why) end
   if not toplevel then return base end
-  local head = utils.git(toplevel, { 'rev-parse', 'HEAD' })
+
+  -- Run one git step within what is left of the time limit
+  local function step(name, args, env)
+    local ms = left()
+    if ms <= 0 then return nil, name .. ': ' .. timed_out end
+    local lines, err, code = utils.git(toplevel, args, env, ms)
+    return lines, err and (name .. ': ' .. why_of(err)), code
+  end
+
+  local head, err, code = step('git rev-parse HEAD', { 'rev-parse', '--verify', '--quiet', 'HEAD' })
+  if not head then
+    -- No commit yet: exit 1, silent; there is nothing to diff against
+    if code == 1 and err == 'git rev-parse HEAD: exited with code 1' then return base end
+    return nil, err
+  end
+  local commit = head[1] ~= '' and head[1] or nil
+
+  -- The diff is against the file on disk; with unsaved edits, or in a
+  -- diffview/fugitive buffer showing another revision, its line numbers
+  -- would not match the commented buffer lines.
+  local rel
+  if not buffer_modified and not utils.is_special_buffer(bufnr) then
+    rel = repo_relative(toplevel, abs)
+  end
   local snippet
   if rel then
-    snippet = diff_hunk(toplevel, rel, start_line, 'HEAD~1')
-           or diff_hunk(toplevel, rel, start_line, 'HEAD')
+    local args, env = diff_args(rel, 'HEAD~1')
+    local diff, derr, dcode = step('git diff HEAD~1', args, env)
+    -- A first commit has no HEAD~1: git exits non-zero, then HEAD is tried
+    if not diff and not dcode then return nil, derr end
+    snippet = hunk_for(diff, start_line)
+    if not snippet then
+      args, env = diff_args(rel, 'HEAD')
+      diff, derr = step('git diff HEAD', args, env)
+      if not diff then return nil, derr end
+      snippet = hunk_for(diff, start_line)
+    end
   end
-  return with_git(base, head, snippet)
-end
-
--- As capture, without waiting for git: returns the context without git
--- (the buffer snippet) now, and runs git in the background (only the file's
--- toplevel, cached per file, is asked for synchronously). Once git is done,
--- on_git(ctx) is called on the main loop with the full context, only when
--- git found a commit or a diff snippet; it may never be called (outside
--- git, or when git fails). The background part uses only the file path,
--- never the buffer, which may be gone by then.
-function M.capture_async(file, start_line, end_line, bufnr, on_git)
-  local toplevel, rel, base = prepare(file, start_line, end_line, bufnr)
-  if not toplevel then return base end
-  local function finish(head, snippet)
-    local ctx = with_git(base, head, snippet)
-    if ctx.commit or snippet then on_git(ctx) end
-  end
-  utils.git(toplevel, { 'rev-parse', 'HEAD' }, nil, function(head)
-    if not rel then return finish(head, nil) end
-    diff_hunk_async(toplevel, rel, start_line, 'HEAD~1', function(snippet)
-      if snippet then return finish(head, snippet) end
-      diff_hunk_async(toplevel, rel, start_line, 'HEAD', function(s) finish(head, s) end)
-    end)
-  end)
-  return base
+  return with_git(base, commit, snippet)
 end
 
 -- Lines first..last of `all` (clamped to it), each without a trailing CR,
