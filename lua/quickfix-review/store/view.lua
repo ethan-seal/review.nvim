@@ -35,17 +35,17 @@ local function view_exists()
   return qf_id ~= nil and vim.fn.getqflist({ id = qf_id }).id == qf_id
 end
 
--- The quickfix row for a comment, whose pos is `p` (from track.positions;
--- nil when it has none): its headline, with " | Response: reply" when it has
--- one, after "[approved] " when it is approved and, before that, "[outdated] "
--- when it is outdated. The row carries only the comment's id in user_data;
--- the context stays in the store.
-local function view_item(c, p)
+-- A review-list row's text for comment `c`, whose pos is `p` (from
+-- track.positions; nil when it has none): its headline, with
+-- " | Response: reply" when it has one, after "[approved] " when it is
+-- approved and, before that, "[outdated] " when it is outdated. First lines
+-- only: a newline would break the quickfix row.
+-- Returns: text, lnum, end_lnum
+function M.row_text(c, p)
   -- As record.range and record.is_outdated read a pos
   local r = p or c.anchor or c
   local lnum = r.lnum or c.lnum
   local end_lnum = r.end_lnum or lnum
-  -- First lines only: a newline would break the quickfix row
   local text = record.headline(c, lnum, end_lnum):match('^[^\n]*')
   local reply = record.last_agent_text(c)
   if reply then
@@ -54,6 +54,14 @@ local function view_item(c, p)
   -- record, not the store: the store requires this module
   if record.is_approved(c) then text = '[approved] ' .. text end
   if p ~= nil and p.state == 'outdated' then text = '[outdated] ' .. text end
+  return text, lnum, end_lnum
+end
+
+-- The quickfix row for a comment, whose pos is `p` (see M.row_text). The
+-- row carries only the comment's id in user_data; the context stays in the
+-- store.
+local function view_item(c, p)
+  local text, lnum, end_lnum = M.row_text(c, p)
   return {
     filename = c.filename,
     lnum = lnum,
