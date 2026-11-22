@@ -241,9 +241,10 @@ assert.run_test('a read that cannot be whole is refused', function()
   assert.truthy(err:find('Could not read ' .. path .. ': ', 1, true), 'says so: ' .. tostring(err))
 
   write_bytes(path, '0123456789')
-  snap, err = file.read(path, 11)
+  snap, err, code = file.read(path, 11)
   assert.equals(snap, nil, 'from past the end is refused')
   assert.equals(err, path .. ' is shorter than what was read of it', 'says so')
+  assert.equals(code, 'ESHORT', 'with the code ESHORT')
 
   with_uv('fs_fstat', failing_fstat, function() snap, err = file.read(path) end)
   assert.equals(snap, nil, 'a failed stat is refused')

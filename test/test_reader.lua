@@ -491,6 +491,43 @@ assert.run_test('property: no append behind a segment: a comment command appends
   assert.truthy(appends > 0, 'some comment was appended')
 end)
 
+assert.run_test('the next segment missing reads the rest; one that cannot be read is an error before any move', function()
+  fresh_review()
+  local store = require('quickfix-review.store')
+  capture_notify(function()
+    assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'first' }), 'a comment')
+  end)
+  local journal = require('quickfix-review.store.journal')
+  local reader = require('quickfix-review.store.reader')
+  local R0 = vim.deepcopy(journal._reader())
+  capture_notify(function()
+    assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = 'second' }), 'another')
+  end)
+  local seg2 = test_helper.segment_path(2)
+  assert.falsy(uv.fs_stat(seg2), 'no segment 2')
+
+  -- Missing: the rest of segment 1 is read
+  local R, sunk = vim.deepcopy(R0), {}
+  local ret, err = reader.read(R, collect(sunk))
+  assert.equals(ret, true, 'it reads: ' .. tostring(err))
+  assert.length(sunk, 1, 'the new event')
+  assert.equals(R.seg, 1, 'still on segment 1')
+  assert.truthy(R.offset > R0.offset, 'past where it was')
+
+  -- Opening it fails with EIO: the error, nothing moved
+  local B = vim.deepcopy(R0)
+  local before = vim.inspect(B)
+  local bsunk = {}
+  ret, err = wrapping_read(function(original, path, ...)
+    if path == seg2 then return nil, 'Could not read ' .. path .. ': EIO: i/o error', 'EIO' end
+    return original(path, ...)
+  end, function() return reader.read(B, collect(bsunk)) end)
+  assert.equals(ret, nil, 'no result')
+  assert.equals(err, 'Could not read ' .. seg2 .. ': EIO: i/o error', 'the error')
+  assert.length(bsunk, 0, 'nothing sunk')
+  assert.equals(vim.inspect(B), before, 'the reader unchanged')
+end)
+
 assert.run_test('Reproduction: the next segment away between two of a sync\'s reads: no error, and it is read', function()
   fresh_review()
   capture_notify(function()
