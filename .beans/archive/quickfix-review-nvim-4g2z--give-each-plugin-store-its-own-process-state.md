@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-4g2z
 title: Give each plugin store its own process state
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-19T21:09:01Z
-updated_at: 2026-11-21T15:19:10Z
+updated_at: 2026-11-22T15:53:50Z
 parent: quickfix-review-nvim-lmmg
 ---
 
