@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-kq67
 title: Open the review commands and keys in Telescope
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-20T17:36:37Z
-updated_at: 2026-11-21T15:05:12Z
+updated_at: 2026-11-22T19:30:09Z
 parent: quickfix-review-nvim-4p88
 blocked_by:
     - quickfix-review-nvim-kkg3
