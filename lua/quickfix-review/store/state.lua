@@ -2,11 +2,15 @@
 -- modules (journal, sync, location, view, lock, log) would otherwise keep in
 -- module locals, and the process services they read through it: the
 -- review, the clock, the wait, entropy and process identity. The default
--- store is the plugin's; the modules read and write the current store,
--- which is the default one.
+-- store is the plugin's; the modules read and write the current store:
+-- the default one, or another (M.new) while it runs (Store:run).
 local M = {}
 
 local uv = vim.uv or vim.loop
+
+-- The pids of the stores made in this process (see M.new): alive for as
+-- long as the process is
+local live = {}
 
 -- The default store's services: the process's own, looked up at each call
 local default_services = {
@@ -20,11 +24,51 @@ local default_services = {
   random = function(n) return assert(uv.random(n)) end,
   pid = function() return uv.os_getpid() end,
   -- Whether the process `pid` (another than this store's) is alive
-  pid_alive = function(pid) return require('quickfix-review.log').pid_alive(pid) end,
+  pid_alive = function(pid) return live[pid] or require('quickfix-review.log').pid_alive(pid) end,
 }
 
-local default = { slots = {}, services = default_services }
+local Store = {}
+Store.__index = Store
+
+local default = setmetatable({ slots = {}, services = default_services }, Store)
 local current = default
+
+-- Pids for stores made without one: above any real pid (Linux caps them at
+-- 2^22), so no two stores of a process share the mkdir lock's pid
+local next_pid = 0x40000000
+
+-- A new store: its own copy of the modules' state (an empty review in
+-- memory, its own sync, comment list, event counter, nonce and held locks),
+-- on the review and services in `services`: review (required: a function
+-- returning a store/location), hrtime, gettimeofday, time, wait, random,
+-- pid, pid_alive, each defaulting to the default store's. Without a pid it
+-- is given one of its own, which every store of the process takes for
+-- alive. Only the default store's list is shown in the quickfix window.
+function M.new(services)
+  assert(services and type(services.review) == 'function', 'a store needs a review')
+  local svc = {}
+  for name, fn in pairs(default_services) do svc[name] = services[name] or fn end
+  if not services.pid then
+    next_pid = next_pid + 1
+    local pid = next_pid
+    svc.pid = function() return pid end
+  end
+  live[svc.pid()] = true
+  return setmetatable({ slots = {}, services = svc }, Store)
+end
+
+-- Call fn(...) with this store as the one the modules work on (so
+-- store.add, store.all and the rest act on it), restoring the previous one
+-- after, even if fn errors.
+-- Returns: what fn returns
+function Store:run(fn, ...)
+  local prev = current
+  current = self
+  local res = vim.F.pack_len(pcall(fn, ...))
+  current = prev
+  if not res[1] then error(res[2], 0) end
+  return unpack(res, 2, res.n)
+end
 
 -- The default store
 function M.default() return default end

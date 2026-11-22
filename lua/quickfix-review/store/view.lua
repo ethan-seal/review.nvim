@@ -149,8 +149,10 @@ end
 
 -- Render the comments: refill the quickfix view (after the current event
 -- when `defer_view`, see refresh_view_later; on_change still runs now), then
--- on_change. Never called with the lock held.
+-- on_change. Never called with the lock held. Only the default store's
+-- comments are shown: for any other store (store/state.lua) it does nothing.
 function M.render(defer_view)
+  if state.current() ~= state.default() then return end
   if defer_view then refresh_view_later() else refresh_view() end
   on_change(st().comments)
 end

@@ -689,6 +689,80 @@ assert.run_test('an add on a repo\'s first commit has the commit and the diff sn
   reset()
 end)
 
+-- n bytes from a generator seeded with `seed`: the same seed, the same bytes
+local function seeded_entropy(seed)
+  local x = seed
+  return function(n)
+    local out = {}
+    for i = 1, n do
+      x = (x * 1103515245 + 12345) % 2147483648
+      out[i] = string.char(math.floor(x / 65536) % 256)
+    end
+    return table.concat(out)
+  end
+end
+
+-- The eids of every event in the segment at `path`
+local function eids_in(path)
+  local out = {}
+  for _, line in ipairs(vim.fn.readfile(path)) do
+    local ok, ev = pcall(vim.json.decode, line)
+    if ok and type(ev) == 'table' and ev.eid then table.insert(out, ev.eid) end
+  end
+  return out
+end
+
+assert.run_test('two stores alternating adds and syncs: each advances only when it runs, with its own event ids, '
+  .. 'and lists what the default store lists', function()
+  reset()
+  local state = require('quickfix-review.store.state')
+  local store = require('quickfix-review.store')
+  local journal = require('quickfix-review.store.journal')
+  local loc = require('quickfix-review.store.location').resolve()
+  local function review() return loc end
+  local stores = {
+    state.new({ review = review, random = seeded_entropy(1) }),
+    state.new({ review = review, random = seeded_entropy(2) }),
+  }
+  local schedule = seeded_entropy(42)
+  local adds = { 0, 0 }
+  for step = 1, 40 do
+    local r = schedule(1):byte()
+    local i = r % 2 + 1
+    local mine, other_store = stores[i], stores[3 - i]
+    local before, other_before = mine:run(journal.position), other_store:run(journal.position)
+    if math.floor(r / 2) % 2 == 0 then
+      adds[i] = adds[i] + 1
+      assert.truthy(mine:run(store.add, { filename = abs, lnum = step % 5 + 1, kind = 'note', body = 'step ' .. step }),
+        'added at step ' .. step)
+      assert.truthy(mine:run(journal.position).offset ~= before.offset, 'the adding store advanced at step ' .. step)
+    else
+      mine:run(store.all)
+    end
+    assert.truthy(vim.deep_equal(other_store:run(journal.position), other_before),
+      'the other store stays where it was at step ' .. step)
+  end
+  assert.truthy(adds[1] > 0 and adds[2] > 0, 'both stores added')
+  assert.equals(state.current(), state.default(), 'the default store is working again')
+
+  local eids, nonces, n = {}, {}, 0
+  for _, eid in ipairs(eids_in(log_file)) do
+    assert.falsy(eids[eid], 'event id ' .. eid .. ' is unique')
+    eids[eid] = true
+    local nonce = eid:match('^(.-)%-')
+    if not nonces[nonce] then n = n + 1 end
+    nonces[nonce] = true
+  end
+  assert.truthy(n >= 2, 'the stores mint ids from different nonces')
+
+  local function ids(list) return vim.tbl_map(function(c) return c.id end, list) end
+  local expected = ids(store.all())
+  assert.length(expected, adds[1] + adds[2], 'the default store lists every add')
+  assert.truthy(vim.deep_equal(ids(stores[1]:run(store.all)), expected), 'store A lists what the default store lists')
+  assert.truthy(vim.deep_equal(ids(stores[2]:run(store.all)), expected), 'store B lists what the default store lists')
+  reset()
+end)
+
 test_helper.cleanup_test_environment()
 
 return assert

@@ -669,6 +669,29 @@ kill_children()
 os.remove(holder_script)
 if not fallback_ok then error(fallback_err, 0) end
 
+-- Two stores of one process (store/state.lua), on disk
+
+run_test('a store taking a lock another store holds times out without running; a nested call runs at once', function()
+  assert.equals(lock.backend, 'flock', 'flock is the backend')
+  local state = require('quickfix-review.store.state')
+  local loc = loc_at(vim.fn.tempname())
+  local function review() return loc end
+  local a, b = state.new({ review = review }), state.new({ review = review })
+  local b_ran, nested_ran = false, false
+  local b_ok, b_err
+  local ok = lock.with_lock(loc, function()
+    b_ok, b_err = lock.with_lock(loc, function() b_ran = true end, b)
+    assert.truthy(lock.with_lock(loc, function() nested_ran = true end, a), 'the nested call is taken')
+  end, a)
+  os.remove(loc.flock)
+  assert.truthy(ok, 'A takes the lock')
+  assert.falsy(b_ok, 'B does not')
+  assert.equals(b_err, 'Timed out waiting for the lock ' .. loc.flock, 'B times out on the flock')
+  assert.falsy(b_ran, 'B never runs its function')
+  assert.truthy(nested_ran, 'a nested call in A runs')
+  assert.falsy(lock.held(loc.flock, a) or lock.held(loc.flock, b), 'released')
+end)
+
 test_helper.cleanup_test_environment()
 
 return assert
