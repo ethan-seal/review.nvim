@@ -13,6 +13,7 @@ local file = require('quickfix-review.file')
 local log = require('quickfix-review.log')
 local reader = require('quickfix-review.store.reader')
 local segment = require('quickfix-review.store.segment')
+local sim_fs = dofile(test_helper.root .. '/test/sim_fs.lua')
 
 -- Every kind but the in-place rewrites: a byte rewritten under an open
 -- handle is a change in progress, which the simulator does not model
@@ -50,8 +51,7 @@ local function fold(header, events)
 end
 
 ---------------------------------------------------------------------------
--- The simulated fs. State: files by inode ({ ino, data, mtime }), the inode
--- each path is bound to, and the open handles (fd -> { ino, path }).
+-- The simulated fs (test/sim_fs.lua), with the replacements of the race.
 -- Property: every snapshot one file.read returns, stat and bytes, is of one
 -- file; after a replacement the next open of the path gets the new file.
 -- Open handles: a replacement is one step that binds the path to a new,
@@ -59,84 +59,17 @@ end
 -- the bytes and stat of the file it opened (fstat and read go through the
 -- handle's inode, never the path). Replaced files are kept, never written.
 local function new_sim(rng)
-  local S = { files = {}, paths = {}, handles = {}, trace = {}, clock = 0, next_ino = 1, next_fd = 3,
-    replaced_open = 0, saw_new = 0, fresh = {} }
-
-  local function tick()
-    S.clock = S.clock + 1
-    return { sec = 1700000000 + S.clock, nsec = S.clock % 1000 }
-  end
-  local function stat_of(f)
-    return { dev = 1, ino = f.ino, size = #f.data, mtime = f.mtime, ctime = f.mtime, type = 'file' }
-  end
+  local S = sim_fs.new(rng)
+  S.replaced_open, S.saw_new, S.fresh = 0, 0, {}
   local function name(path) return vim.fs.basename(path) end
   local function note(who, what) table.insert(S.trace, who .. ' ' .. what) end
 
-  -- Bind `path` to a new file holding `data`
-  function S.bind(path, data)
-    local f = { ino = S.next_ino, data = data, mtime = tick() }
-    S.next_ino = S.next_ino + 1
-    S.files[f.ino] = f
-    S.paths[path] = f.ino
-    return f
+  function S.on_open(path, ino)
+    if S.fresh[path] and S.fresh[path] == ino then
+      S.saw_new = S.saw_new + 1
+      S.fresh[path] = nil
+    end
   end
-
-  -- Yield to the scheduler before an fs call, when run by an actor (LuaJIT:
-  -- coroutine.running() is nil on the main thread)
-  local function turn()
-    if coroutine.running() then coroutine.yield() end
-  end
-
-  -- The fs calls, dispatched here: every call answers from the simulated
-  -- files, fstat and read from the handle's own inode (Open handles)
-  S.fs = {
-    stat = function(path)
-      turn()
-      local ino = S.paths[path]
-      note('plugin', 'stat ' .. name(path) .. ' -> ' .. (ino and ('ino ' .. ino) or 'ENOENT'))
-      if not ino then return nil, 'ENOENT: no such file: ' .. path, 'ENOENT' end
-      return stat_of(S.files[ino])
-    end,
-    open = function(path)
-      turn()
-      local ino = S.paths[path]
-      if not ino then
-        note('plugin', 'open ' .. name(path) .. ' -> ENOENT')
-        return nil, 'ENOENT: no such file: ' .. path, 'ENOENT'
-      end
-      local fd = S.next_fd
-      S.next_fd = fd + 1
-      S.handles[fd] = { ino = ino, path = path }
-      if S.fresh[path] and S.fresh[path] == ino then
-        S.saw_new = S.saw_new + 1
-        S.fresh[path] = nil
-      end
-      note('plugin', string.format('open %s -> fd %d (ino %d)', name(path), fd, ino))
-      return fd
-    end,
-    fstat = function(fd)
-      turn()
-      local h = S.handles[fd]
-      local st = stat_of(S.files[h.ino])
-      note('plugin', string.format('fstat fd %d (%s) -> ino %d size %d', fd, name(h.path), st.ino, st.size))
-      return st
-    end,
-    read = function(fd, size, offset)
-      turn()
-      local h = S.handles[fd]
-      local data = S.files[h.ino].data:sub(offset + 1, offset + size)
-      note('plugin', string.format('read fd %d (%s, ino %d) [%d, +%d) -> %d bytes', fd, name(h.path), h.ino, offset,
-        size, #data))
-      return data
-    end,
-    close = function(fd)
-      turn()
-      local h = S.handles[fd]
-      S.handles[fd] = nil
-      note('plugin', string.format('close fd %d (%s)', fd, name(h.path)))
-      return true
-    end,
-  }
 
   -- Mirror the segments of the real dir `dir` (just changed by `step`) into
   -- the simulation as one step: the renamed segment replaced, a new one
@@ -175,25 +108,11 @@ local function new_sim(rng)
           error(step.describe .. ' changed ' .. name(path) .. ' other than by an append', 0)
         end
         note('editor', string.format('append %d bytes to %s (ino %d)', #data - #f.data, name(path), ino))
-        f.data, f.mtime = data, tick()
+        f.data, f.mtime = data, S.tick()
       end
     end
   end
 
-  -- The scheduler: the seed picks the next runnable actor, each resumed to
-  -- its next fs call (or step)
-  function S.run(actors)
-    while true do
-      local live = {}
-      for _, a in ipairs(actors) do
-        if coroutine.status(a.co) ~= 'dead' then table.insert(live, a) end
-      end
-      if #live == 0 then return end
-      local a = live[rng:int(1, #live)]
-      local ok, err = coroutine.resume(a.co)
-      if not ok then error(a.name .. ": " .. debug.traceback(a.co, tostring(err)), 0) end
-    end
-  end
   return S
 end
 

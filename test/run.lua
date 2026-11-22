@@ -56,6 +56,7 @@ local default_files = {
   -- Seeded journal histories for property tests
   'test/test_gen_journal.lua',
   'test/test_lock.lua',
+  'test/test_sim_lock.lua',
   -- Persistence
   'test/test_persistence.lua',
   -- Multi-instance sync
