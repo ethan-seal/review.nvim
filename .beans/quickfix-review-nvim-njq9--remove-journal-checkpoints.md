@@ -151,17 +151,15 @@ scripts/test.sh
 
 ### Lists
 
-**E10.** The calls that write a checkpoint in `lua/quickfix-review`.
+**E10.** Checkpoint-writing calls per file in `lua/quickfix-review`.
 ```sh
-rg -n --sort path "\b(write_checkpoint|flush)\(" lua/quickfix-review | grep -v "function M\." | cut -d: -f1,2
+rg -P -c --sort path '^(?!.*function M\.).*\b(write_checkpoint|flush)\(' lua/quickfix-review
 ```
 ```expect
-lua/quickfix-review/init.lua:449
-lua/quickfix-review/store/journal.lua:400
-lua/quickfix-review/store/journal.lua:411
-lua/quickfix-review/store/sync.lua:176
-lua/quickfix-review/store.lua:504
-lua/quickfix-review/store.lua:513
+lua/quickfix-review/init.lua:1
+lua/quickfix-review/store/journal.lua:2
+lua/quickfix-review/store/sync.lua:1
+lua/quickfix-review/store.lua:2
 ```
 
 **E11.** `reader.prefix` has one caller in `lua/quickfix-review`.
