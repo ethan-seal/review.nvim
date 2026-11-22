@@ -279,9 +279,7 @@ local function applies(m, kind)
   if kind == 'remove_next' then return m.next ~= nil end
   if kind == 'headerless_next' then return m.next == nil end
   if kind == 'rewrite_tail' then return m.body[m.cur] == true end
-  -- Only the last segment: a sealed one rewritten after a move-on is not
-  -- told (quickfix-review-nvim-wuij)
-  if kind == 'rewrite_back' then return m.body[m.cur] == true and m.next == nil end
+  if kind == 'rewrite_back' then return m.body[m.cur] == true end
   return true
 end
 

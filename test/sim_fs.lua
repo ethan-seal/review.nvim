@@ -315,12 +315,19 @@ function M.new(rng)
   -- The scheduler: the seed picks the next live actor ({ name, co, store
   -- (optional) }), each resumed to its next fs call or wait; an actor with a
   -- store runs as that store (store/state.lua's Store:run), so the store
-  -- the modules work on is always the running actor's
+  -- the modules work on is always the running actor's. While S.only names
+  -- a live actor, only that one is resumed.
   function S.run(actors)
     while true do
       local live = {}
       for _, a in ipairs(actors) do
-        if coroutine.status(a.co) ~= 'dead' then table.insert(live, a) end
+        if coroutine.status(a.co) ~= 'dead' and (S.only == nil or S.only == a.name) then table.insert(live, a) end
+      end
+      if #live == 0 and S.only ~= nil then
+        S.only = nil
+        for _, a in ipairs(actors) do
+          if coroutine.status(a.co) ~= 'dead' then table.insert(live, a) end
+        end
       end
       if #live == 0 then
         S.actor = nil
