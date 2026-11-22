@@ -341,6 +341,28 @@ assert.run_test('jump treats a comment made through a symlink as this file', fun
   if not ok then error(err, 0) end
 end)
 
+assert.run_test('jump_comment float skipped when the cursor moved first', function()
+  qf.clear_review()
+  vim.cmd('only')
+  vim.fn.cursor(1, 1)
+  qf.add_comment('NOTE')
+  vim.fn.cursor(3, 1)
+  qf.add_comment('ISSUE')
+  vim.fn.cursor(1, 1)
+  qf.jump_comment(1)
+  assert.equals(vim.fn.line('.'), 3, 'on the next comment')
+  -- Moved before the scheduled view runs
+  vim.api.nvim_win_set_cursor(0, { 2, 0 })
+  local function floats()
+    return vim.tbl_filter(function(w) return vim.api.nvim_win_get_config(w).relative ~= '' end,
+      vim.api.nvim_list_wins())
+  end
+  vim.wait(100, function() return #floats() > 0 end)
+  assert.length(floats(), 0, 'no float')
+  vim.api.nvim_exec_autocmds('CursorMoved', {})
+  qf.clear_review()
+end)
+
 assert.run_test('jump crosses files in filename order and wraps across files', function()
   qf.clear_review()
   local dir = vim.fn.tempname()

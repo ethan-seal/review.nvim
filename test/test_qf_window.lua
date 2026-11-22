@@ -914,19 +914,6 @@ assert.run_test('jump: second relocation while finishing stays finishing', funct
   end)
 end)
 
-assert.run_test('jump: jump_comment float skipped when the cursor moved first', function()
-  add_two_comments()
-  vim.fn.cursor(1, 1)
-  qf.jump_comment(1)
-  assert.equals(vim.fn.line('.'), 3, 'on the next comment')
-  -- Moved before the scheduled view runs
-  vim.api.nvim_win_set_cursor(0, { 2, 0 })
-  vim.wait(100, function() return #floats() > 0 end)
-  assert.length(floats(), 0, 'no float')
-  reset_nav()
-  qf.clear_review()
-end)
-
 assert.run_test('jump: own_jump bracket restores the prior state', function()
   assert.equals(jump.state(), 'idle', 'idle')
   jump.on_event('own_edit_begin')
