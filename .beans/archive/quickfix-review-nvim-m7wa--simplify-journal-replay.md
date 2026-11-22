@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-m7wa
 title: Simplify journal replay
-status: todo
+status: completed
 type: epic
 priority: normal
 created_at: 2026-11-21T14:31:33Z
-updated_at: 2026-11-21T14:40:51Z
+updated_at: 2026-11-22T14:39:24Z
 ---
 
 ## Review
