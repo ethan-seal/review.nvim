@@ -461,7 +461,7 @@ review. Replacing the quickfix list (LSP references, |:grep|) doesn't
 touch the review, and `:cnext`/`:cprev` work as usual on the view.
 Landing on a review entry with `:cnext`, `:cprev`, `:cc`, `:cfirst` or
 `:clast` shows its comment float (set `auto_show = false` to turn this off).
-Other quickfix lists, and the |:ReviewTrash| list, never show it.
+Other quickfix lists, and the |:ReviewTrash| picker, never show it.
 
 Replies and approval:~
                                                       *quickfix-review-replies*
@@ -602,12 +602,22 @@ press `dd` to delete the comment under cursor.
 
                                                             *:ReviewTrash*
 :ReviewTrash            List the deleted and cleared comments, newest
-                        first, in a quickfix list of its own titled
-                        "Review trash" (the review's list is left alone).
-                        Each row shows when and how (delete or clear) the
-                        comment was removed, its kind, the first line of
-                        its body and its id. Every deleted or cleared
-                        comment stays in the trash.
+                        first, in a Telescope picker titled "Review trash"
+                        (no quickfix list is made or changed). Each row
+                        reads `path:line: <time> delete|clear <TYPE>:
+                        <body> [<id>]`: where the comment was, when and how
+                        it was removed (`?` for an unknown time), its kind,
+                        the first line of its body and its id; the prompt
+                        searches all of it. <CR> restores the selected
+                        comment (as |:ReviewRestore| {id}) and keeps the
+                        picker open with the same search; close it with
+                        Telescope's usual keys. The picker follows changes
+                        to the review, including other Neovims', keeping
+                        the search and selection. An empty trash says
+                        `The review trash is empty` and opens nothing;
+                        without Telescope it warns
+                        `quickfix-review: Telescope is not installed`.
+                        Every deleted or cleared comment stays in the trash.
 
                                                           *:ReviewRestore*
 :ReviewRestore [id]     Restore the deleted comment {id}, with the same id

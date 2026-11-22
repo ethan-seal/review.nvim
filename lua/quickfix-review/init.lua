@@ -89,22 +89,33 @@ function M.clear_review(opts)
   end
 end
 
-local TRASH_TITLE = 'Review trash'
+-- The Telescope modules the pickers use, or nil (after warning) when
+-- Telescope is not installed
+local function telescope()
+  if not pcall(require, 'telescope') then
+    vim.notify('quickfix-review: Telescope is not installed', vim.log.levels.WARN)
+    return nil
+  end
+  return {
+    pickers = require('telescope.pickers'),
+    finders = require('telescope.finders'),
+    conf = require('telescope.config').values,
+    actions = require('telescope.actions'),
+    action_state = require('telescope.actions.state'),
+  }
+end
 
--- Show the deleted comments, newest first, in a quickfix list of their own
--- (titled "Review trash"; the review's list is left alone). Each row carries
--- the comment's id in user_data.
+-- Show the deleted comments, newest first, in a Telescope picker titled
+-- "Review trash" (see trash.pick); Enter restores the selected one.
 function M.show_trash()
   local list = store.trash_list()
   if #list == 0 then
     print('The review trash is empty')
     return
   end
-  local items = {}
-  for _, r in ipairs(require('quickfix-review.trash').rows(list)) do
-    table.insert(items, { filename = r.filename, lnum = r.lnum, col = 1, text = r.text, user_data = { id = r.id } })
-  end
-  vim.fn.setqflist({}, ' ', { title = TRASH_TITLE, items = items })
+  local t = telescope()
+  if not t then return end
+  require('quickfix-review.trash').pick(t, list, M.restore_comment)
 end
 
 -- Restore deleted comments. With an id, that comment; without one, the most
@@ -204,16 +215,10 @@ end
 -- is made, switched or reordered. Telescope's own split and tab selections
 -- keep Telescope's behaviour.
 function M.pick()
-  local ok = pcall(require, 'telescope')
-  if not ok then
-    vim.notify('quickfix-review: Telescope is not installed', vim.log.levels.WARN)
-    return
-  end
-  local pickers = require('telescope.pickers')
-  local finders = require('telescope.finders')
-  local conf = require('telescope.config').values
-  local actions = require('telescope.actions')
-  local action_state = require('telescope.actions.state')
+  local t = telescope()
+  if not t then return end
+  local pickers, finders, conf = t.pickers, t.finders, t.conf
+  local actions, action_state = t.actions, t.action_state
   local view = require('quickfix-review.store.view')
 
   -- The store's own records: a copy with a stale anchor would make the

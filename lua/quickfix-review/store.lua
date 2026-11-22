@@ -137,6 +137,12 @@ function M.set_on_change(fn)
   view.set_on_change(fn)
 end
 
+-- Also call fn after any change to the comments, alongside set_on_change's
+-- callback. Returns a function that unsubscribes it.
+function M.subscribe(fn)
+  return view.subscribe(fn)
+end
+
 -- Called after every refill of the list view with (qf_id, idx before,
 -- idx after), so a selection the refill moved isn't taken for navigation
 function M.set_on_refill(fn)
@@ -204,7 +210,8 @@ function M.trash()
 end
 
 -- The deleted comments, newest removal first: { id, op ('delete' or
--- 'clear'), ts (unix ms, or nil), comment (its view, or the raw record) }
+-- 'clear'), ts (unix ms, or nil), comment (its view, or the raw record),
+-- journal (the events dir it was read from, as events_dir()) }
 function M.trash_list()
   sync.sync()
   return M.trash_entries()
@@ -215,11 +222,13 @@ function M.trash_entries()
   local root = state.review().root
   local removed = journal.removed()
   local out = {}
+  local key = journal.key()
   for i = #removed, 1, -1 do
     local e = removed[i]
     local r = journal.trashed(e.id)
     if r then
-      table.insert(out, { id = e.id, op = e.op, ts = e.ts, comment = view.view_of(r, root, journal.rebases()) or r })
+      table.insert(out, { id = e.id, op = e.op, ts = e.ts, journal = key,
+        comment = view.view_of(r, root, journal.rebases()) or r })
     end
   end
   return out

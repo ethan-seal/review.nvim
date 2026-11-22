@@ -362,7 +362,7 @@ A pattern that doesn't accept those four values falls back to the default with a
 | `:ReviewApprove` | Approve the agent's last answer to the comment at cursor, or take the approval back when it is approved (you pick one when several cover the line) |
 | `:ReviewExport` | Export to markdown and clipboard |
 | `:ReviewClear` | Clear all comments (asks first; `:ReviewClear!` doesn't) |
-| `:ReviewTrash` | List deleted and cleared comments, newest first, in a quickfix list titled "Review trash" |
+| `:ReviewTrash` | Browse deleted and cleared comments, newest first, in a Telescope picker titled "Review trash"; `<CR>` restores the selected one and keeps the picker open |
 | `:ReviewRestore [id]` | Restore a deleted comment; with no id, the last one deleted, or every comment of the last `:ReviewClear` (asks first) |
 | `:ReviewHistory [id]` | Show the logged history of one comment, or the last 50 events |
 | `:ReviewReanchor` | Accept the current lines of the outdated comment at cursor: re-anchor it there, no longer outdated |

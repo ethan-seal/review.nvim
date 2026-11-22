@@ -28,6 +28,8 @@ local EMPTY = setmetatable({}, { __newindex = function() error('read-only', 2) e
 -- Id of the quickfix list showing the review, if one has been published
 local qf_id = nil
 local on_change = function(_) end
+-- Further change callbacks (store.subscribe), keyed by their unsubscribe token
+local subscribers = {}
 -- Called after every refill of the list view: (qf_id, idx before, idx after)
 local on_refill = function(_, _, _) end
 
@@ -163,6 +165,7 @@ function M.render(defer_view)
   if state.current() ~= state.default() then return end
   if defer_view then refresh_view_later() else refresh_view() end
   on_change(st().comments)
+  for _, fn in pairs(subscribers) do fn(st().comments) end
 end
 
 -- The comments, in creation order. Treat as read-only.
@@ -235,6 +238,14 @@ end
 -- Called after any change to the comments, including ones read from disk
 function M.set_on_change(fn)
   on_change = fn
+end
+
+-- Also call fn after any change to the comments, alongside set_on_change's
+-- callback. Returns a function that unsubscribes it.
+function M.subscribe(fn)
+  local token = {}
+  subscribers[token] = fn
+  return function() subscribers[token] = nil end
 end
 
 -- Called after every refill of the list view with (qf_id, idx before,
