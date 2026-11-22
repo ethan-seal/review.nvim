@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-yz48
 title: Clear only the listed comments with qfr.lua clear <id>...
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-20T17:27:36Z
-updated_at: 2026-11-21T14:35:34Z
+updated_at: 2026-11-22T18:54:50Z
 ---
 
 ## Review
