@@ -5,7 +5,8 @@ status: todo
 type: feature
 priority: normal
 created_at: 2026-11-08T04:29:50Z
-updated_at: 2026-11-17T02:25:40Z
+updated_at: 2026-11-21T14:35:34Z
+parent: quickfix-review-nvim-jto9
 ---
 
 ## Review
