@@ -91,10 +91,6 @@ end
 
 local TRASH_TITLE = 'Review trash'
 
-local function first_line(s)
-  return (tostring(s or ''):match('^[^\n]*'))
-end
-
 -- Show the deleted comments, newest first, in a quickfix list of their own
 -- (titled "Review trash"; the review's list is left alone). Each row carries
 -- the comment's id in user_data.
@@ -105,20 +101,8 @@ function M.show_trash()
     return
   end
   local items = {}
-  for _, t in ipairs(list) do
-    local c = t.comment
-    -- Where it was: its anchor, not store.range(), which would place a
-    -- tracking mark for a comment that is not live
-    local lnum = tonumber(type(c.anchor) == 'table' and c.anchor.lnum or c.lnum) or 1
-    local time = type(t.ts) == 'number' and os.date('%Y-%m-%d %H:%M', math.floor(t.ts / 1000)) or '?'
-    table.insert(items, {
-      filename = c.filename,
-      lnum = lnum,
-      col = 1,
-      text = string.format('%s %s %s: %s [%s]', time, t.op, tostring(c.kind or 'note'):upper(),
-        first_line(c.body), t.id),
-      user_data = { id = t.id },
-    })
+  for _, r in ipairs(require('quickfix-review.trash').rows(list)) do
+    table.insert(items, { filename = r.filename, lnum = r.lnum, col = 1, text = r.text, user_data = { id = r.id } })
   end
   vim.fn.setqflist({}, ' ', { title = TRASH_TITLE, items = items })
 end

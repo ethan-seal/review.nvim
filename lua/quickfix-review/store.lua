@@ -207,6 +207,11 @@ end
 -- 'clear'), ts (unix ms, or nil), comment (its view, or the raw record) }
 function M.trash_list()
   sync.sync()
+  return M.trash_entries()
+end
+
+-- As trash_list, from the review as loaded, without syncing
+function M.trash_entries()
   local root = state.review().root
   local removed = journal.removed()
   local out = {}
