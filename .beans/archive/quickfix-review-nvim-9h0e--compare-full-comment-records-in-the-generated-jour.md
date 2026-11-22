@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-9h0e
 title: Compare full comment records in the generated journal tests
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-19T21:11:20Z
-updated_at: 2026-11-21T15:20:17Z
+updated_at: 2026-11-22T16:04:07Z
 parent: quickfix-review-nvim-lmmg
 ---
 
