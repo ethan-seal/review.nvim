@@ -29,6 +29,7 @@ local uv = vim.uv or vim.loop
 
 -- The segment format version; read, never written through
 local VERSION = require('quickfix-review.log').VERSION
+local segment = require('quickfix-review.store.segment')
 
 -- Seeds per property without QFR_SEED, and steps per history
 M.SEEDS = 200
@@ -143,8 +144,6 @@ end
 ---------------------------------------------------------------------------
 -- File helpers (io.open and libuv only)
 
-local function seg_name(n) return string.format('%06d.jsonl', n) end
-local function seg_path(events, n) return events .. '/' .. seg_name(n) end
 
 local function fail(what, path, err)
   error(string.format('gen_journal: could not %s %s: %s', what, path, tostring(err)), 0)
@@ -192,10 +191,10 @@ local function stage_and_rename(events, n, bytes, k)
   if not fh then fail('create', tmp, err) end
   fh:write(bytes)
   fh:close()
-  local ok, rerr = uv.fs_rename(tmp, seg_path(events, n))
+  local ok, rerr = uv.fs_rename(tmp, segment.path(events, n))
   if not ok then
     os.remove(tmp)
-    fail('rename over', seg_path(events, n), rerr)
+    fail('rename over', segment.path(events, n), rerr)
   end
 end
 
@@ -317,9 +316,9 @@ local function whole_line(m, ev, describe)
   if m.torn and m.torn.seg == n then m.torn = nil end -- the \n written first closes it for good
   m.body[n] = true
   return {
-    describe = describe .. ' ' .. seg_name(n),
+    describe = describe .. ' ' .. segment.name(n),
     event = ev,
-    run = function(events) append(seg_path(events, n), bytes, true) end,
+    run = function(events) append(segment.path(events, n), bytes, true) end,
   }
 end
 
@@ -365,8 +364,8 @@ function make.torn(m)
   m.torn = { seg = n, rest = rest, id = ev.comment.id }
   m.body[n] = true
   return {
-    describe = string.format('torn: append %d of %d bytes of add %s to %s', k, #line, ev.comment.id, seg_name(n)),
-    run = function(events) append(seg_path(events, n), head, true) end,
+    describe = string.format('torn: append %d of %d bytes of add %s to %s', k, #line, ev.comment.id, segment.name(n)),
+    run = function(events) append(segment.path(events, n), head, true) end,
   }
 end
 
@@ -375,8 +374,8 @@ function make.complete(m)
   m.torn = nil
   table.insert(m.live, t.id)
   return {
-    describe = string.format('complete: append the last %d bytes of add %s to %s', #t.rest, t.id, seg_name(t.seg)),
-    run = function(events) append(seg_path(events, t.seg), t.rest, false) end,
+    describe = string.format('complete: append the last %d bytes of add %s to %s', #t.rest, t.id, segment.name(t.seg)),
+    run = function(events) append(segment.path(events, t.seg), t.rest, false) end,
   }
 end
 
@@ -389,11 +388,11 @@ function make.seal(m)
     m.next = 'headed'
   end
   return {
-    describe = 'seal: create ' .. seg_name(n) .. ' holding only a header',
+    describe = 'seal: create ' .. segment.name(n) .. ' holding only a header',
     run = function(events)
       if n == 1 then vim.fn.mkdir(events, 'p') end
-      local fh, err = io.open(seg_path(events, n), 'wb')
-      if not fh then fail('create', seg_path(events, n), err) end
+      local fh, err = io.open(segment.path(events, n), 'wb')
+      if not fh then fail('create', segment.path(events, n), err) end
       fh:write(bytes)
       fh:close()
     end,
@@ -414,7 +413,7 @@ function make.replace_current(m, step_no)
   if m.torn and m.torn.seg == n then m.torn = nil end
   local _, run = replace(m, n, k, step_no)
   return {
-    describe = string.format('replace_current: rename a new %s (header + %s) over it', seg_name(n), count_adds(k)),
+    describe = string.format('replace_current: rename a new %s (header + %s) over it', segment.name(n), count_adds(k)),
     run = run,
   }
 end
@@ -426,7 +425,7 @@ function make.replace_next(m, step_no)
   m.next = 'headed'
   local _, run = replace(m, n, k, step_no)
   return {
-    describe = string.format('replace_next: rename a new %s (header + %s) over %s', seg_name(n), count_adds(k),
+    describe = string.format('replace_next: rename a new %s (header + %s) over %s', segment.name(n), count_adds(k),
       was and ('the ' .. was .. ' one') or 'nothing'),
     run = run,
   }
@@ -437,10 +436,10 @@ function make.remove_next(m)
   m.next = nil
   m.body[n] = nil
   return {
-    describe = 'remove_next: remove ' .. seg_name(n),
+    describe = 'remove_next: remove ' .. segment.name(n),
     run = function(events)
-      local ok, err = os.remove(seg_path(events, n))
-      if not ok then fail('remove', seg_path(events, n), err) end
+      local ok, err = os.remove(segment.path(events, n))
+      if not ok then fail('remove', segment.path(events, n), err) end
     end,
   }
 end
@@ -452,10 +451,10 @@ function make.headerless_next(m)
   m.next = 'headerless'
   m.body[n] = nil
   return {
-    describe = string.format('headerless_next: create %s holding %s and no header', seg_name(n), count_adds(k)),
+    describe = string.format('headerless_next: create %s holding %s and no header', segment.name(n), count_adds(k)),
     run = function(events)
-      local fh, err = io.open(seg_path(events, n), 'wb')
-      if not fh then fail('create', seg_path(events, n), err) end
+      local fh, err = io.open(segment.path(events, n), 'wb')
+      if not fh then fail('create', segment.path(events, n), err) end
       fh:write(bytes)
       fh:close()
     end,
@@ -469,11 +468,11 @@ function make.rewrite_tail(m)
   local sub = m.rng:int(1, MOD - 1)
   return {
     describe = string.format('rewrite_tail: rewrite bytes in place in the last %d of %s (sub-seed %d)', TAIL,
-      seg_name(n), sub),
+      segment.name(n), sub),
     -- Positions are picked against the file as it is when the step runs:
     -- never a \n, never on the header line, so lines and the header survive
     run = function(events)
-      local path = seg_path(events, n)
+      local path = segment.path(events, n)
       local data = read_all(path)
       if not data then fail('read', path, 'missing') end
       local first_nl = data:find('\n', 1, true) or #data
@@ -499,9 +498,9 @@ function make.rewrite_back(m)
   local sub = m.rng:int(1, MOD - 1)
   return {
     describe = string.format('rewrite_back: rewrite bytes in place anywhere after the header of %s (sub-seed %d)',
-      seg_name(n), sub),
+      segment.name(n), sub),
     run = function(events)
-      local path = seg_path(events, n)
+      local path = segment.path(events, n)
       local data = read_all(path)
       if not data then fail('read', path, 'missing') end
       local first_nl = data:find('\n', 1, true) or #data
