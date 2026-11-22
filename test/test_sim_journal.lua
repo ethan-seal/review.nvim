@@ -77,17 +77,17 @@ local function header_end(data)
   return nil
 end
 
--- Each write ticks the clock: a new mtime and ctime (Rule 2)
+-- Each write ticks the one clock: a new mtime and ctime (Rule 2)
 local function append_to(S, path, bytes)
   local f = S.files[S.paths[path]]
-  f.data = f.data .. bytes
-  f.mtime = S.tick()
+  local t = S.tick()
+  f.data, f.mtime, f.ctime = f.data .. bytes, t, t
 end
 
 local function write_at(S, path, p, ch)
   local f = S.files[S.paths[path]]
-  f.data = f.data:sub(1, p - 1) .. ch .. f.data:sub(p + 1)
-  f.mtime = S.tick()
+  local t = S.tick()
+  f.data, f.mtime, f.ctime = f.data:sub(1, p - 1) .. ch .. f.data:sub(p + 1), t, t
 end
 
 -- `list` (comment records), every field of each, printed
@@ -477,7 +477,7 @@ local function run(seed, opts)
   end
   S.bind = function(...)
     local f = orig_bind(...)
-    f.born = S.clock
+    f.born = S.now_ns
     return f
   end
   S.fs.flock = function(fd, op)
@@ -489,7 +489,7 @@ local function run(seed, opts)
   sync.sync_data = function(...)
     local fd = S.actor and ctx.lock_fd[S.actor]
     local h = fd and S.handles[fd]
-    if h and h.path == LOC.flock and S.locks[h.ino] == fd then ctx.lock_at[S.actor] = S.clock end
+    if h and h.path == LOC.flock and S.locks[h.ino] == fd then ctx.lock_at[S.actor] = S.now_ns end
     return orig_sync(...)
   end
   -- No append behind: a headed next segment there when the store's locked

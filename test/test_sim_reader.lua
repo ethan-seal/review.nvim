@@ -108,7 +108,8 @@ local function new_sim(rng)
           error(step.describe .. ' changed ' .. name(path) .. ' other than by an append', 0)
         end
         note('editor', string.format('append %d bytes to %s (ino %d)', #data - #f.data, name(path), ino))
-        f.data, f.mtime = data, S.tick()
+        local t = S.tick()
+        f.data, f.mtime, f.ctime = data, t, t
       end
     end
   end

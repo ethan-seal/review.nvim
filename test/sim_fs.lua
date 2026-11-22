@@ -2,9 +2,11 @@
 -- call (file.disk's names and returns) yields to the scheduler first, when
 -- made by an actor, so a seed decides how the actors' calls interleave.
 --
--- State: files by inode ({ ino, data, mtime, mode }), the inode each file
--- path is bound to, the directories by path, the open handles (fd -> { ino,
--- path, dir, append }) and the flocks (ino -> the fd holding it).
+-- State: files by inode ({ ino, data, mtime, ctime, mode }), the inode each
+-- file path is bound to, the directories by path ({ ino, mtime, ctime }),
+-- the open handles (fd -> { ino, path, dir, append, owner: the actor that
+-- opened it }), the flocks (ino -> the fd holding it), the clock (now_ns)
+-- and the process table (alive: pid -> true).
 -- - Open handles: fstat, read and write go through the handle's inode, never
 --   the path, so a handle keeps the file it opened across a rename or a
 --   replacement (S.bind).
@@ -15,6 +17,14 @@
 --   releases it.
 -- - Directories: mkdir of an existing path fails EEXIST; rmdir removes only
 --   an empty directory; rename moves a directory with its entries.
+-- - Times: one clock, S.now_ns, which the stores read (S.new_store), stamps
+--   every time as a kernel would: a new entry's mtime and ctime; its parent
+--   directory's on each create or remove in it (a rename is both); a file's
+--   on write and truncation; an inode's ctime on link, unlink and rename.
+--   Each fs call that stamps advances it 1 µs (tick), a store's wait by
+--   what it waits.
+-- - Processes: a store's pid is alive from S.new_store until S.kill kills
+--   its actor; any other pid is dead.
 -- - Stores (S.new_store): production stores (store/state.lua) on the
 --   review M.LOC, every service of theirs the simulation's.
 local M = {}
@@ -40,19 +50,21 @@ local function name(path) return vim.fs.basename(path) end
 -- A new simulation drawing from `rng` (gen_journal's PRNG)
 function M.new(rng)
   local S = { files = {}, paths = {}, dirs = { [''] = true, ['/'] = true }, handles = {}, locks = {}, trace = {},
-    clock = 0, now_ns = 0, next_ino = 1, next_fd = 3, actor = nil, flock_failed = {}, contended = 0 }
+    now_ns = 0, next_ino = 1, next_fd = 3, actor = nil, flock_failed = {}, contended = 0,
+    alive = {}, pending = {}, calls = {}, actors = {} }
 
+  -- A time stamp from the clock, advanced 1 µs: one per fs call that stamps
   local function tick()
-    S.clock = S.clock + 1
-    return { sec = 1700000000 + S.clock, nsec = S.clock % 1000 }
+    S.now_ns = S.now_ns + 1000
+    return { sec = 1700000000 + math.floor(S.now_ns / 1e9), nsec = S.now_ns % 1e9 }
   end
   local function stat_of(f)
-    return { dev = 1, ino = f.ino, size = #f.data, mtime = f.mtime, ctime = f.mtime, type = 'file',
+    return { dev = 1, ino = f.ino, size = #f.data, mtime = f.mtime, ctime = f.ctime, type = 'file',
       mode = 0x8000 + f.mode }
   end
   local function dir_stat(path)
     local d = S.dirs[path]
-    return { dev = 1, ino = d.ino, size = 4096, mtime = d.mtime, ctime = d.mtime, type = 'directory',
+    return { dev = 1, ino = d.ino, size = 4096, mtime = d.mtime, ctime = d.ctime, type = 'directory',
       mode = 0x4000 + 448 }
   end
   S.tick = tick
@@ -62,9 +74,16 @@ function M.new(rng)
   end
   local function is_dir(path) return S.dirs[path] ~= nil end
   local function exists(path) return S.paths[path] ~= nil or is_dir(path) end
-  local function new_dir(path)
-    S.dirs[path] = { ino = S.next_ino, mtime = tick() }
+  -- An entry was created in or removed from the directory `path`, at `t`
+  -- (the roots are never stamped)
+  local function dir_changed(path, t)
+    local d = S.dirs[path or '']
+    if type(d) == 'table' then d.mtime, d.ctime = t, t end
+  end
+  local function new_dir(path, t)
+    S.dirs[path] = { ino = S.next_ino, mtime = t, ctime = t }
     S.next_ino = S.next_ino + 1
+    dir_changed(parent(path), t)
   end
   -- The paths under `dir`, files and directories
   local function under(dir)
@@ -79,12 +98,17 @@ function M.new(rng)
     return out
   end
 
-  -- Bind `path` to a new file holding `data`, as one step
+  -- Bind `path` to a new file holding `data`, as one step: the file and its
+  -- directory stamped, and the ctime of a file it replaces
   function S.bind(path, data)
-    local f = { ino = S.next_ino, data = data, mtime = tick(), mode = 420 }
+    local t = tick()
+    local old = S.paths[path]
+    if old then S.files[old].ctime = t end
+    local f = { ino = S.next_ino, data = data, mtime = t, ctime = t, mode = 420 }
     S.next_ino = S.next_ino + 1
     S.files[f.ino] = f
     S.paths[path] = f.ino
+    dir_changed(parent(path), t)
     return f
   end
 
@@ -92,20 +116,60 @@ function M.new(rng)
   function S.mkdirs(path)
     if path == '' or is_dir(path) then return end
     S.mkdirs(parent(path) or '')
-    new_dir(path)
+    new_dir(path, tick())
   end
 
   -- Yield to the scheduler before an fs call, when run by an actor (LuaJIT:
-  -- coroutine.running() is nil on the main thread)
-  local function turn()
-    if coroutine.running() then coroutine.yield() end
+  -- coroutine.running() is nil on the main thread). While the actor is
+  -- parked here, `call` (the call it is about to make: { op, path, from,
+  -- to, fd, data, offset }, as the call has them) is S.pending[actor],
+  -- where S.kill finds it; S.calls[actor] counts the calls it parked at.
+  local function turn(call)
+    if not coroutine.running() then return end
+    local who = S.actor
+    if who then
+      S.pending[who] = call
+      S.calls[who] = (S.calls[who] or 0) + 1
+    end
+    coroutine.yield()
+    if who then S.pending[who] = nil end
+  end
+
+  -- A pending call, as the trace shows it
+  local function call_text(call)
+    if call.fd then
+      local h = S.handles[call.fd]
+      return string.format('%s fd %d (%s)', call.op, call.fd, h and name(h.path) or 'closed')
+    end
+    if call.to then return string.format('%s %s %s', call.op, name(call.from), name(call.to)) end
+    return call.op .. ' ' .. name(call.path)
+  end
+
+  -- Write `data` through the handle `h`: at the end of the file for an
+  -- append handle or without an offset, else at `offset`. Returns where.
+  local function put(h, data, offset)
+    local f = S.files[h.ino]
+    local at = (h.append or offset == nil) and #f.data or offset
+    if #f.data < at then f.data = f.data .. string.rep('\0', at - #f.data) end
+    f.data = f.data:sub(1, at) .. data .. f.data:sub(at + #data + 1)
+    local t = tick()
+    f.mtime, f.ctime = t, t
+    return at
+  end
+
+  -- Close `fd`, releasing its flock. Returns its handle.
+  local function drop(fd)
+    local h = S.handles[fd]
+    S.handles[fd] = nil
+    if h.ino and S.locks[h.ino] == fd then S.locks[h.ino] = nil end
+    return h
   end
 
   local fs = {}
   S.fs = fs
 
   function fs.stat(path)
-    turn()
+    turn({ op = 'stat', path = path })
     if is_dir(path) then
       note('stat ' .. name(path) .. ' -> dir')
       return dir_stat(path)
@@ -118,12 +182,12 @@ function M.new(rng)
 
   -- flags: 'r', 'a', 'a+', 'w', 'wx'
   function fs.open(path, flags, mode)
-    turn()
+    turn({ op = 'open', path = path, flags = flags })
     local fd = S.next_fd
     if is_dir(path) then
       if flags ~= 'r' then return fail('EISDIR', path) end
       S.next_fd = fd + 1
-      S.handles[fd] = { path = path, dir = true }
+      S.handles[fd] = { path = path, dir = true, owner = S.actor }
       note(string.format('open %s -> fd %d (dir)', name(path), fd))
       return fd
     end
@@ -142,17 +206,18 @@ function M.new(rng)
       ino = f.ino
     elseif flags == 'w' then
       local f = S.files[ino]
-      f.data, f.mtime = '', tick()
+      local t = tick()
+      f.data, f.mtime, f.ctime = '', t, t
     end
     S.next_fd = fd + 1
-    S.handles[fd] = { ino = ino, path = path, append = flags:sub(1, 1) == 'a' }
+    S.handles[fd] = { ino = ino, path = path, append = flags:sub(1, 1) == 'a', owner = S.actor }
     if S.on_open then S.on_open(path, ino) end
     note(string.format('open %s %s -> fd %d (ino %d)', name(path), flags, fd, ino))
     return fd
   end
 
   function fs.fstat(fd)
-    turn()
+    turn({ op = 'fstat', fd = fd })
     local h = S.handles[fd]
     if h.dir then return dir_stat(h.path) end
     local st = stat_of(S.files[h.ino])
@@ -161,7 +226,7 @@ function M.new(rng)
   end
 
   function fs.read(fd, size, offset)
-    turn()
+    turn({ op = 'read', fd = fd })
     local h = S.handles[fd]
     local data = S.files[h.ino].data:sub(offset + 1, offset + size)
     note(string.format('read fd %d (%s, ino %d) [%d, +%d) -> %d bytes', fd, name(h.path), h.ino, offset, size,
@@ -172,35 +237,29 @@ function M.new(rng)
   -- At the end of the file for an append handle or without an offset,
   -- else at `offset`
   function fs.write(fd, data, offset)
-    turn()
+    turn({ op = 'write', fd = fd, data = data, offset = offset })
     local h = S.handles[fd]
-    local f = S.files[h.ino]
-    local at = (h.append or offset == nil) and #f.data or offset
-    if #f.data < at then f.data = f.data .. string.rep('\0', at - #f.data) end
-    f.data = f.data:sub(1, at) .. data .. f.data:sub(at + #data + 1)
-    f.mtime = tick()
+    local at = put(h, data, offset)
     note(string.format('write fd %d (%s, ino %d) %d bytes at %d', fd, name(h.path), h.ino, #data, at))
     return #data
   end
 
   function fs.fsync(fd)
-    turn()
+    turn({ op = 'fsync', fd = fd })
     note(string.format('fsync fd %d', fd))
     return true
   end
 
   function fs.close(fd)
-    turn()
-    local h = S.handles[fd]
-    S.handles[fd] = nil
-    if h.ino and S.locks[h.ino] == fd then S.locks[h.ino] = nil end
+    turn({ op = 'close', fd = fd })
+    local h = drop(fd)
     note(string.format('close fd %d (%s)', fd, name(h.path)))
     return true
   end
 
   -- LOCK_EX|LOCK_NB and LOCK_UN only (all lock.lua calls)
   function fs.flock(fd, op)
-    turn()
+    turn({ op = 'flock', fd = fd })
     local h = S.handles[fd]
     local holder = S.locks[h.ino]
     if op == LOCK_UN then
@@ -224,7 +283,7 @@ function M.new(rng)
   end
 
   function fs.link(from, to)
-    turn()
+    turn({ op = 'link', from = from, to = to })
     local ino = S.paths[from]
     if not ino then return fail('ENOENT', from) end
     if exists(to) then
@@ -233,33 +292,40 @@ function M.new(rng)
     end
     if not is_dir(parent(to) or '') then return fail('ENOENT', to) end
     S.paths[to] = ino
+    local t = tick()
+    S.files[ino].ctime = t
+    dir_changed(parent(to), t)
     note(string.format('link %s %s (ino %d)', name(from), name(to), ino))
     return true
   end
 
   function fs.unlink(path)
-    turn()
+    turn({ op = 'unlink', path = path })
     if is_dir(path) then return fail('EISDIR', path) end
-    if not S.paths[path] then return fail('ENOENT', path) end
+    local ino = S.paths[path]
+    if not ino then return fail('ENOENT', path) end
     S.paths[path] = nil
+    local t = tick()
+    S.files[ino].ctime = t
+    dir_changed(parent(path), t)
     note('unlink ' .. name(path))
     return true
   end
 
   function fs.mkdir(path)
-    turn()
+    turn({ op = 'mkdir', path = path })
     if exists(path) then
       note('mkdir ' .. name(path) .. ' -> EEXIST')
       return fail('EEXIST', path)
     end
     if not is_dir(parent(path) or '') then return fail('ENOENT', path) end
-    new_dir(path)
+    new_dir(path, tick())
     note('mkdir ' .. name(path))
     return true
   end
 
   function fs.rmdir(path)
-    turn()
+    turn({ op = 'rmdir', path = path })
     if S.paths[path] then return fail('ENOTDIR', path) end
     if not is_dir(path) then return fail('ENOENT', path) end
     if #under(path) > 0 then
@@ -267,18 +333,23 @@ function M.new(rng)
       return fail('ENOTEMPTY', path)
     end
     S.dirs[path] = nil
+    dir_changed(parent(path), tick())
     note('rmdir ' .. name(path))
     return true
   end
 
   function fs.rename(from, to)
-    turn()
+    turn({ op = 'rename', from = from, to = to })
     if not exists(from) then return fail('ENOENT', from) end
     if not is_dir(parent(to) or '') then return fail('ENOENT', to) end
     if from == to then return true end
+    local t
     if S.paths[from] then
       if is_dir(to) then return fail('EISDIR', to) end
+      t = tick()
+      if S.paths[to] then S.files[S.paths[to]].ctime = t end
       S.paths[to], S.paths[from] = S.paths[from], nil
+      S.files[S.paths[to]].ctime = t
     else
       if S.paths[to] then return fail('ENOTDIR', to) end
       if to:sub(1, #from + 1) == from .. '/' then return fail('EINVAL', to) end
@@ -286,6 +357,7 @@ function M.new(rng)
         if #under(to) > 0 then return fail('ENOTEMPTY', to) end
         S.dirs[to] = nil
       end
+      t = tick()
       for _, p in ipairs(under(from)) do
         local moved = to .. p:sub(#from + 1)
         if S.paths[p] then
@@ -295,7 +367,10 @@ function M.new(rng)
         end
       end
       S.dirs[to], S.dirs[from] = S.dirs[from], nil
+      S.dirs[to].ctime = t
     end
+    dir_changed(parent(from), t)
+    dir_changed(parent(to), t)
     note('rename ' .. name(from) .. ' ' .. name(to))
     return true
   end
@@ -313,7 +388,7 @@ function M.new(rng)
   end
 
   function fs.list(dir)
-    turn()
+    turn({ op = 'list', path = dir })
     if not is_dir(dir) then return fail('ENOENT', dir) end
     local out, prefix = {}, dir .. '/'
     for _, p in ipairs(under(dir)) do
@@ -324,10 +399,13 @@ function M.new(rng)
   end
 
   -- A store on this simulation, on the review M.LOC: its fs, clock and
-  -- wait are S's, its entropy drawn from `rng`, its pid `pid`. Its wait
+  -- wait are S's, its entropy drawn from `rng`, its pid `pid`, alive in the
+  -- process table (S.alive) from now on, even if another store had it,
+  -- until S.kill kills its actor. Its pid_alive reads that table. Its wait
   -- yields to the scheduler and advances the clock: the holder moves while
   -- this store waits, and it never sleeps.
   function S.new_store(rng, pid)
+    S.alive[pid] = true
     return state.new({
       review = function() return M.LOC end,
       fs = fs,
@@ -348,25 +426,87 @@ function M.new(rng)
         return table.concat(out)
       end,
       pid = function() return pid end,
-      pid_alive = function() return true end,
+      pid_alive = function(p) return S.alive[p] == true end,
     })
+  end
+
+  -- Process death: kill the actor `victim` (of this S.run or an earlier
+  -- one) where it is parked, as the kernel ends a killed process. The
+  -- scheduler never resumes it, so none of its code runs again: no release,
+  -- no rmdir, no temp removal. The fs closes every description it opened,
+  -- releasing their flocks; its files, directories and bytes stay. A
+  -- pending write lands a prefix of its bytes: `bytes` of them, or a seeded
+  -- 0 to all; any other pending call never happens. Its store's pid is
+  -- dead in the process table from now on, until a later store is given it.
+  --
+  -- Property. After a kill, the files hold what the dead Neovim would leave
+  -- on a real kernel, so the checks against them judge production code,
+  -- not the simulator.
+  -- - Rule 1, torn at a write only. A real kernel makes each rename, link,
+  --   mkdir, rmdir or unlink of a killed process atomic, and a call never
+  --   made leaves nothing. Every byte write a store makes on the fs is a
+  --   segment append, a new segment's temp or the pid file, so the torn
+  --   bytes a reader can meet are a segment's tail and a pid file; a torn
+  --   temp never reaches its name.
+  -- - Rule 2, one clock. Every timestamp the lock's staleness and the
+  --   reader's stat identity read, and every lock wait's deadline, run on
+  --   the clock the stores read (S.now_ns): a lock directory's mtime moves
+  --   when its pid file is created, and a segment's ctime when its temp name
+  --   is removed.
+  -- Not covered: the wait for the parent to reap: the pid is dead at once,
+  -- as a parent that reaps at once would make it; a slow reaper only delays
+  -- the break.
+  function S.kill(victim, bytes)
+    local a = assert(S.actors[victim], 'no actor ' .. tostring(victim))
+    assert(not a.killed, victim .. ' is already dead')
+    assert(S.actor ~= victim, victim .. ' can not kill itself')
+    a.killed = true
+    local call = S.pending[victim]
+    S.pending[victim] = nil
+    local at
+    if call and call.op == 'write' then
+      local n = bytes or rng:int(0, #call.data)
+      at = string.format('%s: %d of %d bytes land', call_text(call), n, #call.data)
+      -- No byte written changes nothing, its times included
+      if n > 0 then put(S.handles[call.fd], call.data:sub(1, n), call.offset) end
+    elseif call then
+      at = call_text(call) .. ': not done'
+    else
+      at = 'no fs call'
+    end
+    local fds = {}
+    for fd, h in pairs(S.handles) do
+      if h.owner == victim then table.insert(fds, fd) end
+    end
+    table.sort(fds)
+    for _, fd in ipairs(fds) do drop(fd) end
+    local pid = a.store and a.store.services.pid()
+    if pid then S.alive[pid] = nil end
+    table.insert(S.trace, string.format('kill %s at %s; fds closed: %s%s', victim, at,
+      #fds > 0 and table.concat(fds, ',') or 'none', pid and ('; pid ' .. pid .. ' dead') or ''))
   end
 
   -- The scheduler: the seed picks the next live actor ({ name, co, store
   -- (optional) }), each resumed to its next fs call or wait; an actor with a
   -- store runs as that store (store/state.lua's Store:run), so the store
   -- the modules work on is always the running actor's. While S.only names
-  -- a live actor, only that one is resumed.
+  -- a live actor, only that one is resumed. Before each pick S.on_step
+  -- (optional) is called, with every actor parked: it may kill one
+  -- (S.kill), which is never resumed again. Actors may be added to
+  -- `actors` while it runs.
   function S.run(actors)
+    local function runnable(a) return coroutine.status(a.co) ~= 'dead' and not a.killed end
     while true do
+      for _, a in ipairs(actors) do S.actors[a.name] = a end
+      if S.on_step then S.on_step() end
       local live = {}
       for _, a in ipairs(actors) do
-        if coroutine.status(a.co) ~= 'dead' and (S.only == nil or S.only == a.name) then table.insert(live, a) end
+        if runnable(a) and (S.only == nil or S.only == a.name) then table.insert(live, a) end
       end
       if #live == 0 and S.only ~= nil then
         S.only = nil
         for _, a in ipairs(actors) do
-          if coroutine.status(a.co) ~= 'dead' then table.insert(live, a) end
+          if runnable(a) then table.insert(live, a) end
         end
       end
       if #live == 0 then

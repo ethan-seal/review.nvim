@@ -66,6 +66,8 @@ local default_files = {
   'test/test_reader.lua',
   'test/test_sim_reader.lua',
   'test/test_sim_journal.lua',
+  -- Neovims killed mid-save
+  'test/test_sim_kill.lua',
   -- Log rotation and legacy migration
   'test/test_sealing.lua',
   -- Storage schema and upgrades
