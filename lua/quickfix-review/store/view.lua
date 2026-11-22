@@ -6,21 +6,24 @@ local M = {}
 
 local record = require('quickfix-review.store.record')
 local track = require('quickfix-review.track')
+local state = require('quickfix-review.store.state')
 local utils = require('quickfix-review.utils')
 
 local QF_TITLE = 'Code Review Comments'
 
--- The live comments, normalized: the view of the replayed log's comments
-local comments = {}
--- The live comments by the utils.path_key of their file (see in_file); nil
--- until first used after set_comments
-local by_path = nil
--- The live comments by id (see get); nil until first used after set_comments
-local by_id = nil
--- The key in by_path of each filename whose path did not resolve when the
--- index was built (its file or a directory on its path was missing), so
--- in_file can notice when one now resolves to another key
-local unresolved = {}
+-- This module's state, per store (store/state.lua):
+-- comments: the live comments, normalized: the view of the replayed log's
+--   comments
+-- by_path: the live comments by the utils.path_key of their file (see
+--   in_file); nil until first used after set_comments
+-- by_id: the live comments by id (see get); nil until first used after
+--   set_comments
+-- unresolved: the key in by_path of each filename whose path did not
+--   resolve when the index was built (its file or a directory on its path
+--   was missing), so in_file can notice when one now resolves to another key
+local st = state.slot('view', function()
+  return { comments = {}, by_path = nil, by_id = nil, unresolved = {} }
+end)
 local EMPTY = setmetatable({}, { __newindex = function() error('read-only', 2) end })
 -- Id of the quickfix list showing the review, if one has been published
 local qf_id = nil
@@ -68,7 +71,7 @@ local function view_items()
   return track.batch(function()
     local items = {}
     local per_file = {}
-    for i, c in ipairs(comments) do
+    for i, c in ipairs(st(state.default()).comments) do
       local positions = per_file[c.filename]
       if not positions then
         positions = track.positions(c.filename)
@@ -149,18 +152,19 @@ end
 -- on_change. Never called with the lock held.
 function M.render(defer_view)
   if defer_view then refresh_view_later() else refresh_view() end
-  on_change(comments)
+  on_change(st().comments)
 end
 
 -- The comments, in creation order. Treat as read-only.
-function M.comments() return comments end
+function M.comments() return st().comments end
 
 -- Replace the comments (a sync read the log)
 function M.set_comments(list)
-  comments = list
-  by_path = nil
-  by_id = nil
-  unresolved = {}
+  local s = st()
+  s.comments = list
+  s.by_path = nil
+  s.by_id = nil
+  s.unresolved = {}
 end
 
 -- The live comments on the file whose utils.path_key is `key`, in creation
@@ -170,19 +174,20 @@ end
 -- the index is rebuilt once it resolves to another key, so it is never
 -- stale; when every path resolved, that check costs nothing.
 function M.in_file(key)
-  if by_path and next(unresolved) then
-    for filename, k in pairs(unresolved) do
+  local s = st()
+  if s.by_path and next(s.unresolved) then
+    for filename, k in pairs(s.unresolved) do
       if utils.path_key(filename) ~= k then
-        by_path = nil
+        s.by_path = nil
         break
       end
     end
   end
-  if not by_path then
-    by_path = {}
-    unresolved = {}
+  if not s.by_path then
+    local by_path, unresolved = {}, {}
+    s.by_path, s.unresolved = by_path, unresolved
     local keys = {}
-    for _, c in ipairs(comments) do
+    for _, c in ipairs(s.comments) do
       local k = keys[c.filename]
       if not k then
         k = utils.path_key(c.filename)
@@ -199,20 +204,22 @@ function M.in_file(key)
       table.insert(list, c)
     end
   end
-  return by_path[key] or EMPTY
+  return s.by_path[key] or EMPTY
 end
 
 -- The live comment with this id, or nil (the same table comments() lists).
 -- Treat as read-only. The index is built on first use after the comments
 -- change.
 function M.get(id)
-  if not by_id then
-    by_id = {}
-    for _, c in ipairs(comments) do
+  local s = st()
+  if not s.by_id then
+    local by_id = {}
+    s.by_id = by_id
+    for _, c in ipairs(s.comments) do
       if by_id[c.id] == nil then by_id[c.id] = c end
     end
   end
-  return by_id[id]
+  return s.by_id[id]
 end
 
 -- Called after any change to the comments, including ones read from disk

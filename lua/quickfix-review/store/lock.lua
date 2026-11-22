@@ -11,15 +11,21 @@ local uv = vim.uv or vim.loop
 local M = {}
 
 local log = require('quickfix-review.log')
+local state = require('quickfix-review.store.state')
 
 local WAIT_MS = 1000
 
--- The lock paths this process holds, each to its fd (true for the mkdir
--- lock): a nested with_lock on a held path runs under the outer lock
-local held = {}
+-- This module's state, per store (store/state.lua):
+-- held: the lock paths the store holds, each to its fd (true for the mkdir
+--   lock): a nested with_lock on a held path runs under the outer lock
+-- flock_unsupported: the flock paths whose flock failed with anything but
+--   contention or ENOLCK: their review takes the mkdir lock alone, for the
+--   rest of the session. ENOLCK falls back for that call only; flock is
+--   tried again on the next.
+local st = state.slot('lock', function() return { held = {}, flock_unsupported = {} } end)
 
 -- Whether this process holds the lock at `path`
-function M.held(path) return held[path] ~= nil end
+function M.held(path) return st().held[path] ~= nil end
 
 local function timed_out(path) return false, 'Timed out waiting for the lock ' .. path end
 
@@ -46,17 +52,12 @@ local function errno_text(e)
   return 'errno ' .. tostring(e)
 end
 
--- The flock paths whose flock failed with anything but contention or
--- ENOLCK: their review takes the mkdir lock alone, for the rest of the
--- session. ENOLCK falls back for that call only; flock is tried again on the
--- next.
-local flock_unsupported = {}
-
--- Run fn with `path` flock'ed. The file is opened for appending (never
+-- Run fn with `path` flock'ed, for the store whose lock state is `S`. The
+-- file is opened for appending (never
 -- truncated nor written: its content is irrelevant) and kept open for as
 -- long as the lock is held; closing it releases the lock. Only contention
 -- is retried: any other failure returns nil, 'unsupported' and its errno.
-local function with_flock(path, fn)
+local function with_flock(S, path, fn)
   local fd, err = uv.fs_open(path, 'a', 420) -- 0644
   if not fd then return false, 'Could not lock ' .. path .. ': ' .. tostring(err) end
   local deadline = uv.hrtime() + WAIT_MS * 1e6
@@ -73,10 +74,10 @@ local function with_flock(path, fn)
     end
     uv.sleep(10)
   end
-  held[path] = fd
+  S.held[path] = fd
   local results = { pcall(fn) }
   -- No longer counted as held before the fd is closed
-  held[path] = nil
+  S.held[path] = nil
   pcall(ffi.C.flock, fd, LOCK_UN)
   uv.fs_close(fd)
   if not results[1] then error(results[2], 0) end
@@ -172,7 +173,7 @@ end
 -- Run fn with `lockdir` held: mkdir'ed, with this process's pid inside. A
 -- stale lock (see stale) is broken; one whose holder is alive, however old,
 -- is waited on for up to a second.
-local function with_mkdir(lockdir, fn)
+local function with_mkdir(S, lockdir, fn)
   local deadline = uv.hrtime() + WAIT_MS * 1e6
   while true do
     local got, err = take(lockdir)
@@ -191,9 +192,9 @@ local function with_mkdir(lockdir, fn)
       uv.sleep(5)
     end
   end
-  held[lockdir] = true
+  S.held[lockdir] = true
   local results = { pcall(fn) }
-  held[lockdir] = nil
+  S.held[lockdir] = nil
   release(lockdir)
   if not results[1] then error(results[2], 0) end
   return true, unpack(results, 2, table.maxn(results))
@@ -216,9 +217,13 @@ function M.with_lock(loc, fn)
   -- Either lock held means this process holds the review: after a fallback
   -- (ENOLCK) the flock would be tried again, and the mkdir lock under it
   -- would judge its own pid stale and break the outer lock
+  local S = st()
+  local held, flock_unsupported = S.held, S.flock_unsupported
   if held[loc.lock] or held[loc.flock] then return true, fn() end
-  if M.backend ~= 'flock' or flock_unsupported[loc.flock] then return with_mkdir(loc.lock, fn) end
-  local r = vim.F.pack_len(with_flock(loc.flock, function() return vim.F.pack_len(with_mkdir(loc.lock, fn)) end))
+  if M.backend ~= 'flock' or flock_unsupported[loc.flock] then return with_mkdir(S, loc.lock, fn) end
+  local r = vim.F.pack_len(with_flock(S, loc.flock, function()
+    return vim.F.pack_len(with_mkdir(S, loc.lock, fn))
+  end))
   if r[1] == true then return unpack(r[2], 1, r[2].n) end
   if r[1] == nil and r[2] == 'unsupported' then
     if r[3] ~= ENOLCK then flock_unsupported[loc.flock] = true end
@@ -227,7 +232,7 @@ function M.with_lock(loc, fn)
       'flock on ' .. loc.flock .. ' failed (' .. errno_text(r[3]) .. '); using the mkdir lock ' .. tostring(loc.lock) .. ' instead',
       vim.log.levels.WARN
     )
-    return with_mkdir(loc.lock, fn)
+    return with_mkdir(S, loc.lock, fn)
   end
   return unpack(r, 1, r.n)
 end

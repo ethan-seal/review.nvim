@@ -15,52 +15,53 @@ local notify = require('quickfix-review.notify')
 local reader = require('quickfix-review.store.reader')
 local reduce = require('quickfix-review.reduce')
 local segment = require('quickfix-review.store.segment')
+local state = require('quickfix-review.store.state')
 
 local uv = vim.uv or vim.loop
 
--- The journal replayed: records as logged, and the trash
-local reduced = reduce.new()
--- What `reduced` reflects:
--- { key = the review (loc.events), loc, mode = nil (no journal yet) or
---   'v3', reader (where the journal was read to: a cursor over its
---   segments, store/reader.lua; non-nil exactly when mode is 'v3') }
-local synced
+local function fresh(loc, mode)
+  return { key = loc and loc.events, loc = loc, mode = mode }
+end
 
--- Unreadable lines already warned about, by file path and header id, so
--- each is warned about once
-local seen = {}
+-- This module's state, per store (store/state.lua):
+-- reduced: the journal replayed: records as logged, and the trash
+-- synced: what `reduced` reflects:
+--   { key = the review (loc.events), loc, mode = nil (no journal yet) or
+--     'v3', reader (where the journal was read to: a cursor over its
+--     segments, store/reader.lua; non-nil exactly when mode is 'v3') }
+-- seen: unreadable lines already warned about, by file path and header id,
+--   so each is warned about once
+-- bad_notified: the error the review is currently refused for, so it is
+--   reported once rather than on every read and change
+local st = state.slot('journal', function()
+  return { reduced = reduce.new(), synced = fresh(nil, nil), seen = {}, bad_notified = nil }
+end)
 
 local function seen_lines(path, id)
+  local seen = st().seen
   local key = path .. '\0' .. tostring(id)
   seen[key] = seen[key] or {}
   return seen[key]
 end
 
-local function fresh(loc, mode)
-  return { key = loc and loc.events, loc = loc, mode = mode }
-end
-synced = fresh(nil, nil)
-
 -- Forget the review in memory and start on the one at `loc`, with no
 -- journal loaded yet (the next sync loads it)
 function M.switch(loc)
-  synced = fresh(loc, nil)
-  reduced = reduce.new()
+  local s = st()
+  s.synced = fresh(loc, nil)
+  s.reduced = reduce.new()
 end
 
 -- The review in memory (loc.events of its location), or nil
-function M.key() return synced.key end
+function M.key() return st().synced.key end
 
 -- nil (no journal yet) or 'v3'
-function M.mode() return synced.mode end
-
--- The error the review is currently refused for, so it is reported once
--- rather than on every read and change
-local bad_notified = nil
+function M.mode() return st().synced.mode end
 
 function M.refuse(e)
-  if e ~= bad_notified then
-    bad_notified = e
+  local s = st()
+  if e ~= s.bad_notified then
+    s.bad_notified = e
     vim.notify('quickfix-review: ' .. e .. '; the review will not be modified until the file is fixed',
       vim.log.levels.ERROR)
   end
@@ -68,7 +69,7 @@ function M.refuse(e)
 end
 
 -- The review read fine: a later refusal is reported again
-function M.clear_refusal() bad_notified = nil end
+function M.clear_refusal() st().bad_notified = nil end
 
 -- Run fn with the review's lock held (store/lock.lua), creating the storage
 -- dir first (and, in the repo, seeding local/.gitignore and
@@ -192,9 +193,10 @@ end
 function M.load(loc)
   local r, err = M.replay(loc.events)
   if not r then return false, err end
-  synced = fresh(loc, 'v3')
-  synced.reader = r.reader
-  reduced = r.state
+  local s = st()
+  s.synced = fresh(loc, 'v3')
+  s.synced.reader = r.reader
+  s.reduced = r.state
   return true, nil
 end
 
@@ -204,8 +206,10 @@ end
 -- review must be loaded again (`stale`). On failure nothing changes.
 -- Returns: ok, err, changed, stale
 function M.read_tail(loc)
+  local s = st()
+  local synced = s.synced
   if synced.key ~= loc.events or synced.mode ~= 'v3' then return true, nil, false, true end
-  local sink, count = sink_into(reduced)
+  local sink, count = sink_into(s.reduced)
   local res, err = reader.read(synced.reader, sink)
   if res == 'stale' then return true, nil, count() > 0, true end
   if not res then return false, err, count() > 0, false end
@@ -215,9 +219,9 @@ end
 -- The file mode of the review's files: the active file's, so a private
 -- review stays private
 local function file_mode()
-  local R = synced.reader
-  local st = R and uv.fs_stat(R.path)
-  return st and bit.band(st.mode, 511) or 420
+  local R = st().synced.reader
+  local stat = R and uv.fs_stat(R.path)
+  return stat and bit.band(stat.mode, 511) or 420
 end
 
 -- Start the journal at `loc`: segment 1, holding a new header, created
@@ -234,6 +238,7 @@ end
 -- highest-numbered one. Memory changes only by reading it back (a sync).
 -- Returns: as log.append
 function M.append(loc, events)
+  local synced = st().synced
   if synced.key ~= loc.events or synced.mode ~= 'v3' then
     return false, 'the review is not loaded'
   end
@@ -256,11 +261,12 @@ end
 -- A failure is only warned about: every event is already in the journal.
 -- Returns: true if a new segment was started
 function M.seal_if_due(loc)
+  local synced = st().synced
   if synced.mode ~= 'v3' or synced.key ~= loc.events then return false end
   local R = synced.reader
   local path = R.path
-  local st = uv.fs_stat(path)
-  if not st or st.size < option('segment_max_bytes') then return false end
+  local stat = uv.fs_stat(path)
+  if not stat or stat.size < option('segment_max_bytes') then return false end
   local mode = file_mode()
   local n = R.seg
   local function warn(e)
@@ -279,7 +285,7 @@ function M.seal_if_due(loc)
   -- review again, so there is nothing to warn about. The stale read changed
   -- nothing, so that sync sees the change again.
   if rok and stale then return false end
-  local now = synced.reader
+  local now = st().synced.reader
   if not rok or not now or now.seg ~= n + 1 then
     return warn(rerr or 'the new segment could not be read')
   end
@@ -288,32 +294,33 @@ end
 
 -- Where the review is read to: { mode, path, seg, offset, journal_id }
 function M.position()
+  local synced = st().synced
   local R = synced.reader or {}
   return { mode = synced.mode, path = R.path, seg = R.seg, offset = R.offset, journal_id = R.journal_id }
 end
 
 -- Test hook: a copy of the reader (store/reader.lua), or nil
-function M._reader() return vim.deepcopy(synced.reader) end
+function M._reader() return vim.deepcopy(st().synced.reader) end
 
 -- Views of the state. Treat every table returned as read-only.
 
 -- The live comment records, in the order they were added
-function M.comments() return reduced.comments end
+function M.comments() return st().reduced.comments end
 
 -- The live record with this id, or nil
-function M.get(id) return reduce.get(reduced, id) end
+function M.get(id) return reduce.get(st().reduced, id) end
 
 -- The trashed record with this id, or nil
-function M.trashed(id) return reduced.trash[id] end
+function M.trashed(id) return st().reduced.trash[id] end
 
 -- The trashed records, by id
-function M.trash() return reduced.trash end
+function M.trash() return st().reduced.trash end
 
 -- The removals, in the order they were made: { id, op, eid, ts }...
-function M.removed() return reduced.removed end
+function M.removed() return st().reduced.removed end
 
 -- The old project roots of the review (rebase events, see reduce.lua), or
 -- nil for a state from before them
-function M.rebases() return reduced.rebases end
+function M.rebases() return st().reduced.rebases end
 
 return M

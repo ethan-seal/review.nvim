@@ -6,26 +6,29 @@ local M = {}
 local journal = require('quickfix-review.store.journal')
 local location = require('quickfix-review.store.location')
 local migrate = require('quickfix-review.store.migrate')
+local state = require('quickfix-review.store.state')
 local view = require('quickfix-review.store.view')
 
--- Bumped by every sync_data, so a debounced sync can tell whether any other
--- sync (or change) ran since the last one
-local generation = 0
--- The last debounced sync that read the journal: { ns, gen, key }
-local last_debounced = nil
+-- This module's state, per store (store/state.lua):
+-- generation: bumped by every sync_data, so a debounced sync can tell
+--   whether any other sync (or change) ran since the last one
+-- last_debounced: the last debounced sync that read the journal:
+--   { ns, gen, key }
+local st = state.slot('sync', function() return { generation = 0, last_debounced = nil } end)
 local DEBOUNCE_NS = 200e6
 
 -- Test hook: how close together debounced syncs are skipped
 function M._set_debounce_ns(ns)
   DEBOUNCE_NS = ns
-  last_debounced = nil
+  st().last_debounced = nil
 end
 
 -- Whether a debounced sync can be skipped: the previous one ran less than
 -- DEBOUNCE_NS ago, no other sync ran since, and the review is the same
 local function recently_synced()
-  local last = last_debounced
-  if not last or last.gen ~= generation then return false end
+  local s = st()
+  local last = s.last_debounced
+  if not last or last.gen ~= s.generation then return false end
   if vim.uv.hrtime() - last.ns >= DEBOUNCE_NS then return false end
   return journal.key() == last.key and location.resolve().events == last.key
 end
@@ -37,7 +40,8 @@ end
 -- changed and the view needs rendering, even when not ok)
 function M.sync_data(opts)
   opts = opts or {}
-  generation = generation + 1
+  local s = st()
+  s.generation = s.generation + 1
   local loc = location.resolve()
   local changed = false
   -- A review that can't be read after a switch (or once its journal is
@@ -88,7 +92,7 @@ function M.sync(opts)
   local ok, err, changed = M.sync_data(opts)
   if changed then view.render((opts or {}).defer_view) end
   if debounce then
-    last_debounced = { ns = vim.uv.hrtime(), gen = generation, key = journal.key() }
+    st().last_debounced = { ns = vim.uv.hrtime(), gen = st().generation, key = journal.key() }
   end
   return ok, err
 end

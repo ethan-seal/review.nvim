@@ -5,6 +5,7 @@ local M = {}
 local config = require('quickfix-review.config')
 local notify = require('quickfix-review.notify')
 local segment = require('quickfix-review.store.segment')
+local state = require('quickfix-review.store.state')
 local utils = require('quickfix-review.utils')
 
 local uv = vim.uv or vim.loop
@@ -42,9 +43,10 @@ local uv = vim.uv or vim.loop
 -- git gave for this cwd is used, else the cwd itself with a warning, and the
 -- memo is only kept for RETRY_NS, so git is asked again (and the review
 -- moves to the real root once it answers; sync sees the changed log).
-local resolved = {}
--- The last root git gave, per cwd
-local good_roots = {}
+--
+-- This module's state, per store (store/state.lua): resolved, the memo
+-- above; good_roots, the last root git gave, per cwd; pinned, see resolve
+local st = state.slot('location', function() return { resolved = {}, good_roots = {}, pinned = nil } end)
 local RETRY_NS = 5e9
 
 -- Test hook: how long a fallback root is kept before git is asked again
@@ -52,6 +54,7 @@ local RETRY_NS = 5e9
 function M._set_retry_ns(ns)
   RETRY_NS = ns
   utils._set_retry_ns(ns)
+  local resolved = st().resolved
   if resolved.retry_at then resolved.retry_at = math.min(resolved.retry_at, uv.hrtime() + ns) end
 end
 
@@ -62,12 +65,13 @@ end
 local function project_root(cwd)
   local top, transient = utils.git_toplevel(cwd)
   if top then
-    good_roots[cwd] = top
+    st().good_roots[cwd] = top
     -- Warned about again if git fails for this cwd again
     notify.forget('fallback:' .. cwd)
     return top, false, true
   end
   if not transient then return cwd, false, false end
+  local good_roots = st().good_roots
   local guess = good_roots[cwd] or cwd
   local in_git = good_roots[cwd] ~= nil
   -- Warned about once per cwd while git keeps failing
@@ -159,13 +163,13 @@ end
 -- appended to, so two branches' appends merge as the union of their lines
 M.GITATTRIBUTES = '*.jsonl merge=union\n'
 
--- The location a change (mutate) resolved first: every resolve() during the
--- change returns it, so a fallback root's retry window expiring mid-change
--- can't send the change's syncs (and what they call) to another project
-local pinned = nil
-
+-- Returns the location a change (mutate) pinned (st().pinned): every
+-- resolve() during the change returns it, so a fallback root's retry window
+-- expiring mid-change can't send the change's syncs (and what they call) to
+-- another project
 function M.resolve()
-  if pinned then return pinned end
+  local s = st()
+  if s.pinned then return s.pinned end
   local explicit = config.options.storage_file
   if explicit ~= nil then
     return {
@@ -178,6 +182,7 @@ function M.resolve()
   end
   local cwd = vim.fn.getcwd(-1, -1)
   local opt = config.options.storage_dir
+  local resolved = s.resolved
   if resolved.cwd == cwd and resolved.opt == opt
       and (not resolved.retry_at or uv.hrtime() < resolved.retry_at) then
     return resolved
@@ -208,6 +213,7 @@ function M.resolve()
   -- ~ and $VARS are expanded; the result is absolute, without a trailing slash
   dir = (vim.fn.fnamemodify(vim.fs.normalize(dir), ':p'):gsub('(.)/+$', '%1'))
   resolved = in_repo and M.repo_location(dir) or M.stdpath_location(dir)
+  s.resolved = resolved
   resolved.cwd, resolved.opt, resolved.root = cwd, opt, root
   resolved.shared, resolved.per_project = shared, per_project
   resolved.retry_at = retry and uv.hrtime() + RETRY_NS or nil
@@ -221,10 +227,11 @@ end
 -- Returns: what fn returns
 function M.with_location(fn, ...)
   local loc = M.resolve()
-  local prev = pinned
-  pinned = loc
+  local s = st()
+  local prev = s.pinned
+  s.pinned = loc
   local res = vim.F.pack_len(pcall(fn, loc, ...))
-  pinned = prev
+  s.pinned = prev
   if not res[1] then error(res[2], 0) end
   return unpack(res, 2, res.n)
 end

@@ -26,9 +26,11 @@ local function hex(bytes)
   return (bytes:gsub('.', function(b) return string.format('%02x', b:byte()) end))
 end
 
--- Per-process, so two Neovims never mint the same eid
-local nonce = hex(assert(uv.random(4)))
-local counter = 0
+-- Per store (store/state.lua): nonce, per-process, so two Neovims never
+-- mint the same eid; counter, the events made
+local st = require('quickfix-review.store.state').slot('log', function()
+  return { nonce = hex(assert(uv.random(4))), counter = 0 }
+end)
 
 local function now_ms()
   local sec, usec = uv.gettimeofday()
@@ -37,10 +39,11 @@ end
 
 -- A new event: `fields` with op, eid and ts added
 function M.event(op, fields)
-  counter = counter + 1
+  local s = st()
+  s.counter = s.counter + 1
   local ev = fields or {}
   ev.op = op
-  ev.eid = nonce .. '-' .. counter
+  ev.eid = s.nonce .. '-' .. s.counter
   ev.ts = now_ms()
   return ev
 end
