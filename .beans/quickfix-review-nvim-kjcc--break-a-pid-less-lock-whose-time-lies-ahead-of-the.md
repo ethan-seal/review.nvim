@@ -5,7 +5,7 @@ status: todo
 type: bug
 priority: normal
 created_at: 2026-11-22T21:45:59Z
-updated_at: 2026-11-22T21:51:21Z
+updated_at: 2026-11-22T21:58:08Z
 ---
 
 ## Review
@@ -24,11 +24,11 @@ updated_at: 2026-11-22T21:51:21Z
 
 **Breaks or can't be undone:** nothing.
 
-**Not in this bean:** the startup temp-file cleanup, not planned; the simulated clock steps, quickfix-review-nvim-ypnq.
+**Not in this bean:** the simulated clock steps, quickfix-review-nvim-ypnq.
 
 **My choices, unconfirmed:** the same 10 s whether the clock was set back or the lock is old.
 
-**Root cause**: `stale` judges a lock with no pid by `time() - mtime.sec > STALE_SECONDS` [E1]. With the clock set back past the lock's mtime the difference is negative, so each attempt waits its 1 s and gives up [E2] and the add reports it [E3] until the clock passes mtime + 10 s:
+**Root cause**: `stale` judges a lock with no pid by `time() - mtime.sec > STALE_SECONDS` [E1]. `time()` is the wall clock and the wait's deadline is on `hrtime` [E5], so once the clock is set back past the lock's mtime, each attempt waits its 1 s and fails [E2][E3] until the clock passes mtime + 10 s:
 
 ```text
 12:00:00  Neovim A: mkdir lock, killed before writing its pid   (mtime 12:00:00)
@@ -82,8 +82,10 @@ scripts/test.sh
 
 **E1.** `lua/quickfix-review/store/lock.lua` `stale`: with no pid, stale when the store's `time()` minus the lock directory's `mtime.sec` exceeds `STALE_SECONDS` (10).
 
-**E2.** `lua/quickfix-review/store/lock.lua` `with_mkdir` retries a lock that is not stale until a deadline `WAIT_MS` (1000) ahead on `hrtime`, then returns `Timed out waiting for the lock <path>`.
+**E2.** `lua/quickfix-review/store/lock.lua` `with_mkdir` retries a lock that is not stale until a deadline `WAIT_MS` (1000) ahead on `hrtime`, then returns `Timed out waiting for the lock <path>`; `with_lock` takes it inside the flock, which a crashed holder's kernel released, and passes that error out unchanged.
 
 **E3.** `lua/quickfix-review/store.lua` `add` runs through `sync.mutate_at`, which reports a change the lock refused as `quickfix-review: <error>`; `journal.locked` passes the lock's error through unchanged.
 
 **E4.** `test/test_lock.lua` sets an old lock directory's mtime with `uv.fs_utime`.
+
+**E5.** `lua/quickfix-review/store/state.lua`: the default store's `time` is `os.time()`, its `hrtime` `uv.hrtime()`.
