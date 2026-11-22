@@ -588,18 +588,9 @@ end)
 -- syncing between them where the seed says
 
 local gen = dofile(test_helper.root .. '/test/gen_journal.lua')
-local COMMENT_KEYS = { 'id', 'filename', 'kind', 'body', 'response', 'lnum', 'end_lnum' }
 
--- `list` (comment records) as the fields the generator writes, printed
-local function shape(list)
-  local out = {}
-  for i, c in ipairs(list) do
-    local o = {}
-    for _, k in ipairs(COMMENT_KEYS) do o[k] = c[k] end
-    out[i] = o
-  end
-  return vim.inspect(out)
-end
+-- `list` (comment records), every field of each, printed
+local function shape(list) return vim.inspect(list) end
 
 -- The comments in memory, as shape prints them
 local function in_memory() return shape(require('quickfix-review.store.journal').comments()) end
