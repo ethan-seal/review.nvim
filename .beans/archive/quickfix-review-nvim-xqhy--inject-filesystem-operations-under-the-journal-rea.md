@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-xqhy
 title: Inject filesystem operations under the journal reader
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-18T17:40:07Z
-updated_at: 2026-11-22T00:33:08Z
+updated_at: 2026-11-22T15:31:50Z
 parent: quickfix-review-nvim-lmmg
 blocked_by:
     - quickfix-review-nvim-njq9
