@@ -369,6 +369,53 @@ assert.run_test('a sync after the picker closes does not refresh it', function()
   qf.clear_review()
 end)
 
+assert.run_test('with the trash picker open, a shifted file read and written through autowrite', function()
+  add_two_comments()
+  qf.delete_comment({ 1, 1 })
+  local path = vim.fn.tempname() .. '-aw.txt'
+  vim.fn.writefile({ 'a', 'b', 'c', 'd', 'e' }, path)
+  local ok, err = pcall(function()
+    vim.cmd('edit ' .. vim.fn.fnameescape(path))
+    vim.fn.cursor(3, 1)
+    qf.add_comment('ISSUE')
+    vim.api.nvim_set_current_buf(file_buf)
+    vim.cmd('bwipeout! ' .. vim.fn.bufnr(path))
+    vim.fn.writefile({ 'x', 'y', 'a', 'b', 'c', 'd', 'e' }, path)
+    local function signs_on(buf, lnum)
+      return #vim.api.nvim_buf_get_extmarks(buf, utils.get_ns_id(), { lnum - 1, 0 }, { lnum - 1, -1 }, {})
+    end
+    with_telescope(function(state)
+      qf.show_trash()
+      local p = state.picker
+      local trash = p:ids()
+      vim.cmd('edit ' .. vim.fn.fnameescape(path))
+      local buf = vim.api.nvim_get_current_buf()
+      assert.equals(signs_on(buf, 5), 1, 'sign follows the shift on read')
+      -- 'hidden' (on by default) would hide the buffer instead of writing it
+      vim.o.autowrite, vim.o.hidden = true, false
+      vim.api.nvim_buf_set_lines(buf, 0, 0, false, { 'top' })
+      vim.cmd('buffer ' .. file_buf)
+      assert.falsy(vim.bo[buf].modified, 'written through autowrite')
+      assert.equals(vim.fn.readfile(path)[1], 'top', 'on disk')
+      vim.wait(50, function() return false end)
+      assert.equals(signs_on(buf, 6), 1, 'sign on the new line')
+      assert.truthy(vim.api.nvim_buf_is_valid(p.bufnr), 'picker still open')
+      assert.truthy(vim.deep_equal(p:ids(), trash), 'picker rows unchanged')
+      vim.cmd('buffer ' .. buf)
+      vim.fn.cursor(1, 1)
+      qf.jump_comment(1)
+      assert.equals(vim.fn.line('.'), 6, ']r reaches the new line')
+      vim.api.nvim_exec_autocmds('CursorMoved', {})
+    end)
+  end)
+  vim.o.autowrite, vim.o.hidden = false, true
+  vim.api.nvim_set_current_buf(file_buf)
+  pcall(vim.cmd, 'bwipeout! ' .. vim.fn.fnameescape(path))
+  os.remove(path)
+  qf.clear_review()
+  if not ok then error(err, 0) end
+end)
+
 qf.clear_review()
 test_helper.cleanup_test_environment()
 

@@ -451,9 +451,9 @@ function M.setup(opts)
   vim.api.nvim_create_autocmd('DirChanged', {
     group = augroup,
     pattern = { 'global', 'auto' },
-    callback = function(args)
+    callback = function()
       track.forget_paths()
-      store.all({ defer_view = args.match == 'auto' })
+      store.all()
     end,
   })
 
@@ -474,18 +474,17 @@ function M.setup(opts)
   -- Read the review on entering any buffer, and draw signs for a file.
   -- Reading may pick up changes another Neovim logged (which redraws every
   -- buffer); otherwise only a buffer that changed since its signs were drawn
-  -- is redrawn. A quickfix jump may be entering the buffer: the list is
-  -- refilled after it (refilling during it would abort it with E925).
+  -- is redrawn.
   vim.api.nvim_create_autocmd('BufEnter', {
     group = augroup,
     callback = function(args)
       local file = utils.get_real_filepath(args.buf)
       if file == '' then
         -- Still sync: another Neovim's change is picked up on any BufEnter
-        store.all({ defer_view = true, debounce = true })
+        store.all({ debounce = true })
         return
       end
-      signs.on_buf_enter(args.buf, file, { defer_view = true, debounce = true })
+      signs.on_buf_enter(args.buf, file, { debounce = true })
     end
   })
 

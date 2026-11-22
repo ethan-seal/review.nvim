@@ -79,8 +79,8 @@ function M.sync_data(opts)
   return true, nil, changed
 end
 
--- sync_data, then render if the comments changed. opts.defer_view: as for
--- render. opts.debounce (for BufEnter and CursorHold, which may fire in
+-- sync_data, then render if the comments changed. opts.debounce (for
+-- BufEnter and CursorHold, which may fire in
 -- bursts): skip the sync when the last debounced one ran less than 200 ms
 -- ago with no other sync since, in the same review. Not for use under the
 -- lock (mutate_at renders after it instead).
@@ -89,7 +89,7 @@ function M.sync(opts)
   local debounce = opts and opts.debounce
   if debounce and recently_synced() then return true, nil end
   local ok, err, changed = M.sync_data(opts)
-  if changed then view.render((opts or {}).defer_view) end
+  if changed then view.render() end
   if debounce then
     st().last_debounced = { ns = state.hrtime(), gen = st().generation, key = journal.key() }
   end
@@ -106,8 +106,7 @@ end
 -- Returns: result, or nil if the change was refused or failed, and then
 -- 'partial' as a second value when some, but not all, of it was written, and
 -- the reason (a string, when one is known) as a third
--- opts.defer_view: as for store.all, for every sync the change makes
-function M.mutate_at(loc, build, opts)
+function M.mutate_at(loc, build)
   local partial = false
   -- Only the journal is read and written under the lock: the render any
   -- sync inside it needs happens once, after the lock is released
@@ -116,7 +115,7 @@ function M.mutate_at(loc, build, opts)
   -- an unusable journal once)
   local sync_err
   local function data()
-    local ok, serr, changed = M.sync_data(opts)
+    local ok, serr, changed = M.sync_data()
     dirty = dirty or changed
     if not ok then sync_err = serr end
     return ok
@@ -153,7 +152,7 @@ function M.mutate_at(loc, build, opts)
     end
     return nil, 'Could not write ' .. tostring(where) .. ': ' .. tostring(werr)
   end, fs)
-  if dirty then view.render(opts and opts.defer_view) end
+  if dirty then view.render() end
   if not pok then error(got, 0) end
   if not got then result, err = nil, result end
   if err then vim.notify('quickfix-review: ' .. err, vim.log.levels.ERROR) end

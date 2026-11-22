@@ -257,6 +257,45 @@ storage_test(':cd into the other repo switches the picker and the signs', functi
   pcall(vim.api.nvim_buf_delete, buf, { force = true })
 end)
 
+-- The trash picker stays open across a project switch: its next redraw
+-- lists the new project's trash, and Enter on a row of the old project,
+-- before that redraw, restores nothing in the new one
+storage_test(':cd and autochdir with the trash picker open show the new project\'s trash', function()
+  local a, file_a = make_repo('trash-a')
+  local b, file_b = make_repo('trash-b')
+  cd(a)
+  restart()
+  local _, store = mods()
+  note(file_a, 'in a')
+  local id_a = store.all()[1].id
+  assert.equals(store.remove(id_a), 1, 'removed in a')
+  cd(b)
+  note(file_b, 'in b')
+  local id_b = store.all()[1].id
+  assert.equals(store.remove(id_b), 1, 'removed in b')
+  cd(a)
+  test_helper.with_telescope(function(state)
+    qf.show_trash()
+    local p = state.picker
+    local function ids() return vim.tbl_map(function(e) return e.value end, p.results) end
+    assert.truthy(vim.deep_equal(ids(), { id_a }), "a's trash: " .. vim.inspect(ids()))
+
+    -- Global :cd, then Enter on a's row before the redraw
+    cd(b)
+    p.on_enter()
+    assert.length(store.all(), 0, 'nothing restored in b')
+    vim.wait(200, function() return vim.deep_equal(ids(), { id_b }) end)
+    assert.truthy(vim.deep_equal(ids(), { id_b }), "b's trash after :cd: " .. vim.inspect(ids()))
+
+    -- 'autochdir' fires DirChanged with the 'auto' pattern
+    vim.cmd('noautocmd cd ' .. vim.fn.fnameescape(a))
+    vim.api.nvim_exec_autocmds('DirChanged', { pattern = 'auto' })
+    vim.wait(200, function() return vim.deep_equal(ids(), { id_a }) end)
+    assert.truthy(vim.deep_equal(ids(), { id_a }), "a's trash after autochdir: " .. vim.inspect(ids()))
+    assert.length(store.all(), 0, 'nothing restored in a')
+  end)
+end)
+
 -- track memoises path keys: a relative name must resolve against the new
 -- cwd after a :cd, with no restart in between
 storage_test('after a :cd, a relative filename resolves against the new cwd', function()

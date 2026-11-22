@@ -80,7 +80,7 @@ end
 -- Render the comments: run on_change and the subscribers. Never called with
 -- the lock held. Only the default store's comments are shown: for any other
 -- store (store/state.lua) it does nothing.
-function M.render(_defer_view)
+function M.render()
   if state.current() ~= state.default() then return end
   on_change(st().comments)
   for _, fn in pairs(subscribers) do fn(st().comments) end

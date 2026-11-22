@@ -127,8 +127,8 @@ end
 
 -- The whole change (see sync.mutate_at), with the location resolved once
 -- and pinned (see with_location)
-local function mutate(build, opts)
-  return M.with_location(sync.mutate_at, build, opts)
+local function mutate(build)
+  return M.with_location(sync.mutate_at, build)
 end
 
 -- Called after any change to the comments, including ones read from disk
@@ -144,20 +144,16 @@ end
 
 -- Call on_change after comments moved (a
 -- relocation), without reading or writing the log: positions are never logged.
--- opts.defer_view refills the view after the current event (as for M.all).
-function M.refresh(opts)
-  view.render(opts and opts.defer_view)
+function M.refresh()
+  view.render()
 end
 
 -- All comments, in creation order. Treat as read-only.
--- opts.defer_view: for callers inside a buffer read or enter, where a
--- quickfix jump may be running: a change another Neovim logged refills the
--- list after the event, as refilling during the jump would abort it (E925).
 -- opts.debounce: for autocmds that fire in bursts (BufEnter, CursorHold):
 -- skip the sync when the last such one ran under 200 ms ago with no other
 -- sync since, in the same review (see sync.sync).
 function M.all(opts)
-  sync.sync(opts and { defer_view = opts.defer_view, debounce = opts.debounce } or nil)
+  sync.sync(opts and { debounce = opts.debounce } or nil)
   return view.comments()
 end
 
@@ -281,9 +277,8 @@ end
 -- top-level lnum/end_lnum to match (never pos, which is derived and kept in
 -- memory only), with the previous values in `prev`. A comment that is gone,
 -- or an anchor with no snapshot sha, is skipped.
--- opts.defer_view: as for M.all.
 -- Returns: number of comments updated, or nil if the change was refused
-function M.update(changes, opts)
+function M.update(changes)
   return mutate(function()
     local events = {}
     for _, ch in ipairs(changes) do
@@ -298,7 +293,7 @@ function M.update(changes, opts)
       end
     end
     return events, #events
-  end, opts)
+  end)
 end
 
 -- Change a comment's text and/or type: one update event setting whichever

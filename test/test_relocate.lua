@@ -914,37 +914,26 @@ assert.run_test('an unsaved edit inside a range: outdated, and current again aft
   assert.equals(retyped, 'current', 'current after retyping the same text')
 end)
 
--- Run the callbacks scheduled so far (e.g. deferred list refills)
-local function drain()
-  local drained = false
-  vim.schedule(function() drained = true end)
-  vim.wait(1000, function() return drained end)
-end
-
-assert.run_test('an edit inside a range, redrawn then saved: the list shows it outdated', function()
+assert.run_test('an edit inside a range, redrawn then saved: the picker shows it outdated', function()
   fresh()
   vim.fn.cursor(2, 1)
   qf.add_comment('ISSUE')
   local c = qf.comments()[1]
   assert.truthy(c.anchor.sha, 'has a sha')
-  -- No refill left pending from the setup, so only the save's can tag it
-  drain()
   assert.truthy(not vim.startswith(test_helper.picker_rows()[1].text, '[outdated]'), 'not outdated before the edit')
 
   vim.cmd('normal! 2Gciwfoo')
   -- Cache the position as the TextChanged sign redraw does, before the save
   assert.equals(track.positions(file_buf)[c.id].state, 'outdated', 'outdated before the save')
   save()
-  -- Run the refill the save deferred until after the write
-  drain()
 
   local text
   for _, row in ipairs(test_helper.picker_rows()) do
     if row.id == c.id then text = row.text end
   end
   rewrite(TEN)
-  assert.truthy(text, 'the comment is in the list')
-  assert.truthy(vim.startswith(text, '[outdated] '), 'list row tagged outdated, got ' .. tostring(text))
+  assert.truthy(text, 'the comment is in the picker')
+  assert.truthy(vim.startswith(text, '[outdated] '), 'picker row tagged outdated, got ' .. tostring(text))
 end)
 
 assert.run_test('an unsaved edit inside a legacy range with no sha is not outdated', function()

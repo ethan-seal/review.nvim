@@ -21,7 +21,7 @@
 -- (`cache`, keyed by file and by the buffer's changedtick or the file's
 -- stat, and per comment by its anchor, so a changed anchor from a
 -- re-anchor or another instance's synced update is relocated afresh)
--- serves M.pos and M.positions, which signs, the quickfix view, the float
+-- serves M.pos and M.positions, which signs, the pickers, the float
 -- and export all read. Every caller gets a fresh table. Diff
 -- buffers (fugitive, diffview, codediff) hold an old revision and are never
 -- relocated from.
