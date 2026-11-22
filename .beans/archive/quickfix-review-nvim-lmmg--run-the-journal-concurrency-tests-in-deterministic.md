@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-lmmg
 title: Run the journal concurrency tests in deterministic simulation
-status: todo
+status: completed
 type: epic
 priority: normal
 created_at: 2026-11-18T17:40:07Z
-updated_at: 2026-11-22T01:34:12Z
+updated_at: 2026-11-22T18:50:13Z
 ---
 
 ## Review

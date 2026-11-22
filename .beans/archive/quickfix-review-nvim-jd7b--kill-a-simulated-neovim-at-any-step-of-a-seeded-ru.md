@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-jd7b
 title: Kill a simulated Neovim at any step of a seeded run
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-20T17:13:02Z
-updated_at: 2026-11-22T01:33:54Z
+updated_at: 2026-11-22T18:50:13Z
 parent: quickfix-review-nvim-lmmg
 blocked_by:
     - quickfix-review-nvim-y4uh
