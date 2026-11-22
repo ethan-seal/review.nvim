@@ -81,16 +81,22 @@ function M.jump_comment(direction)
     target = target or sorted[#sorted]
   end
 
-  if target.filename ~= file then
+  M.open_comment(target, line_of[target.id], target.filename ~= file)
+end
+
+-- Open comment `c` at line `lnum` (clamped to the buffer) with its preview:
+-- first `:edit` its file when `edit` is true. Never a quickfix jump.
+function M.open_comment(c, lnum, edit_file)
+  if edit_file then
     -- The plugin's own navigation is never a quickfix jump: relocate_buffer
     -- must not take this read for one heading for the selected entry
     jump.on_event('own_edit_begin')
-    local ok, err = pcall(vim.cmd, 'edit ' .. vim.fn.fnameescape(target.filename))
+    local ok, err = pcall(vim.cmd, 'edit ' .. vim.fn.fnameescape(c.filename))
     jump.on_event('own_edit_end')
     if not ok then error(err, 0) end
   end
   -- The file may have shrunk since the comment was made
-  local lnum = math.max(1, math.min(line_of[target.id], vim.api.nvim_buf_line_count(0)))
+  lnum = math.max(1, math.min(lnum, vim.api.nvim_buf_line_count(0)))
   vim.api.nvim_win_set_cursor(0, { lnum, 0 })
   -- Open the float once the jump has settled: the main loop dispatches the
   -- jump's CursorMoved after this returns, which would close a float opened

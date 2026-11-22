@@ -356,6 +356,8 @@ assert.run_test('jump crosses files in filename order and wraps across files', f
     store.add({ filename = b, lnum = 4, text = '[NOTE] b4' })
     vim.cmd('edit ' .. vim.fn.fnameescape(a))
     vim.fn.cursor(1, 1)
+    -- No quickfix list at all: ]r/[r must never make, switch or reorder one
+    vim.fn.setqflist({}, 'f')
 
     local function step(direction)
       qf.jump_comment(direction)
@@ -368,6 +370,7 @@ assert.run_test('jump crosses files in filename order and wraps across files', f
     assert.equals(table.concat(visited, ','), 'a:2,a:5,b:4,a:2', 'next visits a, then b, then wraps to a')
     assert.equals(step(-1), 'b:4', 'previous from the first comment wraps back to b')
     assert.equals(step(-1), 'a:5', 'previous from b goes back to a')
+    assert.equals(vim.fn.getqflist({ nr = '$' }).nr, 0, 'quickfix stack still empty')
   end)
   vim.api.nvim_set_current_buf(file_buf)
   for _, path in ipairs({ a, b }) do
