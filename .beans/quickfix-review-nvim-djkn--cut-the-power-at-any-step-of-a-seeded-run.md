@@ -5,11 +5,12 @@ status: draft
 type: task
 priority: normal
 created_at: 2026-11-22T20:51:54Z
-updated_at: 2026-11-22T21:17:58Z
+updated_at: 2026-11-22T21:45:59Z
 blocked_by:
     - quickfix-review-nvim-6ttv
     - quickfix-review-nvim-fy4w
     - quickfix-review-nvim-7crw
+    - quickfix-review-nvim-ypnq
 ---
 
 ## Review
@@ -26,11 +27,11 @@ blocked_by:
 
 **Breaks or can't be undone:** nothing.
 
-**Not in this bean:** a disk that acknowledges a flush it did not do, or tears a sector, not planned; snapshots, which the simulated tests don't write, not planned; the clocks, quickfix-review-nvim-6ttv; the in-repo layout, quickfix-review-nvim-fy4w; flushing a new review's directories, quickfix-review-nvim-7crw.
+**Not in this bean:** a disk that acknowledges a flush it did not do, or tears a sector, not planned; snapshots, which the simulated tests don't write, not planned; timed waits, quickfix-review-nvim-6ttv; the wall clock, quickfix-review-nvim-ypnq; the in-repo layout, quickfix-review-nvim-fy4w; flushing a new review's directories, quickfix-review-nvim-7crw.
 
 **My choices, unconfirmed:** the test is named `power loss`, in `test/test_sim_power.lua`; of the changes not yet forced to disk, each file and folder keeps its oldest ones first; after a reboot a crashed Neovim's process number may belong to another running program.
 
-**Background.** `test/sim_fs.lua` makes every change visible at once and its fsync only records the call [E1]. `log.append` fsyncs before reporting success [E2]; a new segment is fsynced, then its directory and that directory's parent [E3]; the lock's pid file is never fsynced, and its directory only when another write fsyncs the folder holding it [E3][E4]. After quickfix-review-nvim-7crw, every directory the plugin makes is fsynced into its parent; after quickfix-review-nvim-6ttv, file times come from the wall clock.
+**Background.** `test/sim_fs.lua` makes every change visible at once and its fsync only records the call [E1]. `log.append` fsyncs before reporting success [E2]; a new segment is fsynced, then its directory and that directory's parent [E3]; the lock's pid file is never fsynced, and its directory only when another write fsyncs the folder holding it [E3][E4]. After quickfix-review-nvim-7crw, every directory the plugin makes is fsynced into its parent; after quickfix-review-nvim-ypnq, file times come from the wall clock.
 
 ## The edit
 

@@ -5,9 +5,10 @@ status: draft
 type: task
 priority: normal
 created_at: 2026-11-22T20:51:54Z
-updated_at: 2026-11-22T21:17:58Z
+updated_at: 2026-11-22T21:45:59Z
 blocked_by:
     - quickfix-review-nvim-6ttv
+    - quickfix-review-nvim-ypnq
 ---
 
 ## Review
@@ -24,19 +25,19 @@ blocked_by:
 
 **Breaks or can't be undone:** nothing.
 
-**Not in this bean:** power loss, quickfix-review-nvim-djkn; the clocks and timed waits, quickfix-review-nvim-6ttv; the mkdir-only lock fallback, not planned.
+**Not in this bean:** power loss, quickfix-review-nvim-djkn; timed waits, quickfix-review-nvim-6ttv; the stepping wall clock, quickfix-review-nvim-ypnq; the mkdir-only lock fallback, not planned.
 
 **My choices, unconfirmed:** the property is `frozen store`, in `test/test_sim_freeze.lua`; freezes last a seeded time up to 3 s (past the lock's 1 s wait), suspends up to 60 s (past the 10 s after which a crashed Neovim's lock is broken).
 
-**Background.** `test/sim_fs.lua` already kills an actor (`S.kill`); after quickfix-review-nvim-6ttv it has a wall clock that stamps file times, a monotonic one and timed waits. In the simulator a store meets the mkdir lock only while holding the flock [E1], and a flock stays held until its holder unlocks or closes it [E5]. Lock waits run to a deadline on `hrtime` [E2], which production reads from `uv.hrtime` [E3].
+**Background.** `test/sim_fs.lua` already kills an actor (`S.kill`); after quickfix-review-nvim-6ttv and quickfix-review-nvim-ypnq it has timed waits, a wall clock that stamps file times and a monotonic one. In the simulator a store meets the mkdir lock only while holding the flock [E1], and a flock stays held until its holder unlocks or closes it [E5]. Lock waits run to a deadline on `hrtime` [E2], which production reads from `uv.hrtime` [E3].
 
 ## The edit
 
 ### Commit 1: Freeze a store in the simulator
 
-A freeze is the kernel stopping a process: `S.freeze(name, ms)` stops an actor either before its pending call or right after that call's result, before it returns to the caller (seeded), until the monotonic clock passes its thaw time; the call happens whole either way (Rule F1). Its pid stays alive and its descriptions and flocks stay. A frozen actor counts as asleep until its thaw time, in the idle jump and under `S.only`, as 6ttv treats an actor asleep.
+A freeze is the kernel stopping a process: `S.freeze(name, ms)` stops an actor either before its pending call or right after that call's result, before it returns to the caller (seeded), until the monotonic clock passes its thaw time; the call happens whole either way (Rule F1). Its pid stays alive and its descriptions and flocks stay. A frozen actor counts as asleep until its thaw time, in the idle jump and under `S.only`, as quickfix-review-nvim-6ttv treats an actor asleep.
 
-`S.suspend(ms)` is a machine suspend: a forward step of the wall clock by `ms` (6ttv's `S.step`), leaving the monotonic clock, wake times and thaw times as they are, so an actor frozen before it stays frozen after it (Rule F2) [E6].
+`S.suspend(ms)` is a machine suspend: a forward step of the wall clock by `ms` (quickfix-review-nvim-ypnq's `S.step`), leaving the monotonic clock, wake times and thaw times as they are, so an actor frozen before it stays frozen after it (Rule F2) [E6].
 
 ### Commit 2: Check the review across a freeze
 
