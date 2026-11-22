@@ -632,7 +632,8 @@ end
 -- call), else on seeds 1..M.SEEDS, stopping at the first failure, which is
 -- raised (with no position prefix) as "<name>: failed on seed <n>
 -- (QFR_SEED=<n> replays it)", then the steps of the history of that seed
--- under `opts`, one per line, then the error
+-- under `opts`, one per line, then the error. opts.listing(seed), when
+-- given, replaces those steps (e.g. with the steps the failed run took).
 function M.check(name, fn, opts)
   local seeds = {}
   local env = vim.env.QFR_SEED
@@ -648,7 +649,8 @@ function M.check(name, fn, opts)
   for _, seed in ipairs(seeds) do
     local ok, err = pcall(fn, seed)
     if not ok then
-      local listed_ok, listing = pcall(M.listing, seed, opts)
+      local list = opts and opts.listing or function(s) return M.listing(s, opts) end
+      local listed_ok, listing = pcall(list, seed)
       if not listed_ok then listing = '  (the history could not be listed: ' .. tostring(listing) .. ')' end
       error(string.format('%s: failed on seed %d (QFR_SEED=%d replays it)\n%s\n%s', name, seed, seed, listing,
         tostring(err)), 0)

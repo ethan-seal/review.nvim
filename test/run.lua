@@ -62,6 +62,7 @@ local default_files = {
   'test/test_sync.lua',
   -- The journal's reader
   'test/test_reader.lua',
+  'test/test_sim_reader.lua',
   -- Log rotation and legacy migration
   'test/test_sealing.lua',
   -- Storage schema and upgrades
