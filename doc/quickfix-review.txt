@@ -830,6 +830,7 @@ headless, from inside the project: >
     nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua respond <id> '<text>'
     nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua fixes <id>
     nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear
+    nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear <id>...
     nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua adopt <dir>
 <
 The review is the one for the working directory's project, found and locked
@@ -840,6 +841,11 @@ on a usage error. `--clean` keeps your config out, so |quickfix-review.setup()|
 is never called and the default `storage_dir` is used: with a custom
 `storage_dir` or `storage_file`, these commands see a different review
 than your Neovim does.
+
+`clear` removes every comment, as |:ReviewClear| does. `clear <id>...`
+removes only the listed comments, together in one clear, so |:ReviewRestore|
+restores them together; if any id is unknown or already removed, nothing is
+cleared, stderr names every such id, and it exits 1.
 
                                                     *quickfix-review-qfr-export*
 export                  Print the review's comments as one JSON array (`[]`

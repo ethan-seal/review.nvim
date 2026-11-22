@@ -429,11 +429,27 @@ function M.remove(id)
   return M.remove_if(function(c) return c.id == id end)
 end
 
--- Remove every comment (one clear event holding them all)
--- Returns: true, or nil if the change was refused
-function M.clear()
+-- Remove every comment, or with `ids` only the comments listed (one clear
+-- event holding them all). With `ids`, nothing is removed unless every id
+-- names a live comment.
+-- Returns: true; with `ids`, the list of ids that name no live comment when
+-- some do (nothing logged); or nil if the change was refused
+function M.clear(ids)
   return mutate(function()
-    local comments = journal.comments()
+    if not ids then
+      local comments = journal.comments()
+      if #comments == 0 then return {}, true end
+      return { log.event('clear', { comments = comments }) }, true
+    end
+    local comments, missing, seen = {}, {}, {}
+    for _, id in ipairs(ids) do
+      if not seen[id] then
+        seen[id] = true
+        local record = journal.get(id)
+        if record then table.insert(comments, record) else table.insert(missing, id) end
+      end
+    end
+    if #missing > 0 then return {}, missing end
     if #comments == 0 then return {}, true end
     return { log.event('clear', { comments = comments }) }, true
   end)

@@ -218,6 +218,72 @@ assert.run_test('clear empties the review with one clear event', function()
   assert.length(test_helper.log_ops(events_path(dir, data), 'clear'), 1, 'nothing more logged')
 end)
 
+-- Run `code` in a headless Neovim in `dir` (no setup()); returns its result
+local function headless(dir, data, code)
+  return vim.system({ vim.v.progpath, '--clean', '--headless', '--cmd', 'set rtp^=' .. test_helper.root,
+    '-c', 'lua ' .. code, '-c', 'qall!' }, { cwd = dir, env = { XDG_DATA_HOME = data }, text = true }):wait()
+end
+
+-- A repo with three comments; returns dir, data and their ids in order
+local function three(name)
+  local dir, file = make_repo(name)
+  local data = fresh_data()
+  for i = 1, 3 do
+    add(dir, data, { filename = file, lnum = i, end_lnum = i, kind = 'note', body = 'c' .. i })
+  end
+  local ids = {}
+  for _, c in ipairs(export(dir, data)) do table.insert(ids, c.id) end
+  assert.length(ids, 3, 'three comments')
+  return dir, data, ids
+end
+
+assert.run_test('clear <id>... removes only those comments, in one clear event', function()
+  local dir, data, ids = three('clear-ids')
+  local r = qfr(dir, data, 'clear', ids[1], ids[2])
+  assert.equals(r.code, 0, 'exit 0: ' .. tostring(r.stderr))
+  local cleared = test_helper.log_ops(events_path(dir, data), 'clear')
+  assert.length(cleared, 1, 'one clear logged')
+  local logged = {}
+  for _, c in ipairs(cleared[1].comments) do table.insert(logged, c.id) end
+  table.sort(logged)
+  local want = { ids[1], ids[2] }
+  table.sort(want)
+  assert.equals(table.concat(logged, ' '), table.concat(want, ' '), 'the clear lists the two ids')
+  local left = export(dir, data)
+  assert.length(left, 1, 'one comment left')
+  assert.equals(left[1].id, ids[3], 'the third is left')
+  -- :ReviewRestore with no id restores the last removal: both
+  local out = vim.fn.tempname()
+  local lr = headless(dir, data, string.format("vim.fn.writefile({ table.concat("
+    .. "require('quickfix-review.store').last_removal().ids, ' ') }, %q)", out))
+  assert.equals(lr.code, 0, 'last_removal exits 0: ' .. tostring(lr.stderr))
+  local got = vim.split(vim.fn.readfile(out)[1] or '', ' ')
+  table.sort(got)
+  assert.equals(table.concat(got, ' '), table.concat(want, ' '), 'last_removal names both')
+end)
+
+assert.run_test('clear <id>... with an unknown or trashed id clears nothing', function()
+  local dir, data, ids = three('clear-bad')
+  local rm = headless(dir, data, string.format(
+    "if not require('quickfix-review.store').remove(%q) then vim.cmd('cquit 3') end", ids[2]))
+  assert.equals(rm.code, 0, 'remove exits 0: ' .. tostring(rm.stderr))
+  local unknown = 'ffffffffffffffff'
+  local r = qfr(dir, data, 'clear', ids[1], unknown, ids[2])
+  assert.equals(r.code, 1, 'exit 1')
+  assert.length(test_helper.log_ops(events_path(dir, data), 'clear'), 0, 'no clear logged')
+  local live = {}
+  for _, c in ipairs(export(dir, data)) do live[c.id] = true end
+  assert.truthy(live[ids[1]], 'the live one is still there')
+  local lines = vim.split(vim.trim(r.stderr), '\n')
+  assert.length(lines, 1, 'one line on stderr: ' .. r.stderr)
+  assert.equals(lines[1], 'quickfix-review: not clearing: no live comment with id ' .. unknown .. ', ' .. ids[2],
+    'stderr names the other two')
+
+  local r2 = qfr(dir, data, 'clear', unknown, 'eeeeeeeeeeeeeeee')
+  assert.equals(r2.code, 1, 'only unknown ids: exit 1')
+  assert.length(test_helper.log_ops(events_path(dir, data), 'clear'), 0, 'still no clear logged')
+end)
+
 assert.run_test('export of a review that cannot be read fails with nothing on stdout', function()
   local dir = make_repo('unreadable')
   local data = fresh_data()

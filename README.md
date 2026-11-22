@@ -217,6 +217,7 @@ nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua approved
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua respond <id> '<text>'
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua fixes <id>
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear
+nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear <id>...
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua adopt <dir>
 ```
 
@@ -225,6 +226,7 @@ nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua adopt <dir>
 - `respond <id> <text>` answers the comment: it adds an agent turn, keeping every earlier one, and ends an approval. `response` in `export` is then this text.
 - `fixes <id>` prints the commits that fix the comment as one JSON array, newest first (`[]` when there are none): each `{ sha, subject, ids }`, with `ids` every comment id the commit names. A fix commit is one reachable from `HEAD` whose `Review-Comment` trailers name the comment, made near the comment: within a week of it either way, or among the 1000 commits on either side of it, whichever reaches further.
 - `clear` removes every comment, as `:ReviewClear` does.
+- `clear <id>...` removes only the listed comments, together in one clear, so `:ReviewRestore` restores them together. If any id is unknown or already removed, nothing is cleared, stderr names every such id, and it exits 1.
 - `adopt <dir>` copies the review in `<dir>` into this project, which must have none yet; the message is on stderr.
 
 A fix commit names each comment it answers in a `Review-Comment: <id>` trailer, in the last paragraph of its message (where git reads trailers), one per id (what `git commit --trailer 'Review-Comment: <id>'` writes, repeated per id):

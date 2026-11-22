@@ -9,6 +9,7 @@
 --   respond <id> <text> answer comment <id>: add an agent turn to it
 --   fixes <id>          print comment <id>'s fix commits as a JSON array
 --   clear               remove every comment
+--   clear <id>...       remove only the listed comments, all together or none
 --   adopt <dir>         copy the review in <dir> into the current project
 --
 -- Only the result goes to stdout; every message (including the store's
@@ -26,6 +27,7 @@ local USAGE = table.concat({
   '  respond <id> <text> answer comment <id> (adds a turn to it)',
   '  fixes <id>          print comment <id>\'s fix commits as JSON',
   '  clear               remove every comment',
+  '  clear <id>...       remove only the comments listed (all or none)',
   '  adopt <dir>         copy the review in <dir> into the current project',
 }, '\n')
 
@@ -144,8 +146,14 @@ local function fixes(id)
   return 0
 end
 
-local function clear()
-  if require('quickfix-review.store').clear() then return 0 end
+-- `ids`: the comments to remove, or nil for every comment
+local function clear(ids)
+  local res = require('quickfix-review.store').clear(ids)
+  if type(res) == 'table' then
+    err('quickfix-review: not clearing: no live comment with id ' .. table.concat(res, ', '))
+    return 1
+  end
+  if res then return 0 end
   err('quickfix-review: could not clear the review')
   return 1
 end
@@ -181,6 +189,7 @@ function M.main(args)
     if cmd == 'export' and #args == 1 then return export() end
     if cmd == 'approved' and #args == 1 then return approved() end
     if cmd == 'clear' and #args == 1 then return clear() end
+    if cmd == 'clear' then return clear(vim.list_slice(args, 2)) end
     if cmd == 'fixes' and #args == 2 and args[2] ~= '' then return fixes(args[2]) end
     if cmd == 'adopt' and #args == 2 and args[2] ~= '' then return adopt(args[2]) end
     if cmd == 'respond' and #args == 3 and args[2] ~= '' and args[3] ~= '' then
