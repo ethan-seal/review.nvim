@@ -473,9 +473,12 @@ end)
 -- load with that context
 assert.run_test('an add followed by an update of its context replays with the context', function()
   reset()
-  other_add(2, 'two-step')
+  other(string.format('assert(store.add({ filename = %q, lnum = 2, kind = "note", body = "two-step", '
+    .. 'context = { snippet = { "   2  line 2" }, snippet_source = "buffer" } }))', abs))
   local add = test_helper.log_ops(log_file, 'add')[1]
   assert.truthy(add, 'the add is logged')
+  assert.equals(add.comment.context and add.comment.context.snippet_source, 'buffer',
+    'the add holds its buffer snippet')
   local ctx = { commit = string.rep('a', 40), commit_short = string.rep('a', 8),
     snippet = { '@@ -2 +2 @@', '-b', '+changed' }, snippet_source = 'diff' }
   local f = io.open(log_file, 'a')
@@ -489,6 +492,7 @@ assert.run_test('an add followed by an update of its context replays with the co
   assert.truthy(c, 'the comment loads')
   assert.equals(c.context.commit, ctx.commit, 'with the commit')
   assert.equals(c.context.snippet_source, 'diff', 'and the diff snippet')
+  assert.truthy(vim.deep_equal(c.context.snippet, ctx.snippet), 'which replaced the buffer snippet')
   reset()
 end)
 
