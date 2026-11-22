@@ -31,7 +31,7 @@ blocked_by:
 
 **Terms:** **fs**: a table of the file operations the journal reader makes, `stat`, `open`, `fstat`, `read`, `close`, each taking and returning what the `vim.uv.fs_*` function of the same name does. The simulated filesystem of quickfix-review-nvim-wpiv is another fs. Code: the `fs` argument; `file.disk` (new) is the default one.
 
-**Background.** `lua/quickfix-review/file.lua` `read` takes one snapshot of a file through one fd [E1]; `stat_id` stats by path. `lua/quickfix-review/store/reader.lua` reads through both, and acts on the error codes of `file.read` [E2]. This work starts after quickfix-review-nvim-njq9 removes the checkpoint start position and `reader.prefix`.
+**Background.** `lua/quickfix-review/file.lua` `read` takes one snapshot of a file through one fd [E1]; `stat_id` stats by path. `lua/quickfix-review/store/reader.lua` reads through both, and acts on the error codes of `file.read` [E2].
 
 ## The edit
 
@@ -81,7 +81,7 @@ scripts/test.sh
 ## Do not
 
 - Do not copy the `vim.uv` functions into `file.disk` when the module loads: the tests that inject a short read and expect success would pass without running the retry [E4].
-- Do not leave the two `file.read` wrappers that forward only `path, from, upto` as they are: they drop the fs. Forward all arguments [E5].
+- Do not leave the `file.read` wrapper that forwards only `path, from, upto` as it is: it drops the fs. Forward all arguments [E5].
 
 ---
 
@@ -104,11 +104,8 @@ scripts/test.sh
 
 ### Lists
 
-**E5.** In `test/test_reader.lua` and `test/test_sealing.lua`, exactly two wrappers of `file.read` forward only `path, from, upto`.
+**E5.** Under `test`, exactly one wrapper of `file.read` forwards only `path, from, upto`.
 ```sh
-grep -c 'file.read = function(path, from, upto)' test/test_reader.lua test/test_sealing.lua
+rg -c --no-filename 'file\.read = function\(path, from, upto\)' test
 ```
-```expect
-test/test_reader.lua:1
-test/test_sealing.lua:1
-```
+→ prints `1`

@@ -86,7 +86,7 @@ require('quickfix-review.config')
 ## Do not
 
 - Encode a whole object with one `vim.json.encode` call: its key order follows table iteration [E13], so a seed's bytes can differ between runs.
-- Replace the literal `HEADER` in test/test_log.lua with `log.segment_header`: it is the only literal v3 header in the tests, the one check that today's header bytes still read [E11].
+- Replace the literal `HEADER` in test/test_log.lua with `log.segment_header`: it and `seed_journal`'s in test/init.lua are the only compact literal v3 headers in the tests, and only `HEADER` is read through every header reader the plugin calls, the one check that today's header bytes still read [E5] [E11].
 - Send the oracle's decoding or folding through log, reduce or test_helper.
 
 ---
@@ -101,15 +101,15 @@ require('quickfix-review.config')
 
 **E3.** `lua/quickfix-review/config.lua` type_order(default_comment_types) gives all six default names, in default_type_order.
 
-**E4.** `lua/quickfix-review/log.lua` segment_header returns the table { op = 'header', v = VERSION, journal_id, seg }; `lua/quickfix-review/store/segment.lua` name returns string.format('%06d.jsonl', n) and path joins dir and name. `test/gen_journal.lua` header_line, seg_name and seg_path build the same.
+**E4.** `lua/quickfix-review/log.lua` segment_header returns { op = 'header', v = VERSION, journal_id, seg }; `lua/quickfix-review/store/segment.lua` name is string.format('%06d.jsonl', n), path joins dir and name; `test/gen_journal.lua` header_line, seg_name and seg_path build the same.
 
-**E5.** `test/test_log.lua` HEADER is a literal v3 header; its tests write it, alone or before events, and read it through log.read, log.parse, log.read_header and segment.read_fd.
+**E5.** `test/test_log.lua` HEADER is a literal v3 header, written alone or before events and read through log.read, log.parse, log.read_header and file.read.
 
-**E6.** `test/gen_journal.lua` oracle decodes each line of a headed segment with vim.json.decode, keeps a deep copy of each first add of an id, and folds an update as `lua/quickfix-review/reduce.lua` does: set then unset, never id.
+**E6.** `test/gen_journal.lua` oracle decodes each line of a headed segment with vim.json.decode and `log.parse`'s `luanil` options, deep-copies each id's first add, and folds an update as `lua/quickfix-review/reduce.lua` does: set then unset, never id. The generator writes only add, update and delete.
 
-**E7.** `lua/quickfix-review/reduce.lua` add stores the logged record itself, update replaces it with a copy of every key with set then unset applied, and `lua/quickfix-review/store/journal.lua` comments returns the reduced records unchanged.
+**E7.** `lua/quickfix-review/store/reader.lua` passes each line to `log.parse`, `lua/quickfix-review/store/journal.lua` each event to `reduce.apply`; `lua/quickfix-review/reduce.lua` add stores the logged record itself, update replaces it with a copy, set then unset applied; `journal.comments` returns them unchanged.
 
-**E8.** `lua/quickfix-review/log.lua` parse, header_of and read_header each decode a line as JSON and take it as a header by its op and journal_id, never by its bytes.
+**E8.** `lua/quickfix-review/log.lua` parse, header_of and read_header decode a line as JSON and take a header by op and journal_id, not bytes; so do the test-side header reads (oracle, `test/test_gen_journal.lua`, `test/init.lua`).
 
 ### Lists
 
@@ -129,11 +129,14 @@ grep -F "local COMMENT_KINDS" test/gen_journal.lua
 ```
 → prints `local COMMENT_KINDS = { 'issue', 'suggestion', 'note', 'question' }`
 
-**E11.** Only one test file holds a literal v3 header.
+**E11.** Exactly two test files hold a compact literal v3 header.
 ```sh
 grep -rlF '"op":"header","v":3' test
 ```
-→ prints `test/test_log.lua`
+```expect
+test/init.lua
+test/test_log.lua
+```
 
 ### Outside
 

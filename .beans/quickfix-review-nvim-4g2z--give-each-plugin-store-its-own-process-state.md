@@ -27,31 +27,31 @@ parent: quickfix-review-nvim-lmmg
 
 **My choices, unconfirmed:** none.
 
-**Background.** `lua/quickfix-review/store/journal.lua` keeps replayed state in module locals [E1], and more module state lives in sync, journal, location, view, migrate and lock [E5]. `lua/quickfix-review/store/sync.lua` `mutate_at` coordinates writes under the lock [E2]. `lua/quickfix-review/log.lua` `event` stamps IDs from a module nonce and counter, and the module takes its clock and entropy from `vim.uv` [E3]. `lua/quickfix-review/store/lock.lua` tracks held locks per Lua state, waits by sleeping, and judges a holder by its pid [E4]; temp names come from the pid [E6].
+**Background.** `lua/quickfix-review/store/journal.lua` keeps replayed state in module locals [E1], and more module state lives in sync, journal, location, view and lock [E5]. `lua/quickfix-review/store/sync.lua` `mutate_at` coordinates writes under the lock [E2]. `lua/quickfix-review/log.lua` `event` stamps IDs from a module nonce and counter, and the module takes its clock and entropy from `vim.uv` [E3]. `lua/quickfix-review/store/lock.lua` tracks held locks per Lua state, waits by sleeping, and judges a holder by its pid [E4]; temp names come from the pid [E6].
 
 ## The edit
 
 ### Commit 1: Gather the plugin's process state into one default store
 
-The default store is one table holding the state of [E1] and [E5] and `log`'s `nonce` and `counter` [E3]; the modules keep it there instead of in their own locals. Call sites, `location.resolve()` and all behaviour stay the same. Quickfix-window state (`qf_id`, `view_scheduled`, `views`, the view hooks), `notify`'s once-only record, `lock.backend`, the sync debounce setting, and the path and git caches of `utils` and `snapshots` stay module-level.
+The default store is one table holding the state of [E1] and [E5] and `log`'s `nonce` and `counter` [E3]; the modules keep it there instead of in their own locals. Call sites, `location.resolve()` and all behaviour stay the same. Quickfix-window state (`qf_id`, `view_scheduled`, `views`, the view hooks), `notify`'s once-only record, `lock.backend`, the sync debounce setting, `location`'s `RETRY_NS`, `snapshots`' `warned`, `history_view`'s `history_seen`, and the path and git caches of `utils` and `snapshots` stay module-level.
 
 ### Commit 2: Read the review, clock, wait, entropy and process identity through the default store
 
 The store's process services are its review, clock, wait, entropy and process identity. Today's sources become the default store's services, so behaviour is unchanged.
 
-- Each `location.resolve()` call reached from a store operation (the files of [E8]) reads the store's review. The default store's review is `location.resolve()`, so the pin during a change and the `:cd` check work as today [E2].
-- The store's clock serves every clock read in the files of [E7]; `utils`'s git timeouts stay on the real clock.
+- Each `location.resolve()` call reached from a store operation (the files of [E8]) reads the store's review. The default store's review is `location.resolve()`, so the pin during a change and the `:cd` check work as today [E2]. `history_view` shows the default store and keeps `location.resolve()`.
+- The store's clock serves every clock read in the files of [E7]; `utils`'s git timeouts, `context`'s capture timeout and `edit`'s `created_at` stay on the real clock.
 - Both locks wait through the store's wait; the default sleeps [E4].
 - Nonce, comment IDs, journal ids and break-aside names come from the store's entropy [E3][E4].
 - Process identity is a pid and a liveness check of other pids. Temp names, staging names, the mkdir lock's pid and its stale check use it [E4][E6].
-- `lock.with_lock` takes an optional store, default the default store; `journal.locked` still calls it through the module table [E4].
+- `lock.with_lock` takes an optional store, default the default store; `journal.locked` still calls it through the module table, and `adopt`'s nested call keeps the default [E4].
 
 ### Commit 3: Give each plugin store its own process state
 
-Any number of stores can be made from a review and services; each owns its own copy of commit 1's state, its sync (debounce and read-only sync included) and its comment list, and can add and sync through `mutate_at`, and flush. The quickfix window shows the default store's list.
+Any number of stores can be made from a review and services; each owns its own copy of commit 1's state, its sync (debounce and read-only sync included) and its comment list, and can add and sync through `mutate_at`, and flush. The quickfix window shows the default store's list; only the default store's `mutate_at` renders it.
 
 - Each store counts events from 0; event IDs differ across stores because their nonces do [E3].
-- Every store runs the production lock with its own `held` and `flock_unsupported`. A nested call skips the lock only in the store that holds it; two stores exclude each other through the lock files, each opening its own flock file description [E4][E9].
+- Every store runs the production lock with its own `held` and `flock_unsupported`. A nested call skips the lock only in the store that holds it. Two stores exclude each other through the lock files: each opens its own flock file description [E4][E9], and on the mkdir lock alone each needs its own pid, so stores in one process are given different pids [E4].
 
 ## Verify
 
@@ -95,22 +95,22 @@ scripts/test.sh
 
 ### Code
 
-**E1.** `lua/quickfix-review/store/journal.lua` keeps `reduced` and `synced` (with the current reader) in module locals.
+**E1.** `lua/quickfix-review/store/journal.lua` keeps `reduced` and `synced` (holding the reader) in module locals.
 
-**E2.** `lua/quickfix-review/store/sync.lua` `sync_data` reads the review `location.resolve()` returns; `mutate_at` syncs, appends events and syncs again under the lock. `lua/quickfix-review/store/location.lua` `resolve` returns the pinned location during `with_location`, which each change in `lua/quickfix-review/store.lua` runs under, and otherwise its cached location until the cwd, the storage option or retry window changes.
+**E2.** `lua/quickfix-review/store/sync.lua` `sync_data` reads the review `location.resolve()` returns; `mutate_at` syncs, appends and syncs again under the lock. `lua/quickfix-review/store/location.lua` `resolve` returns the location `with_location` pins around every `lua/quickfix-review/store.lua` change; else a fresh one from a set `storage_file`, or its cache until the cwd, storage option or retry window changes.
 
-**E3.** `lua/quickfix-review/log.lua`: `event` forms each ID as `nonce .. '-' .. counter` from module locals; `nonce` comes from `uv.random(4)` at load and `new_journal_id` from `uv.random(8)`. `lua/quickfix-review/store/record.lua` `new_id` draws comment IDs from `uv.random(8)`.
+**E3.** `lua/quickfix-review/log.lua` `event` IDs are `nonce .. '-' .. counter` (module locals), its `ts` from `uv.gettimeofday`; `nonce` is `uv.random(4)` at load, `new_journal_id` `uv.random(8)`. `lua/quickfix-review/store/record.lua` `new_id` draws comment IDs from `uv.random(8)`.
 
 **E4.** `lua/quickfix-review/store/lock.lua`:
-1. `with_lock` runs `fn` at once when the review's lock or flock path is in module-level `held`; otherwise it takes the flock, then the mkdir lock.
-2. `with_flock` opens the flock file with `uv.fs_open`, retries `flock(LOCK_EX|LOCK_NB)`, and closes the fd after `fn`.
-3. `take` creates the mkdir lock with `uv.fs_mkdir`; `stale`, `release` and `take` compare its pid with `uv.os_getpid()`, and `stale` asks `log.pid_alive`, which calls `uv.kill`.
+1. `with_lock` runs `fn` at once when the lock or flock path is in module-level `held`; else flock then mkdir lock, or mkdir alone when `backend` isn't flock, the path is in `flock_unsupported`, or flock fails not by contention.
+2. `with_flock` opens the flock file with `uv.fs_open`, retries `flock(LOCK_EX|LOCK_NB)`, and closes it after `fn`.
+3. `take` makes the mkdir lock with `uv.fs_mkdir`; `stale`, `release` and `take` compare its pid with `uv.os_getpid()` (own pid: stale); `stale` asks `log.pid_alive` (`uv.kill`).
 4. `break_lock` names its aside from the pid and `uv.random(4)`.
 5. Both locks wait with `uv.sleep` against a `uv.hrtime` deadline.
 
 `lua/quickfix-review/store/journal.lua` `locked` calls `lock.with_lock` through the module table.
 
-**E5.** Other module state: `lua/quickfix-review/store/journal.lua` `seen`, `bad_notified`; `lua/quickfix-review/store/sync.lua` `generation`, `last_debounced`; `lua/quickfix-review/store/location.lua` `resolved`, `good_roots`, `pinned`; `lua/quickfix-review/store/view.lua` `comments`, `by_path`, `by_id`, `unresolved`; `lua/quickfix-review/store/migrate.lua` `import_tried`, `import_failed`, `reappeared_seen`; `lua/quickfix-review/store/lock.lua` `held`, `flock_unsupported`.
+**E5.** Other module state: `lua/quickfix-review/store/journal.lua` `seen`, `bad_notified`; `lua/quickfix-review/store/sync.lua` `generation`, `last_debounced`; `lua/quickfix-review/store/location.lua` `resolved`, `good_roots`, `pinned`; `lua/quickfix-review/store/view.lua` `comments`, `by_path`, `by_id`, `unresolved`; `lua/quickfix-review/store/lock.lua` `held`, `flock_unsupported`.
 
 ### Lists
 
@@ -125,20 +125,18 @@ lua/quickfix-review/store/lock.lua:4
 lua/quickfix-review/store/adopt.lua:2
 ```
 
-**E7.** `lua/quickfix-review/log.lua`, `lua/quickfix-review/snapshots.lua`, `lua/quickfix-review/store/record.lua`, `lua/quickfix-review/store/migrate.lua`, `lua/quickfix-review/store/sync.lua`, `lua/quickfix-review/store/location.lua`, `lua/quickfix-review/store/lock.lua` and `lua/quickfix-review/store/maintenance.lua` read a clock on exactly these many lines.
+**E7.** `lua/quickfix-review/log.lua`, `lua/quickfix-review/store/record.lua`, `lua/quickfix-review/store/sync.lua`, `lua/quickfix-review/store/location.lua`, `lua/quickfix-review/store/lock.lua` and `lua/quickfix-review/store/maintenance.lua` read a clock on exactly these many lines.
 ```sh
-cd lua/quickfix-review && grep -cE 'hrtime|gettimeofday|os\.time\(' log.lua snapshots.lua \
-  store/record.lua store/migrate.lua store/sync.lua store/location.lua store/lock.lua store/maintenance.lua
+cd lua/quickfix-review && grep -cE 'hrtime|gettimeofday|os\.time\(' log.lua \
+  store/record.lua store/sync.lua store/location.lua store/lock.lua store/maintenance.lua
 ```
 ```expect
 log.lua:1
-snapshots.lua:1
 store/record.lua:1
-store/migrate.lua:1
 store/sync.lua:2
 store/location.lua:3
 store/lock.lua:6
-store/maintenance.lua:4
+store/maintenance.lua:1
 ```
 
 **E8.** `lua/quickfix-review/store.lua`, `lua/quickfix-review/snapshots.lua`, `lua/quickfix-review/store/sync.lua`, `lua/quickfix-review/store/adopt.lua` and `lua/quickfix-review/store/maintenance.lua` name `location.resolve()` on exactly these many lines.
@@ -147,7 +145,7 @@ cd lua/quickfix-review && grep -c 'location\.resolve()' store.lua snapshots.lua 
   store/sync.lua store/adopt.lua store/maintenance.lua
 ```
 ```expect
-store.lua:17
+store.lua:11
 snapshots.lua:2
 store/sync.lua:2
 store/adopt.lua:1
@@ -156,4 +154,4 @@ store/maintenance.lua:1
 
 ### Outside
 
-**E9.** flock(2): a lock belongs to an open file description; separate `open` calls, even in one process, give descriptions locked independently; `LOCK_UN` or closing every fd of the description releases it. man-pages 6.20, checked 2026-11-19.
+**E9.** flock(2): locks belong to open file descriptions; `LOCK_EX` through one blocks `LOCK_EX` through another `open`'s, even in one process; closing every fd of a description releases it. man-pages 6.20, checked 2026-11-19.
