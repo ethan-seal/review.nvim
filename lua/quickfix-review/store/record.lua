@@ -188,7 +188,7 @@ function M.normalize(item, root, rebases)
   if type(filename) ~= 'string' or filename == '' then return nil end
   local lnum = to_line(item.lnum)
   if not lnum then return nil end
-  -- Older saves were raw getqflist() items, where end_lnum 0 means "unset";
+  -- Older saves were raw quickfix items, where end_lnum 0 means "unset";
   -- an end before the start is never valid, so treat it as a single line.
   local end_lnum = to_line(item.end_lnum)
   if not end_lnum or end_lnum < lnum then end_lnum = lnum end

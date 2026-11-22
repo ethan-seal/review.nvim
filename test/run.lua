@@ -81,8 +81,6 @@ local default_files = {
   'test/test_relocate.lua',
   -- Setup idempotency
   'test/test_setup.lua',
-  -- Quickfix window hooks
-  'test/test_qf_window.lua',
   -- Review comment picker
   'test/test_picker.lua',
   -- Review trash

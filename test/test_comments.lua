@@ -363,6 +363,36 @@ assert.run_test('jump_comment float skipped when the cursor moved first', functi
   qf.clear_review()
 end)
 
+-- The preview qf.view_comment opened, and the floats open now
+local function open_preview()
+  qf.clear_review()
+  vim.cmd('only')
+  vim.fn.cursor(3, 1)
+  qf.add_comment('ISSUE')
+  qf.view_comment()
+end
+local function open_floats()
+  return vim.tbl_filter(function(w) return vim.api.nvim_win_get_config(w).relative ~= '' end,
+    vim.api.nvim_list_wins())
+end
+
+assert.run_test('the preview closes on a CursorMoved elsewhere', function()
+  open_preview()
+  assert.length(open_floats(), 1, 'preview open')
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  vim.api.nvim_exec_autocmds('CursorMoved', {})
+  assert.length(open_floats(), 0, 'preview closed')
+  qf.clear_review()
+end)
+
+assert.run_test('the preview closes on BufLeave', function()
+  open_preview()
+  assert.length(open_floats(), 1, 'preview open')
+  vim.api.nvim_exec_autocmds('BufLeave', {})
+  assert.length(open_floats(), 0, 'preview closed')
+  qf.clear_review()
+end)
+
 assert.run_test('jump crosses files in filename order and wraps across files', function()
   qf.clear_review()
   local dir = vim.fn.tempname()
@@ -1030,10 +1060,8 @@ local function edit_body_test(save)
   assert.equals(c.lnum, before.lnum, 'lnum unchanged')
   assert.equals(c.anchor.sha, before.anchor.sha, 'anchor unchanged')
   same(c.anchor.lines, before.anchor.lines, 'anchor lines unchanged')
-  qf.show_list()
-  local row = vim.fn.getqflist()[1]
-  assert.truthy(row and row.text:find('New body', 1, true), 'quickfix text updated')
-  vim.cmd('cclose')
+  local row = test_helper.picker_rows()[1]
+  assert.truthy(row and row.text:find('New body', 1, true), 'picker row updated')
 
   local ups = updates()
   assert.equals(#ups, n + 1, 'one update logged')
@@ -1203,9 +1231,8 @@ assert.run_test('cycling the type in the float saves it with the body in one upd
   local text, hl = sign_on(5)
   assert.equals(text, 'S', 'sign shows the new type')
   assert.equals(hl, 'DiagnosticWarn', 'sign highlight of the new type')
-  qf.show_list()
-  assert.equals(vim.fn.getqflist()[1].type, 'S', 'quickfix type changed')
-  vim.cmd('cclose')
+  local row_text = test_helper.picker_rows()[1].text
+  assert.truthy(vim.startswith(row_text, '[' .. types[2]:upper()), 'picker row type changed: ' .. row_text)
 
   -- The type alone
   with_editor(function()
@@ -1263,32 +1290,6 @@ assert.run_test('editing while the view float is open replaces it with the edito
     assert.equals(vim.api.nvim_get_current_win(), win, 'back in the same editor')
     assert.length(editor_wins(), 1, 'still one editor')
   end)
-end)
-
-assert.run_test('editing from the review quickfix row edits that row\'s comment', function()
-  qf.clear_review()
-  vim.fn.cursor(2, 1)
-  qf.add_comment('ISSUE')
-  vim.fn.cursor(7, 1)
-  qf.add_comment('NOTE')
-  with_editor(function()
-    qf.show_list()
-    vim.cmd('copen')
-    vim.fn.cursor(2, 1)
-    local row = vim.fn.getqflist()[2]
-    local id = row.user_data.id
-    qf.edit_comment()
-    local _, buf = editor()
-    assert.equals(vim.api.nvim_buf_get_name(buf), 'quickfix-review://edit/' .. id, 'the row\'s comment')
-    set_lines({ 'From the list' })
-    keys('<CR>')
-    assert.equals(store.get(id).body, 'From the list', 'that comment edited')
-  end)
-  vim.cmd('cclose')
-  vim.api.nvim_set_current_buf(file_buf)
-  local bodies = vim.tbl_map(function(c) return c.body end, qf.comments())
-  table.sort(bodies)
-  same(bodies, { 'From the list', 'Test comment' }, 'the other comment unchanged')
 end)
 
 assert.run_test('a failed save keeps the float open and the text in register "', function()

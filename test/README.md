@@ -139,7 +139,7 @@ The test environment:
 - Mocks `vim.fn.input()` to return "Test comment"
 - Disables all keymaps to avoid conflicts
 - Uses simple ASCII signs (!, ?, N, +) instead of emoji
-- Clears quickfix list and signs between test files
+- Clears the review and signs between test files
 - Runs in a throwaway working directory and data home (see above), so test files never land in the repository
 
 ## CI Integration

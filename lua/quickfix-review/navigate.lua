@@ -7,7 +7,6 @@ local store = require('quickfix-review.store')
 local snapshots = require('quickfix-review.snapshots')
 local context = require('quickfix-review.context')
 local track = require('quickfix-review.track')
-local jump = require('quickfix-review.jump')
 local edit = require('quickfix-review.edit')
 
 -- Jump to the next (direction 1) or previous (direction -1) comment across
@@ -85,16 +84,9 @@ function M.jump_comment(direction)
 end
 
 -- Open comment `c` at line `lnum` (clamped to the buffer) with its preview:
--- first `:edit` its file when `edit` is true. Never a quickfix jump.
+-- first `:edit` its file when `edit` is true.
 function M.open_comment(c, lnum, edit_file)
-  if edit_file then
-    -- The plugin's own navigation is never a quickfix jump: relocate_buffer
-    -- must not take this read for one heading for the selected entry
-    jump.on_event('own_edit_begin')
-    local ok, err = pcall(vim.cmd, 'edit ' .. vim.fn.fnameescape(c.filename))
-    jump.on_event('own_edit_end')
-    if not ok then error(err, 0) end
-  end
+  if edit_file then vim.cmd('edit ' .. vim.fn.fnameescape(c.filename)) end
   -- The file may have shrunk since the comment was made
   lnum = math.max(1, math.min(lnum, vim.api.nvim_buf_line_count(0)))
   vim.api.nvim_win_set_cursor(0, { lnum, 0 })

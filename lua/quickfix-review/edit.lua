@@ -363,11 +363,8 @@ function M.view_comment()
 
   -- Close on cursor move or leaving the buffer (the jump module's handler,
   -- in the QuickfixReviewFloat group, which removes itself on close)
-  jump.on_event('float_opened', { win = win })
+  jump.float_opened(win)
 end
-
--- The quickfix cursor check (jump.lua) opens the float through this
-jump.set_view_comment(function() return M.view_comment() end)
 
 -- Remove the comment with this id, warning when the review could not be
 -- changed and saying so when the comment is already gone (store.remove
@@ -503,25 +500,6 @@ function M.delete_comment_visual()
   end
 
   M.delete_comment({ start_line, end_line })
-end
-
--- Delete the comment under the cursor in the quickfix window. Each review
--- row carries its comment's id in user_data. Read it before any store call:
--- a store call may re-read the file and re-render the rows in a new order.
-function M.delete_comment_from_qf()
-  if vim.fn.win_gettype() ~= 'quickfix' or not store.is_current_view() then
-    print('This quickfix list is not the review')
-    return
-  end
-
-  local row = vim.fn.getqflist()[vim.fn.line('.')]
-  local id = row and type(row.user_data) == 'table' and row.user_data.id
-  if not id then
-    print('No comment selected in quickfix list')
-    return
-  end
-
-  delete_one(id)
 end
 
 -- The name of the editor buffer for the comment with this id
@@ -669,28 +647,11 @@ local function open_editor(id, comment)
   if keymaps.cycle_previous then map(keymaps.cycle_previous, function() step(-1) end, 'Previous comment type') end
 end
 
--- Edit the text and type of a comment: the one on the row under the cursor
--- in the review's quickfix window, otherwise the one covering the cursor line
+-- Edit the text and type of a comment: the one covering the cursor line
 -- (a choice is offered when several do), in an editor float (see
 -- open_editor). Ids, bodies and kinds are taken before any prompt, since
 -- vim.ui prompts may return after the review has changed.
 function M.edit_comment()
-  if vim.fn.win_gettype() == 'quickfix' then
-    if not store.is_current_view() then
-      print('This quickfix list is not the review')
-      return
-    end
-    -- Read the row before any store call: one may re-render the rows
-    local row = vim.fn.getqflist()[vim.fn.line('.')]
-    local id = row and type(row.user_data) == 'table' and row.user_data.id
-    if not id then
-      print('No comment selected in quickfix list')
-      return
-    end
-    M.edit_by_id(id)
-    return
-  end
-
   pick_at_cursor({ prompt = 'Edit which comment?' }, function(comment)
     open_editor(comment.id, comment)
   end)

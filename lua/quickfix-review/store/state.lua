@@ -47,7 +47,7 @@ local next_pid = 0x40000000
 -- returning a store/location), fs, hrtime, gettimeofday, time, wait,
 -- random, pid, pid_alive, each defaulting to the default store's. Without
 -- a pid it is given one of its own, which every store of the process takes
--- for alive. Only the default store's list is shown in the quickfix window.
+-- for alive. Only the default store's comments are rendered (signs, pickers).
 function M.new(services)
   assert(services and type(services.review) == 'function', 'a store needs a review')
   local svc = {}

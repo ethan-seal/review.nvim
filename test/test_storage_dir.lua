@@ -236,7 +236,7 @@ storage_test('the default store follows a :cd: each add lands in the review of i
   assert.equals(on_b[1].body, 'after the cd', 'made after the cd')
 end)
 
-storage_test(':cd into the other repo switches the list and the signs', function()
+storage_test(':cd into the other repo switches the picker and the signs', function()
   local a, file_a = make_repo('gamma')
   local b = make_repo('delta')
   cd(a)
@@ -245,17 +245,15 @@ storage_test(':cd into the other repo switches the list and the signs', function
   vim.cmd('edit ' .. vim.fn.fnameescape(file_a))
   local buf = vim.api.nvim_get_current_buf()
   note(file_a, 'gamma note')
-  store.show()
-  local qf_id = vim.fn.getqflist({ id = 0 }).id
   assert.truthy(extmarks(buf) > 0, 'sign placed in gamma')
 
   cd(b)
   assert.equals(extmarks(buf), 0, 'sign gone after :cd to delta')
-  assert.length(vim.fn.getqflist({ id = qf_id, items = 0 }).items, 0, 'list view emptied')
+  assert.length(test_helper.picker_rows(), 0, 'picker empty')
 
   cd(a)
   assert.truthy(extmarks(buf) > 0, 'sign back after :cd to gamma')
-  assert.length(vim.fn.getqflist({ id = qf_id, items = 0 }).items, 1, 'list view refilled')
+  assert.length(test_helper.picker_rows(), 1, 'picker lists it again')
   pcall(vim.api.nvim_buf_delete, buf, { force = true })
 end)
 
@@ -319,14 +317,12 @@ for _, case in ipairs({ 'log' }) do
     vim.cmd('edit ' .. vim.fn.fnameescape(file_a))
     local buf = vim.api.nvim_get_current_buf()
     note(file_a, 'pi note')
-    store.show()
-    local qf_id = vim.fn.getqflist({ id = 0 }).id
     assert.truthy(extmarks(buf) > 0, 'sign placed in pi')
 
     local calls = capture_notify(function() cd(b) end)
     assert.length(store.all(), 0, 'pi comment not visible in rho')
     assert.equals(extmarks(buf), 0, 'pi sign gone')
-    assert.length(vim.fn.getqflist({ id = qf_id, items = 0 }).items, 0, 'list view emptied')
+    assert.length(test_helper.picker_rows(), 0, 'picker empty')
     local errors = mentioning(calls, 'will not be modified')
     assert.length(errors, 1, 'one error notice')
     assert.equals(errors[1].level, vim.log.levels.ERROR, 'at ERROR level')

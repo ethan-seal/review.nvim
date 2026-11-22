@@ -211,9 +211,6 @@ function M.plant_checkpoints(dir, events)
 end
 
 function M.setup_test_environment()
-  -- Clear any existing quickfix list
-  vim.fn.setqflist({})
-
   -- Setup the plugin with test configuration
   quickfix_review.setup({
     storage_file = M.storage_file,
@@ -343,12 +340,27 @@ function M.with_telescope(body)
   if not ok then error(err, 0) end
 end
 
+-- The review picker's rows, in order: { text =, lnum =, end_lnum =,
+-- filename =, id = }. Through the loaded module, so a test that reloads the
+-- plugin sees its picker.
+function M.picker_rows()
+  local rows
+  M.with_telescope(function(state)
+    require('quickfix-review').pick()
+    local store = require('quickfix-review.store')
+    rows = vim.tbl_map(function(e)
+      local _, end_lnum = store.range(e.value)
+      return { text = e.display, lnum = e.lnum, end_lnum = end_lnum, filename = e.filename, id = e.value.id }
+    end, state.picker.results)
+  end)
+  return rows
+end
+
 function M.cleanup_test_environment()
   -- Restore original input function
   vim.fn.input = original_input
 
-  -- Clear quickfix list and the review
-  vim.fn.setqflist({})
+  -- Clear the review
   quickfix_review.clear_review()
   M.remove_storage()
 

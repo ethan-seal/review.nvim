@@ -25,7 +25,7 @@ end, { desc = 'List the review comments in a Telescope picker' })
 
 vim.api.nvim_create_user_command('ReviewTrash', function()
   require('quickfix-review').show_trash()
-end, { desc = 'List deleted review comments (newest first) in a quickfix list' })
+end, { desc = 'List deleted review comments (newest first) in a Telescope picker' })
 
 vim.api.nvim_create_user_command('ReviewRestore', function(o)
   require('quickfix-review').restore_comment(o.args)

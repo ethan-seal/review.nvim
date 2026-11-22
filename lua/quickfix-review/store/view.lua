@@ -1,15 +1,11 @@
 -- The comments as shown: the normalized view of the replayed log's records
--- (view_of), the list of them (set by sync, read by everything else), and
--- the quickfix list that displays them. The quickfix list is only a view
--- derived from the comments, which show() publishes.
+-- (view_of), and the list of them (set by sync, read by everything else).
 local M = {}
 
 local record = require('quickfix-review.store.record')
 local track = require('quickfix-review.track')
 local state = require('quickfix-review.store.state')
 local utils = require('quickfix-review.utils')
-
-local QF_TITLE = 'Code Review Comments'
 
 -- This module's state, per store (store/state.lua):
 -- comments: the live comments, normalized: the view of the replayed log's
@@ -25,23 +21,15 @@ local st = state.slot('view', function()
   return { comments = {}, by_path = nil, by_id = nil, unresolved = {} }
 end)
 local EMPTY = setmetatable({}, { __newindex = function() error('read-only', 2) end })
--- Id of the quickfix list showing the review, if one has been published
-local qf_id = nil
 local on_change = function(_) end
 -- Further change callbacks (store.subscribe), keyed by their unsubscribe token
 local subscribers = {}
--- Called after every refill of the list view: (qf_id, idx before, idx after)
-local on_refill = function(_, _, _) end
-
-local function view_exists()
-  return qf_id ~= nil and vim.fn.getqflist({ id = qf_id }).id == qf_id
-end
 
 -- A review-list row's text for comment `c`, whose pos is `p` (from
 -- track.positions; nil when it has none): its headline, with
 -- " | Response: reply" when it has one, after "[approved] " when it is
 -- approved and, before that, "[outdated] " when it is outdated. First lines
--- only: a newline would break the quickfix row.
+-- only: a newline would break the picker row.
 -- Returns: text, lnum, end_lnum
 function M.row_text(c, p)
   -- As record.range and record.is_outdated read a pos
@@ -57,74 +45,6 @@ function M.row_text(c, p)
   if record.is_approved(c) then text = '[approved] ' .. text end
   if p ~= nil and p.state == 'outdated' then text = '[outdated] ' .. text end
   return text, lnum, end_lnum
-end
-
--- The quickfix row for a comment, whose pos is `p` (see M.row_text). The
--- row carries only the comment's id in user_data; the context stays in the
--- store.
-local function view_item(c, p)
-  local text, lnum, end_lnum = M.row_text(c, p)
-  return {
-    filename = c.filename,
-    lnum = lnum,
-    end_lnum = end_lnum,
-    col = 1,
-    text = text,
-    type = c.kind:sub(1, 1):upper(),
-    user_data = { id = c.id },
-  }
-end
-
--- In a track batch, so buffers are looked up in one map. Positions are read
--- per file (track.positions, once for each filename), not per comment.
-local function view_items()
-  return track.batch(function()
-    local items = {}
-    local per_file = {}
-    for i, c in ipairs(st(state.default()).comments) do
-      local positions = per_file[c.filename]
-      if not positions then
-        positions = track.positions(c.filename)
-        per_file[c.filename] = positions
-      end
-      items[i] = view_item(c, positions[c.id])
-    end
-    return items
-  end)
-end
-
--- Refill the review's quickfix list, keeping its selected entry: the same
--- comment if it is still listed, else the same position (clamped). A refill
--- alone would reset the selection to the first entry.
-local function refresh_view()
-  if not view_exists() then return end
-  local before = vim.fn.getqflist({ id = qf_id, idx = 0, items = 0 })
-  local selected = before.items[before.idx]
-  local selected_id = selected and type(selected.user_data) == 'table' and selected.user_data.id
-  local items = view_items()
-  local idx = math.min(before.idx, #items)
-  for i, item in ipairs(items) do
-    if selected_id and item.user_data.id == selected_id then
-      idx = i
-      break
-    end
-  end
-  vim.fn.setqflist({}, 'r', { id = qf_id, items = items, title = QF_TITLE })
-  if idx > 1 then vim.fn.setqflist({}, 'a', { id = qf_id, idx = idx }) end
-  on_refill(qf_id, before.idx, vim.fn.getqflist({ id = qf_id, idx = 0 }).idx)
-end
-
--- refresh_view, once, after the current event: for a sync inside a buffer
--- read or enter, where a quickfix jump may be running and a refill would
--- abort it with E925. Coalesced: one pending refill at a time.
-local view_scheduled = false
-local function refresh_view_later()
-  if view_scheduled then return end
-  view_scheduled = true
-  vim.schedule(function()
-    view_scheduled = false
-    refresh_view()
-  end)
 end
 
 -- The normalized comment for each logged record, so a record is normalized
@@ -157,13 +77,11 @@ function M.view_of(r, root, rebases)
   return v.c or nil
 end
 
--- Render the comments: refill the quickfix view (after the current event
--- when `defer_view`, see refresh_view_later; on_change still runs now), then
--- on_change. Never called with the lock held. Only the default store's
--- comments are shown: for any other store (store/state.lua) it does nothing.
-function M.render(defer_view)
+-- Render the comments: run on_change and the subscribers. Never called with
+-- the lock held. Only the default store's comments are shown: for any other
+-- store (store/state.lua) it does nothing.
+function M.render(_defer_view)
   if state.current() ~= state.default() then return end
-  if defer_view then refresh_view_later() else refresh_view() end
   on_change(st().comments)
   for _, fn in pairs(subscribers) do fn(st().comments) end
 end
@@ -246,35 +164,6 @@ function M.subscribe(fn)
   local token = {}
   subscribers[token] = fn
   return function() subscribers[token] = nil end
-end
-
--- Called after every refill of the list view with (qf_id, idx before,
--- idx after), so a selection the refill moved isn't taken for navigation
-function M.set_on_refill(fn)
-  on_refill = fn
-end
-
--- Publish the comments as a quickfix list and make it the current one
-function M.show()
-  if view_exists() then
-    refresh_view()
-    local nr = vim.fn.getqflist({ id = qf_id, nr = 0 }).nr
-    local current = vim.fn.getqflist({ nr = 0 }).nr
-    if nr ~= current then
-      vim.cmd('silent ' .. (nr > current and 'cnewer ' or 'colder ') .. math.abs(nr - current))
-    end
-  else
-    -- Record the id before filling, so the FileType event fired by the fill
-    -- already sees the review as the current list
-    vim.fn.setqflist({}, ' ', { title = QF_TITLE })
-    qf_id = vim.fn.getqflist({ id = 0 }).id
-    vim.fn.setqflist({}, 'r', { id = qf_id, items = view_items(), title = QF_TITLE })
-  end
-end
-
--- Whether the current quickfix list is the review view
-function M.is_current_view()
-  return view_exists() and vim.fn.getqflist({ id = 0 }).id == qf_id
 end
 
 -- track.positions reads a file's comments through this (track sits below

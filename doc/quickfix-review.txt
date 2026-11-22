@@ -18,10 +18,10 @@ CONTENTS                                              *quickfix-review-contents*
 ==============================================================================
 1. INTRODUCTION                                   *quickfix-review-introduction*
 
-quickfix-review.nvim is a lightweight code review system that uses Neovim's
-built-in quickfix list and signs to manage review comments. It supports
-regular files as well as diff buffers from diffview.nvim, fugitive, and
-similar plugins.
+quickfix-review.nvim is a lightweight code review system that uses signs
+and a Telescope picker to manage review comments, and leaves your quickfix
+and location lists alone. It supports regular files as well as diff
+buffers from diffview.nvim, fugitive, and similar plugins.
 
 Features:
 - Six default comment types: ISSUE, SUGGESTION, NOTE, PRAISE, QUESTION, INSIGHT
@@ -204,8 +204,8 @@ The project root is the git toplevel of Neovim's global working directory,
 or that directory itself outside git, with symlinks resolved. Each git
 worktree has its own toplevel, so each worktree has its own review. After
 |:cd| into another project (or a change by 'autochdir') the review is
-re-read from that project's directory; the quickfix view and signs follow.
-If that review can't be read, the list is emptied and the review is not
+re-read from that project's directory; the signs and any open picker
+follow. If that review can't be read, its comments are hidden and it is not
 modified until it is fixed. |:lcd| and |:tcd| don't switch projects. The root is looked up once per directory per session, so
 `git init` in an open directory takes effect after a restart. Only a
 definite answer from git is kept: if `git rev-parse` fails or times out,
@@ -274,7 +274,7 @@ against. When the file changes, the snapshot is diffed against the file as
 it is now and the comment moves with its lines: when the file is read or
 reloaded after changing on disk (|BufReadPost|, |FileChangedShellPost|), as
 you edit it (tracking extmarks follow the lines), and, for a file that is
-not open, when it is read for the quickfix list, export or a jump (cached by
+not open, when it is read for the picker, export or a jump (cached by
 the file's size and modification time). Positions are kept in memory until
 the file is saved: on |BufWritePost| every comment in it that is current or
 shifted is re-anchored to the saved content (its anchor rewritten, one
@@ -291,7 +291,7 @@ added or removed next to a range, CRLF line endings and a missing final
 newline don't make it outdated. An outdated comment is shown with:
 - the `QuickfixReviewOutdated` sign highlight, linked to `DiagnosticWarn`
   unless you define it
-- `[outdated] ` in front of its quickfix row
+- `[outdated] ` in front of its picker row
 - "outdated — code changed since comment" at the top of its float
 - ` (outdated)` after its location in the export
 
@@ -450,19 +450,15 @@ Use `]r` and `[r` to jump between review comments across all files.
 
 Where comments live:~
 
-The plugin keeps comments itself, not in the quickfix list, and writes
+The plugin keeps comments itself, apart from any quickfix or location list, and writes
 every change to the project's event log (see |quickfix-review-log|)
 immediately. The review is read back at setup, and events appended by
 another Neovim (or an external script) are picked up as they appear, so it
 is never lost when you quit.
 
-The quickfix list is only a view: |:ReviewLoad| publishes
-the review as a new quickfix list, which then follows changes to the
-review. Replacing the quickfix list (LSP references, |:grep|) doesn't
-touch the review, and `:cnext`/`:cprev` work as usual on the view.
-Landing on a review entry with `:cnext`, `:cprev`, `:cc`, `:cfirst` or
-`:clast` shows its comment float (set `auto_show = false` to turn this off).
-Other quickfix lists, and the |:ReviewTrash| picker, never show it.
+Review commands never read or change your quickfix or location lists:
+replacing them (LSP references, |:grep|) doesn't touch the review, and
+|:ReviewLoad| reloads the review without switching lists.
 
 Replies and approval:~
                                                       *quickfix-review-replies*
@@ -475,7 +471,7 @@ it with ` | `):
 - `You: <text>` for a reply of yours
 - `You: approved` when you approved the agent's last answer
 - `You: approval withdrawn` when you took the approval back
-The last two end `: <text>` when the turn has text. The quickfix row shows
+The last two end `: <text>` when the turn has text. The picker row shows
 only the first line of the newest answer, as ` | Response: <first line>`.
 
 |:ReviewApprove| (`<leader>cA`) approves the agent's last answer, or takes
@@ -483,7 +479,7 @@ the approval back. A comment is approved exactly while its last turn is
 your approval, so a new answer ends it. Once the agent has answered, you
 can take the approval back and approve again without a new answer. An
 approved comment is shown with:
-- `[approved] ` in front of its quickfix row (after `[outdated] `, if it
+- `[approved] ` in front of its picker row (after `[outdated] `, if it
   is outdated too)
 - ` (approved)` after its location in the export (after ` (outdated)`)
 
@@ -491,8 +487,8 @@ Deleting comments:~
 
 Use `<leader>cd` to delete the comment at the current line; when several
 cover the line, you pick which one. In visual mode, all comments
-overlapping the selected range are deleted. In the quickfix window,
-press `dd` to delete the comment under cursor.
+overlapping the selected range are deleted. In the review picker
+(|:ReviewList|), press `dd` to delete the selected comment.
 
 ==============================================================================
 5. COMMANDS                                           *quickfix-review-commands*
@@ -553,9 +549,7 @@ press `dd` to delete the comment under cursor.
                         current line in a floating window under the cursor
                         (any open |:ReviewView| float is closed first). If
                         several comments cover the line, you pick one
-                        first. In the review's quickfix window, edits the
-                        comment on the row under the cursor. Its id and
-                        position are unchanged.
+                        first. Its id and position are unchanged.
                         The float holds the comment's text, one line per
                         line, and its title shows the type. In it (Normal
                         mode):
@@ -678,8 +672,8 @@ press `dd` to delete the comment under cursor.
                         mapped by default; set `keymaps.fix` to map it.
 
                                                              *:ReviewLoad*
-:ReviewLoad             Replay the review's journal from disk and show it
-                        in the quickfix list.
+:ReviewLoad             Replay the review's journal from disk. Your
+                        quickfix and location lists are left as they are.
 
                                                           *:ReviewSummary*
 :ReviewSummary          Show a summary of comment counts by type.
@@ -722,12 +716,6 @@ Default keymaps (normal and visual mode where applicable):
 
 `keymaps.reanchor` (|:ReviewReanchor|) and `keymaps.fix` (|:ReviewFix|) are
 not mapped by default.
-
-Quickfix window keymaps:
-  `dd`            Delete comment under cursor
-  `<leader>cd`    Delete comment under cursor (the global
-                  `keymaps.delete_comment`; `false` leaves only `dd`)
-  `<leader>cm`    Edit comment under cursor (the global `keymaps.edit`)
 
 Review picker keymaps (normal mode, in |:ReviewList|):
   `dd`            Delete the selected comment; the picker stays open on

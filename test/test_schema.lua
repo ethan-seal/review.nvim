@@ -255,9 +255,7 @@ assert.run_test('a logged record with a bad lnum is not shown; numeric strings a
     assert.equals(list[1].lnum, 12, 'numeric string lnum coerced')
     assert.equals(list[1].end_lnum, 13, 'numeric string end_lnum coerced')
 
-    qf.show_list()
-    assert.length(vim.fn.getqflist(), 2, 'quickfix view built')
-    vim.fn.setqflist({}, 'f')
+    assert.length(test_helper.picker_rows(), 2, 'picker rows built')
     assert.truthy(export(list), 'export works')
 
     local bytes = read_bytes(test_helper.segment_path(1, path))
@@ -401,11 +399,9 @@ assert.run_test('a logged add event without an anchor is shown at its line after
     assert.equals(c.anchor.end_lnum, 4, 'anchor end_lnum')
     assert.equals(c.pos.lnum, 3, 'pos lnum')
     assert.equals(c.pos.end_lnum, 4, 'pos end_lnum')
-    qf.show_list()
-    local rows = vim.fn.getqflist()
-    assert.equals(rows[1].lnum, 3, 'qf row at its line')
-    assert.equals(rows[1].end_lnum, 4, 'qf row end')
-    vim.fn.setqflist({}, 'f')
+    local rows = test_helper.picker_rows()
+    assert.equals(rows[1].lnum, 3, 'row at its line')
+    assert.equals(rows[1].end_lnum, 4, 'row end')
     local on_disk = logged(path)[1]
     assert.equals(on_disk.anchor, nil, 'still no anchor logged')
     assert.equals(on_disk.pos, nil, 'no pos logged')

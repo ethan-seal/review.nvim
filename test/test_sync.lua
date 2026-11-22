@@ -21,8 +21,6 @@ local file_buf = vim.api.nvim_get_current_buf()
 local log_file = test_helper.segment_path(1)
 
 local function reset()
-  vim.cmd('silent! cclose')
-  vim.fn.setqflist({}, 'f')
   test_helper.remove_storage()
   qf.clear_review()
   vim.api.nvim_set_current_buf(file_buf)
@@ -62,48 +60,31 @@ local function capture(fn)
   return printed, notified
 end
 
-local function view_tick(id)
-  return vim.fn.getqflist({ id = id, changedtick = 0 }).changedtick
-end
-
 assert.run_test('a comment added by another Neovim shows on the next BufEnter', function()
   reset()
   assert.length(qf.comments(), 0, 'empty to start')
-  qf.show_list()
-  local view = vim.fn.getqflist({ id = 0 }).id
 
   other_add(2)
   assert.falsy(has_sign_on_line(2), 'not seen before any trigger')
 
   vim.api.nvim_exec_autocmds('BufEnter', { buffer = file_buf })
   assert.truthy(has_sign_on_line(2), 'sign drawn after BufEnter')
-  -- The list is refilled after the enter (a quickfix jump may be under way)
-  vim.wait(100, function() return #vim.fn.getqflist({ id = view, items = 0 }).items > 0 end)
-  local items = vim.fn.getqflist({ id = view, items = 0 }).items
-  assert.length(items, 1, 'list view refreshed')
-  assert.equals(items[1].lnum, 2, 'at its line')
-  assert.equals(vim.fn.getqflist({ id = 0 }).id, view, 'the view is still the current list')
+  local rows = test_helper.picker_rows()
+  assert.length(rows, 1, 'picker lists it')
+  assert.equals(rows[1].lnum, 2, 'at its line')
   reset()
 end)
 
-assert.run_test('DirChanged from autochdir refills the list after the event, :cd at once', function()
+assert.run_test('DirChanged from autochdir or :cd picks up another Neovim\'s change', function()
   reset()
-  qf.show_list()
-  local view = vim.fn.getqflist({ id = 0 }).id
-
-  -- 'autochdir' fires inside a quickfix jump: the refill waits
   other_add(2)
-  local tick = view_tick(view)
   vim.api.nvim_exec_autocmds('DirChanged', { pattern = 'auto' })
   assert.truthy(has_sign_on_line(2), 'auto: sign drawn at once')
-  assert.equals(view_tick(view), tick, 'auto: list not refilled during the event')
-  vim.wait(100, function() return #vim.fn.getqflist({ id = view, items = 0 }).items > 0 end)
-  assert.length(vim.fn.getqflist({ id = view, items = 0 }).items, 1, 'auto: list refilled after')
 
-  -- :cd refills straight away
   other_add(4)
   vim.api.nvim_exec_autocmds('DirChanged', { pattern = 'global' })
-  assert.length(vim.fn.getqflist({ id = view, items = 0 }).items, 2, 'global: list refilled at once')
+  assert.truthy(has_sign_on_line(4), 'global: sign drawn at once')
+  assert.length(qf.comments(), 2, 'both comments loaded')
   reset()
 end)
 
@@ -201,44 +182,21 @@ assert.run_test('a sync that finds nothing new opens only the next segment and t
   reset()
 end)
 
-assert.run_test('a sync that finds nothing new does not rebuild the list view', function()
+assert.run_test('a sync that finds nothing new does not re-render', function()
   reset()
   vim.fn.cursor(1, 1)
   qf.add_comment('NOTE')
-  qf.show_list()
-  local view = vim.fn.getqflist({ id = 0 }).id
-  local tick = view_tick(view)
-  for _, event in ipairs({ 'FocusGained', 'CursorHold', 'BufEnter' }) do
-    vim.api.nvim_exec_autocmds(event, { buffer = event == 'BufEnter' and file_buf or nil })
-  end
-  qf.comments()
-  assert.equals(view_tick(view), tick, 'changedtick unchanged')
-  assert.equals(vim.fn.getqflist({ id = 0 }).id, view, 'same list')
-  reset()
-end)
-
-assert.run_test('a synced change keeps the selected entry and opens no window', function()
-  reset()
-  vim.fn.cursor(3, 1)
-  qf.add_comment('NOTE')
-  vim.fn.cursor(4, 1)
-  qf.add_comment('NOTE')
-  qf.show_list()
-  local view = vim.fn.getqflist({ id = 0 }).id
-  vim.fn.setqflist({}, 'a', { id = view, idx = 2 })
-  local selected = vim.fn.getqflist({ id = view, idx = 0, items = 0 })
-  local selected_id = selected.items[selected.idx].user_data.id
-  local win = vim.api.nvim_get_current_win()
-  local wins = #vim.api.nvim_list_wins()
-
-  -- Added before both: the selected comment moves to the third row
-  other_add(1)
-  vim.api.nvim_exec_autocmds('CursorHold', {})
-  local after = vim.fn.getqflist({ id = view, idx = 0, items = 0 })
-  assert.length(after.items, 3, 'refreshed')
-  assert.equals(after.items[after.idx].user_data.id, selected_id, 'the same comment is selected')
-  assert.equals(vim.api.nvim_get_current_win(), win, 'focus kept')
-  assert.equals(#vim.api.nvim_list_wins(), wins, 'no window opened')
+  local renders = 0
+  local unsubscribe = require('quickfix-review.store').subscribe(function() renders = renders + 1 end)
+  local ok, err = pcall(function()
+    for _, event in ipairs({ 'FocusGained', 'CursorHold', 'BufEnter' }) do
+      vim.api.nvim_exec_autocmds(event, { buffer = event == 'BufEnter' and file_buf or nil })
+    end
+    qf.comments()
+  end)
+  unsubscribe()
+  if not ok then error(err, 0) end
+  assert.equals(renders, 0, 'no store callback')
   reset()
 end)
 

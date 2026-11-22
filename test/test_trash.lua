@@ -155,14 +155,13 @@ end
 
 assert.run_test(':ReviewTrash lists deleted comments newest first and leaves the quickfix list alone', function()
   add_two_comments()
-  qf.show_list()
+  vim.fn.setqflist({}, ' ', { title = 'mine', items = { { filename = abs, lnum = 2, text = 'user entry' } } })
   local before = vim.fn.getqflist({ id = 0, title = 0, items = 0, nr = '$' })
   local ids = {}
   for i, c in ipairs(qf.comments()) do ids[i] = c.id end
   qf.delete_comment({ 1, 1 })
   qf.delete_comment({ 3, 3 })
   local live = vim.deepcopy(qf.comments())
-  local after_delete = vim.fn.getqflist({ id = 0, items = 0 })
 
   with_telescope(function(state)
     qf.show_trash()
@@ -180,10 +179,11 @@ assert.run_test(':ReviewTrash lists deleted comments newest first and leaves the
   end)
   assert.truthy(vim.deep_equal(qf.comments(), live), 'the review is unchanged')
   local after = vim.fn.getqflist({ id = 0, title = 0, items = 0, nr = '$' })
-  assert.equals(after.id, before.id, 'review list still current')
+  assert.equals(after.id, before.id, 'user list still current')
   assert.equals(after.nr, before.nr, 'no list added')
-  assert.equals(#after.items, #after_delete.items, 'its entries unchanged')
-  vim.cmd('silent! cclose')
+  assert.equals(after.title, 'mine', 'its title unchanged')
+  assert.equals(#after.items, 1, 'its entries unchanged')
+  vim.fn.setqflist({}, 'f')
   qf.clear_review()
 end)
 

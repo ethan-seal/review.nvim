@@ -160,22 +160,35 @@ assert.run_test('replacing the quickfix list does not touch the review', functio
   assert.equals(vim.fn.getqflist()[1].text, 'grep hit', 'other quickfix list left alone')
 end)
 
-assert.run_test('load_review shows the review in a new quickfix list', function()
+assert.run_test('review commands and load_review leave the quickfix and location lists alone', function()
   reset()
-  vim.fn.setqflist({ { filename = test_file, lnum = 1, text = 'other list' } }, ' ')
+  vim.fn.setqflist({}, 'f')
+  vim.fn.setqflist({ { filename = test_file, lnum = 1, text = 'older list' } }, ' ')
+  vim.fn.setqflist({ { filename = test_file, lnum = 1, text = 'one' }, { filename = test_file, lnum = 4, text = 'two' } }, ' ')
+  vim.fn.setqflist({}, 'a', { idx = 2 })
+  vim.fn.setloclist(0, { { filename = test_file, lnum = 3, text = 'loc' } }, ' ')
+  local function lists()
+    local q = vim.fn.getqflist({ id = 0, idx = 0, nr = 0, items = 0 })
+    local stack = vim.fn.getqflist({ nr = '$' }).nr
+    local l = vim.fn.getloclist(0, { id = 0, idx = 0, nr = 0, items = 0 })
+    return { q.id, q.idx, q.nr, #q.items, stack, l.id, l.idx, l.nr, #l.items }
+  end
+  local before = lists()
+
   vim.fn.cursor(2, 1)
   qf.add_comment('SUGGESTION')
-
   qf.load_review()
-  assert.equals(vim.fn.getqflist({ title = 0 }).title, 'Code Review Comments', 'review is current list')
-  assert.length(vim.fn.getqflist(), 1, 'review shown')
-
   vim.fn.cursor(3, 1)
   qf.add_comment('NOTE')
-  assert.length(vim.fn.getqflist(), 2, 'view follows changes')
+  qf.delete_comment({ 3, 3 })
+  qf.restore_comment()
+  qf.load_review()
 
-  vim.cmd('silent colder')
-  assert.equals(vim.fn.getqflist()[1].text, 'other list', 'previous list kept')
+  assert.truthy(vim.deep_equal(lists(), before), 'lists, selection and history unchanged: '
+    .. vim.inspect(lists()) .. ' vs ' .. vim.inspect(before))
+  assert.length(qf.comments(), 2, 'review loaded')
+  vim.fn.setqflist({}, 'f')
+  vim.fn.setloclist(0, {}, 'f')
 end)
 
 assert.run_test('changes made on disk are picked up', function()
@@ -693,25 +706,6 @@ assert.run_test('a delete only partly written does not claim nothing was deleted
 
   log.append = original_append
   if not ok then error(err, 0) end
-end)
-
-assert.run_test('dd in the quickfix view deletes that comment', function()
-  reset()
-  vim.fn.cursor(1, 1)
-  qf.add_comment('ISSUE')
-  vim.fn.cursor(3, 1)
-  qf.add_comment('NOTE')
-  qf.show_list()
-  vim.cmd('copen')
-
-  vim.fn.cursor(2, 1)
-  qf.delete_comment_from_qf()
-  vim.cmd('cclose')
-
-  local list = qf.comments()
-  assert.length(list, 1, 'one comment deleted')
-  assert.equals(list[1].kind, 'issue', 'the selected comment was deleted')
-  assert.length(saved(), 1, 'deletion saved')
 end)
 
 -- Start the review's journal with an add event of each record (raw JSON),
@@ -1271,15 +1265,14 @@ assert.run_test('the float and the markdown export show every turn, in order', f
   assert.truthy(md:find(' | ' .. table.concat(want, ' | ') .. '\n', 1, true), 'four | parts, in order: ' .. md)
   assert.falsy(md:find('Response:', 1, true), 'no Response: label in the markdown: ' .. md)
 
-  -- A textless approve, then a later answer: the quickfix row shows the
+  -- A textless approve, then a later answer: the picker row shows the
   -- newest agent text only
   assert.equals(store.reply(id, 'agent', 'reply', 'second answer\nits second line'), 'replied', 'agent reply')
   assert.equals(store.reply(id, 'user', 'approve'), 'replied', 'textless approve')
   assert.truthy(export_markdown():find(' | You: approved\n', 1, true), 'a textless approve ends at approved')
   assert.equals(store.reply(id, 'agent', 'reply', 'third answer\nits second line'), 'replied', 'agent reply')
-  qf.show_list()
-  local text = vim.fn.getqflist()[1].text
-  assert.truthy(text:find(' | Response: third answer', 1, true), 'the quickfix row shows the newest answer: ' .. text)
+  local text = test_helper.picker_rows()[1].text
+  assert.truthy(text:find(' | Response: third answer', 1, true), 'the picker row shows the newest answer: ' .. text)
   assert.falsy(text:find('first answer', 1, true), 'not the first: ' .. text)
   assert.falsy(text:find('its second line', 1, true), 'only its first line: ' .. text)
   assert.falsy(text:find('looks right', 1, true), 'nothing for the user turn: ' .. text)

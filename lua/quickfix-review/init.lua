@@ -1,4 +1,4 @@
--- Code Review System using Signs, with the quickfix list as a view
+-- Code Review System using Signs
 -- Supports regular files and diff buffers (diffview, fugitive, codediff)
 local M = {}
 
@@ -7,7 +7,6 @@ local utils = require('quickfix-review.utils')
 local store = require('quickfix-review.store')
 local export = require('quickfix-review.export')
 local track = require('quickfix-review.track')
-local jump = require('quickfix-review.jump')
 local signs = require('quickfix-review.signs')
 local edit = require('quickfix-review.edit')
 local history_view = require('quickfix-review.history_view')
@@ -27,7 +26,6 @@ M.add_comment_visual = edit.add_comment_visual
 M.view_comment = edit.view_comment
 M.delete_comment = edit.delete_comment
 M.delete_comment_visual = edit.delete_comment_visual
-M.delete_comment_from_qf = edit.delete_comment_from_qf
 M.edit_comment = edit.edit_comment
 M.edit_by_id = edit.edit_by_id
 M.delete_one = edit.delete_one
@@ -185,25 +183,10 @@ function M.comments()
   return out
 end
 
--- Show the review as the current quickfix list, its selected entry seen:
--- the list appearing is not navigation
-local function show_seen()
-  store.show()
-  if store.is_current_view() then
-    jump.on_event('seen', vim.fn.getqflist({ id = 0, idx = 0 }))
-  end
-end
-
--- Replay the review's whole journal and show it in the quickfix list
+-- Replay the review's whole journal
 function M.load_review()
-  local ok, message = store.reload()
-  if ok then show_seen() end
+  local _, message = store.reload()
   print(message)
-end
-
--- Make the review the current quickfix list, without opening the window
-function M.show_list()
-  show_seen()
 end
 
 -- List the review comments in a Telescope picker. Enter opens the comment
@@ -443,47 +426,6 @@ local function setup_keymaps()
   end
 end
 
--- Marks the maps this plugin made, so only those are removed again
-local QF_DELETE_DESC = 'Delete comment from quickfix list'
-
--- Whether buf is the quickfix (not location list) buffer showing the review
-local function shows_review(buf)
-  return vim.fn.getqflist({ qfbufnr = 0 }).qfbufnr == buf and store.is_current_view()
-end
-
--- Map the delete keys and set display options when the quickfix buffer shows
--- the review; otherwise leave the maps removed and the window options alone.
-local function configure_qf_buffer(buf)
-  -- Remove the previous maps first, so a delete_comment key changed by a
-  -- later setup() does not linger. Only the plugin's own maps: another
-  -- plugin's qf maps stay. Delete by the reported lhs, which has <leader>
-  -- already expanded.
-  for _, map in ipairs(vim.api.nvim_buf_get_keymap(buf, 'n')) do
-    if map.desc == QF_DELETE_DESC then
-      pcall(vim.keymap.del, 'n', map.lhs, { buffer = buf })
-    end
-  end
-  if not shows_review(buf) then return end
-
-  -- Better display of multiline comments
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    vim.wo[win][0].wrap = false
-    vim.wo[win][0].number = true
-    vim.wo[win][0].relativenumber = false
-  end
-
-  -- dd always; keymaps.delete_comment too (false leaves only dd)
-  local keys = { 'dd' }
-  local configured = config.options.keymaps.delete_comment
-  if configured and configured ~= 'dd' then table.insert(keys, configured) end
-  for _, lhs in ipairs(keys) do
-    vim.keymap.set('n', lhs, M.delete_comment_from_qf, {
-      buffer = buf,
-      desc = QF_DELETE_DESC,
-    })
-  end
-end
-
 -- Setup the plugin
 function M.setup(opts)
   -- Options first: they are validated there, so a bad option cannot throw
@@ -499,45 +441,25 @@ function M.setup(opts)
 
   -- Load the saved review now, so it's in place before any change is made
   store.set_on_change(signs.refresh_all)
-  store.set_on_refill(jump.on_refill)
   signs.refresh_all(store.all())
   -- Crashed writers' temp files are swept once a session, in the background
   store.schedule_startup_sweep()
 
   -- The project follows the global cwd: after :cd, re-read the review from the
-  -- new project's storage dir (the list view and signs refresh on change).
+  -- new project's storage dir (signs and pickers refresh on change).
   -- 'autochdir' changes it too ('auto'); :lcd and :tcd leave the project alone.
-  -- 'autochdir' fires inside a quickfix jump (:cnext into another dir), where
-  -- refilling the list would abort the jump with E925: its refill waits
-  -- until after the jump. So does the refill after a :cd a plugin runs from
-  -- the jump's BufEnter or BufReadPost (vim-rooter and the like), which
-  -- fires 'global'. After any other :cd it is immediate.
   vim.api.nvim_create_autocmd('DirChanged', {
     group = augroup,
     pattern = { 'global', 'auto' },
     callback = function(args)
-      local in_jump = jump.in_jump(vim.api.nvim_get_current_buf())
       track.forget_paths()
-      store.all({ defer_view = args.match == 'auto' or in_jump })
-    end,
-  })
-
-  -- Auto-show the comment float when navigating the review's quickfix list.
-  -- QuickFixCmdPost only fires for list-building commands (:make, :grep), not
-  -- :cnext/:cc, so watch where the cursor lands instead: CursorMoved for a
-  -- jump within the buffer, BufEnter for one into another buffer. The check
-  -- is scheduled so it runs after the jump's own CursorMoved, which would
-  -- otherwise close the float straight away.
-  vim.api.nvim_create_autocmd({ 'CursorMoved', 'BufEnter' }, {
-    group = augroup,
-    callback = function()
-      vim.schedule(function() pcall(jump.on_event, 'cursor') end)
+      store.all({ defer_view = args.match == 'auto' })
     end,
   })
 
   -- Pick up changes another Neovim logged when coming back to this one or
   -- idling. Reading the review is a stat and a header read when nothing was
-  -- logged; a change refreshes the list view and every buffer's signs
+  -- logged; a change refreshes every buffer's signs and any open picker
   -- (on_change). CursorHold is debounced (see store.all); FocusGained, a
   -- return to this Neovim, always reads.
   vim.api.nvim_create_autocmd('FocusGained', {
@@ -580,7 +502,7 @@ function M.setup(opts)
   -- after changing on disk
   vim.api.nvim_create_autocmd({ 'BufReadPost', 'FileChangedShellPost' }, {
     group = augroup,
-    callback = function(args) buffer_sync.relocate_buffer(args.buf, args.event) end,
+    callback = function(args) buffer_sync.relocate_buffer(args.buf) end,
   })
   -- Redraw signs after a filter (':%!cmd'), which fires no TextChanged here.
   -- The filtered buffer is the current one (<abuf> isn't documented to be it).
@@ -592,22 +514,11 @@ function M.setup(opts)
       if file ~= '' then signs.draw_file(buf, file) end
     end,
   })
-  buffer_sync.mark_loaded()
-  -- A new file is not read, but its buffer is there: a later :e! is a reload
-  vim.api.nvim_create_autocmd('BufNewFile', {
-    group = augroup,
-    callback = function(args) buffer_sync.mark_read(args.buf) end,
-  })
   -- Write the anchors of a saved file's comments back to the log. Only on
   -- a write: unsaved edits never change a stored anchor.
   vim.api.nvim_create_autocmd('BufWritePost', {
     group = augroup,
-    callback = function(args)
-      -- The buffer matches the file now (:enew then :saveas, or a new
-      -- file): a later :e! is a reload, not a first read
-      buffer_sync.mark_read(args.buf)
-      buffer_sync.write_back(args.buf, args.file)
-    end,
+    callback = function(args) buffer_sync.write_back(args.buf, args.file) end,
   })
   -- A colorscheme clears every highlight group: define the plugin's again
   vim.api.nvim_create_autocmd('ColorScheme', {
@@ -618,7 +529,6 @@ function M.setup(opts)
     group = augroup,
     callback = function(args)
       signs.forget(args.buf)
-      buffer_sync.forget(args.buf)
       utils.forget_buffer(args.buf)
       track.forget_buffer(args.buf)
     end,
@@ -628,17 +538,6 @@ function M.setup(opts)
     notify.once('prompt_on_file_change', 'prompt_on_file_change is deprecated and does nothing:'
       .. ' comments now follow the file when it changes on disk', vim.log.levels.WARN)
   end
-
-  -- Configure the quickfix window and add the delete keymaps, but only while
-  -- it shows the review. FileType qf fires again on every refill (setqflist,
-  -- :colder), so the maps are removed when another list replaces the review.
-  vim.api.nvim_create_autocmd('FileType', {
-    group = augroup,
-    pattern = 'qf',
-    callback = function(args)
-      configure_qf_buffer(args.buf)
-    end
-  })
 end
 
 -- Export config for external access

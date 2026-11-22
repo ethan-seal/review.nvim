@@ -1,6 +1,5 @@
 -- Keeping comments in step with a file's buffer: relocating them when the
 -- file is read or reloaded, and writing their anchors back when it is saved.
--- The only owner of read_once.
 local M = {}
 
 local utils = require('quickfix-review.utils')
@@ -8,16 +7,7 @@ local store = require('quickfix-review.store')
 local snapshots = require('quickfix-review.snapshots')
 local context = require('quickfix-review.context')
 local track = require('quickfix-review.track')
-local jump = require('quickfix-review.jump')
 local signs = require('quickfix-review.signs')
-
--- Buffers read from disk since they were created: a BufReadPost for a buffer
--- not in here is its first read (a jump into an unloaded file), not a reload
--- (:e!, :checktime). Cleared on wipeout only: a reload unloads the buffer
--- first, so clearing on BufUnload would make every reload a first read.
--- setup() seeds it with the buffers already loaded when it runs, whose read
--- the autocmd never saw.
-local read_once = {}
 
 -- Whether `bufnr` holds a real file (not a diff buffer or a special one)
 local function is_file_buffer(bufnr)
@@ -29,44 +19,14 @@ end
 -- comments from its content (never from a diff buffer, which holds an old
 -- revision). Positions are kept in memory only; nothing is logged here
 -- (anchors are written back only when the file is saved, see write_back).
-local function relocate_buffer(bufnr, event)
+local function relocate_buffer(bufnr)
   if vim.bo[bufnr].buftype ~= '' or utils.is_special_buffer(bufnr) then return end
-  local fresh = event == 'BufReadPost' and not read_once[bufnr]
-  if event == 'BufReadPost' then read_once[bufnr] = true end
-  -- A change another Neovim logged refills the list after the read (see
-  -- below), not during it
   local comments = store.all({ defer_view = true })
   local moved_here = track.relocate_buffer(bufnr, comments)
-  local relocated = moved_here
   -- Relocation moves only this buffer's comments: redraw its signs now
   local name = utils.get_real_filepath(bufnr)
   if name ~= '' then signs.draw(bufnr, name, store.in_file(utils.path_key(name))) end
-  -- The selected entry a quickfix jump reading this file is heading for
-  -- (never jump_comment's own :edit)
-  local item = jump.state() ~= 'own_jump' and jump.pending(bufnr, fresh) or nil
-  if item and not relocated and type(item.user_data) == 'table' then
-    -- A change another Neovim logged, synced above, redraws the signs and so
-    -- places this buffer's marks before relocation runs, which then reports
-    -- no move: the jump still lands on a stale line if the selected entry's
-    -- comment is elsewhere now
-    for _, c in ipairs(comments) do
-      if c.id == item.user_data.id then
-        local p = store.pos(c)
-        if p and p.lnum ~= item.lnum then relocated = true end
-        break
-      end
-    end
-  end
-  if not relocated then return end
-  if item then
-    -- Refill and move to the relocated line once the jump is done
-    jump.on_event('relocated', { bufnr = bufnr, item = item })
-  elseif moved_here then
-    -- Never refill the list during a read: a quickfix jump may be reading
-    -- the file, and refilling would abort it with E925 (the sync above
-    -- defers its own refill likewise)
-    vim.schedule(function() store.refresh() end)
-  end
+  if moved_here then vim.schedule(function() store.refresh() end) end
 end
 
 -- Whether `p`, comment `c`'s pos, names other lines, or another version
@@ -145,23 +105,6 @@ local function write_back(bufnr, file)
   elseif relocated or outdated then
     store.refresh(defer)
   end
-end
-
--- `bufnr` matches its file on disk: a later :e! is a reload, not a first read
-function M.mark_read(bufnr)
-  read_once[bufnr] = true
-end
-
--- Every loaded buffer was read before setup() ran, unseen by the autocmd
-function M.mark_loaded()
-  for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(b) then read_once[b] = true end
-  end
-end
-
--- `bufnr` was wiped out
-function M.forget(bufnr)
-  read_once[bufnr] = nil
 end
 
 M.relocate_buffer = relocate_buffer

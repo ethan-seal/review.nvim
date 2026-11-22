@@ -86,9 +86,7 @@ assert.run_test('lines inserted above on disk: the comment follows, shifted', fu
   -- BufEnter redraws from the tracked position: no snap back to line 5
   vim.api.nvim_exec_autocmds('BufEnter', { buffer = file_buf })
   assert.length(signs_on(file_buf, 7), 1, 'sign still on line 7 after BufEnter')
-  qf.show_list()
-  assert.equals(vim.fn.getqflist()[1].lnum, 7, 'qf row on line 7')
-  vim.fn.setqflist({}, 'f')
+  assert.equals(test_helper.picker_rows()[1].lnum, 7, 'picker row on line 7')
 end)
 
 assert.run_test('in-session edits move the comment and BufEnter does not snap it back', function()
@@ -303,7 +301,7 @@ assert.run_test('dd on a commented line: sign and view agree without a save', fu
   assert.truthy(#lines > 0, 'the float shows the comment on its line')
 end)
 
-assert.run_test('an in-session edit: sign, quickfix row and float all equal track.positions()', function()
+assert.run_test('an in-session edit: sign, picker row and float all equal track.positions()', function()
   fresh()
   vim.fn.cursor(5, 1)
   qf.add_comment('ISSUE')
@@ -335,12 +333,9 @@ assert.run_test('an in-session edit: sign, quickfix row and float all equal trac
   local float_range = float_lines(p[ids[2]].end_lnum)
   local float_old = float_lines(5)
 
-  -- The quickfix rows
-  qf.show_list()
+  -- The picker rows
   local rows = {}
-  for _, row in ipairs(vim.fn.getqflist()) do
-    if type(row.user_data) == 'table' then rows[row.user_data.id] = row end
-  end
+  for _, row in ipairs(test_helper.picker_rows()) do rows[row.id] = row end
 
   -- Fresh tables: mutating one changes nothing shared
   local mine = store.pos(qf.comments()[1])
@@ -370,9 +365,9 @@ assert.run_test('an in-session edit: sign, quickfix row and float all equal trac
     assert.truthy(want_lines[l], 'no sign off a comment, on line ' .. l)
   end
   for _, id in ipairs(ids) do
-    assert.truthy(rows[id], 'a quickfix row for ' .. id)
-    assert.equals(rows[id].lnum, again[id].lnum, 'qf row lnum is positions() lnum')
-    assert.equals(rows[id].end_lnum, again[id].end_lnum, 'qf row end_lnum is positions() end_lnum')
+    assert.truthy(rows[id], 'a picker row for ' .. id)
+    assert.equals(rows[id].lnum, again[id].lnum, 'picker row lnum is positions() lnum')
+    assert.equals(rows[id].end_lnum, again[id].end_lnum, 'picker row end_lnum is positions() end_lnum')
   end
   assert.truthy(#float_first > 0, 'float on the first comment at its position')
   assert.truthy(#float_range > 0, 'float on the range comment at its end line')
@@ -404,10 +399,8 @@ assert.run_test('a commented line changed on disk: outdated everywhere', functio
   local hl = vim.api.nvim_get_hl(0, { name = 'QuickfixReviewOutdated' })
   assert.equals(hl.link, 'DiagnosticWarn', 'linked to DiagnosticWarn by default')
 
-  qf.show_list()
-  local row = vim.fn.getqflist()[1]
-  vim.fn.setqflist({}, 'f')
-  assert.truthy(vim.startswith(row.text, '[outdated] '), 'qf row prefixed: ' .. row.text)
+  local row = test_helper.picker_rows()[1]
+  assert.truthy(vim.startswith(row.text, '[outdated] '), 'picker row prefixed: ' .. row.text)
 
   local float = float_lines(5)
   assert.equals(float[1], 'outdated — code changed since comment', 'float header')
@@ -419,9 +412,7 @@ assert.run_test('a commented line changed on disk: outdated everywhere', functio
   -- Approved as well: the outdated mark comes first
   assert.equals(store.respond(c.id, 'fixed'), 'responded', 'answered')
   assert.equals(store.set_approve(c.id, true), 'replied', 'approved')
-  qf.show_list()
-  row = vim.fn.getqflist()[1]
-  vim.fn.setqflist({}, 'f')
+  row = test_helper.picker_rows()[1]
   assert.truthy(vim.startswith(row.text, '[outdated] [approved] [ISSUE] '), 'outdated first in the row: ' .. row.text)
   md = export.to_markdown(qf.comments(), qf.config.options)
   assert.truthy(md:find('test_file.txt:5 (outdated) (approved)`', 1, true), 'outdated first in the export: ' .. md)
@@ -458,10 +449,8 @@ assert.run_test('a current comment has no outdated marks', function()
   fresh()
   vim.fn.cursor(3, 1)
   qf.add_comment('ISSUE')
-  qf.show_list()
-  local row = vim.fn.getqflist()[1]
-  vim.fn.setqflist({}, 'f')
-  assert.equals(row.text, '[ISSUE] Test comment', 'qf row')
+  local row = test_helper.picker_rows()[1]
+  assert.equals(row.text, '[ISSUE] Test comment', 'picker row')
   assert.equals(float_lines(3)[1], '[ISSUE] Test comment', 'float starts with the headline')
   local md = export.to_markdown(qf.comments(), qf.config.options)
   assert.falsy(md:find('(outdated)', 1, true), 'export does not mark it')
@@ -495,10 +484,8 @@ assert.run_test('relocation from disk for a file that is not loaded, cached by s
     vim.uv.fs_utime(path, later, later)
     assert.equals(store.pos(c).state, 'outdated', 'changed on disk')
 
-    qf.show_list()
-    local row = vim.fn.getqflist()[1]
-    vim.fn.setqflist({}, 'f')
-    assert.truthy(vim.startswith(row.text, '[outdated] '), 'qf row prefixed')
+    local row = test_helper.picker_rows()[1]
+    assert.truthy(vim.startswith(row.text, '[outdated] '), 'picker row prefixed')
 
     os.remove(path)
     assert.equals(store.pos(c).state, 'outdated', 'missing file')
@@ -942,8 +929,7 @@ assert.run_test('an edit inside a range, redrawn then saved: the list shows it o
   assert.truthy(c.anchor.sha, 'has a sha')
   -- No refill left pending from the setup, so only the save's can tag it
   drain()
-  qf.show_list()
-  assert.truthy(not vim.startswith(vim.fn.getqflist()[1].text, '[outdated]'), 'not outdated before the edit')
+  assert.truthy(not vim.startswith(test_helper.picker_rows()[1].text, '[outdated]'), 'not outdated before the edit')
 
   vim.cmd('normal! 2Gciwfoo')
   -- Cache the position as the TextChanged sign redraw does, before the save
@@ -953,8 +939,8 @@ assert.run_test('an edit inside a range, redrawn then saved: the list shows it o
   drain()
 
   local text
-  for _, item in ipairs(vim.fn.getqflist()) do
-    if item.user_data and item.user_data.id == c.id then text = item.text end
+  for _, row in ipairs(test_helper.picker_rows()) do
+    if row.id == c.id then text = row.text end
   end
   rewrite(TEN)
   assert.truthy(text, 'the comment is in the list')
@@ -1327,7 +1313,6 @@ assert.run_test('a refresh with 500 comments over 100 buffers is not comments x 
       store.add({ filename = path, lnum = l, kind = 'note', body = 'n' .. i .. ':' .. l })
     end
   end
-  qf.show_list()
 
   local orig_match, orig_list = utils.files_match, vim.api.nvim_list_bufs
   local orig_signs = utils.refresh_buffer_signs
@@ -1357,9 +1342,8 @@ assert.run_test('a refresh with 500 comments over 100 buffers is not comments x 
   utils.files_match, vim.api.nvim_list_bufs = orig_match, orig_list
   utils.refresh_buffer_signs = orig_signs
   vim.api.nvim_buf_set_extmark, vim.api.nvim_buf_get_extmark_by_id = orig_set, orig_get
-  local rows = #vim.fn.getqflist()
+  local rows = #qf.comments()
 
-  vim.fn.setqflist({}, 'f')
   for _, buf in ipairs(bufs) do vim.cmd('silent! bwipeout! ' .. buf) end
   vim.fn.delete(dir, 'rf')
   qf.clear_review()

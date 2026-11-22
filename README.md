@@ -1,6 +1,6 @@
 # quickfix-review.nvim
 
-A lightweight code review system for Neovim using the built-in quickfix list and signs. You can use it to annotate files or git diffs in neovim with comments of varying type and export them for an AI agent (see screencast below).
+A lightweight code review system for Neovim using signs and a Telescope picker. You can use it to annotate files or git diffs in neovim with comments of varying type and export them for an AI agent (see screencast below). Review commands never touch your quickfix or location lists.
 
 ## Comparison to other tools
 
@@ -23,7 +23,7 @@ This tool was inspired by:
 - **Diff buffer support**: Works also on diffbuffers
 - **Export to markdown**: Share reviews with formatted output
 - **Persistent storage**: Every change is saved immediately and reloaded on startup
-- **Quickfix integration**: Navigate comments with familiar commands
+- **Navigation**: Step through comments with `]r`/`[r`, or pick one in Telescope
 
 ## Installation
 
@@ -145,7 +145,7 @@ require('quickfix-review').setup({
 
     delete_comment = '<leader>cd',  -- Delete the comment at cursor (pick one when several), or all in the selection
     view = '<leader>cv',
-    edit = '<leader>cm',  -- Edit the text and type of the comment at cursor (or on the quickfix row) in a float
+    edit = '<leader>cm',  -- Edit the text and type of the comment at cursor in a float
     approve = '<leader>cA',  -- Approve or unapprove the comment at cursor (:ReviewApprove)
     export = '<leader>ce',
     clear = '<leader>cc',
@@ -198,7 +198,7 @@ e.g. `~/.local/share/nvim/quickfix-review/my-app-3f9a1c0b7d2e/events/000001.json
 - **Reviews from v2 (`log.jsonl`)**: no longer read. A review kept in `log.jsonl` (with rotated `log.<unix ms>.jsonl` and `state.json`) by a version before the journal must be opened once with a version that still migrates it (up to commit 2b05db0) before upgrading.
 
 - **Project root**: the git toplevel of Neovim's global working directory, or that directory itself outside git (symlinks resolved). Each git worktree has its own toplevel, so each worktree gets its own review.
-- **Switching projects**: after `:cd` into another project (or when `'autochdir'` changes directory), the review is re-read from that project's directory and the quickfix view and signs follow. If that project's review can't be read, the list is emptied and it is not modified until the file is fixed. `:lcd` and `:tcd` don't switch projects. The root is looked up once per directory per session, so running `git init` in an open directory takes effect after a restart. Only a definite answer from git is kept: if `git rev-parse` fails or times out, you get a warning, the last root git gave for that directory (else the directory itself) is used meanwhile, and git is asked again a few seconds later.
+- **Switching projects**: after `:cd` into another project (or when `'autochdir'` changes directory), the review is re-read from that project's directory and the signs and any open picker follow. If that project's review can't be read, its comments are hidden and it is not modified until the file is fixed. `:lcd` and `:tcd` don't switch projects. The root is looked up once per directory per session, so running `git init` in an open directory takes effect after a restart. Only a definite answer from git is kept: if `git rev-parse` fails or times out, you get a warning, the last root git gave for that directory (else the directory itself) is used meanwhile, and git is asked again a few seconds later.
 - **`storage_dir`**: a function receives the resolved root and returns the directory to use; a string is used as-is, so every project shares it.
 - **Repo-relative paths**: in the default per-project directory (in the repo or in stdpath), a comment on a file inside the project root is logged with its path relative to the root (`src/app.lua`), and read back against the current root, never the working directory; a file outside the root keeps its absolute path. Comments logged by earlier versions keep their absolute paths and load as before. `comments()` always returns absolute paths. With `storage_file` or `storage_dir` set, paths stay absolute, since one directory can hold several projects. An older version of the plugin reads a relative path against the working directory, so after a downgrade those comments only show up when Neovim is started at the project root.
 - **Moved, renamed or cloned projects (`qfr.lua adopt`)**: a git repo's review is in the repo and moves with it. Outside git, the storage directory is named after the root's real path, so after `mv ~/src/app ~/work/app` (or in a clone or another worktree) the project starts with an empty review, and the old one is still in the old directory. Run `nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua adopt <old storage dir>` from the project root, e.g. `... adopt ~/.local/share/nvim/quickfix-review/app-3f9a1c0b7d2e`, to copy it over: the event segments and snapshots are copied (never hard-linked), and the old directory is only read. The current project must not have a review of its own yet. That means no segment in its directory, even for a review that was cleared; a review whose journal holds only historical imports (from the one-time import of legacy review files) and no later comment changes counts as empty and is replaced; one whose imported comments were later cleared or deleted is refused. A comment logged before relative paths existed names the old absolute path. Adopting remaps such paths under the old root to the same place under the current root, when the old root can be confirmed from the old directory's name (its `<name>-<hash>`). That fails for a directory made with a custom `storage_dir`, and for comments logged through a symlinked path. Those comments keep showing at the old location. The logged records are never rewritten, so an older version of the plugin shows them at the old location too.
@@ -221,7 +221,7 @@ nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear <id>...
 nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua adopt <dir>
 ```
 
-- `export` prints the review's comments to stdout as one JSON array: `id`, `filename` (absolute), `kind`, `body`, `response` (the agent's newest answer, absent until there is one), `replies`, `approved` (`true` or `false`) and the lines it is displayed at now, `lnum` and `end_lnum` (followed through edits to the file, as in the quickfix list). `replies` is the comment's turns, oldest first (`[]` when it has none), each `{ author, kind, text, ts }`: `author` is `agent` or `user`, `kind` is `reply`, `approve` or `unapprove`, and `ts` is the time in milliseconds. `text` is absent for an approve or unapprove without text, and `ts` for an answer stored before turns were kept.
+- `export` prints the review's comments to stdout as one JSON array: `id`, `filename` (absolute), `kind`, `body`, `response` (the agent's newest answer, absent until there is one), `replies`, `approved` (`true` or `false`) and the lines it is displayed at now, `lnum` and `end_lnum` (followed through edits to the file, as in the picker). `replies` is the comment's turns, oldest first (`[]` when it has none), each `{ author, kind, text, ts }`: `author` is `agent` or `user`, `kind` is `reply`, `approve` or `unapprove`, and `ts` is the time in milliseconds. `text` is absent for an approve or unapprove without text, and `ts` for an answer stored before turns were kept.
 - `approved` prints, in the same shape, only the comments that are approved now (`[]` when none): those whose last turn is the reviewer's approval.
 - `respond <id> <text>` answers the comment: it adds an agent turn, keeping every earlier one, and ends an approval. `response` in `export` is then this text.
 - `fixes <id>` prints the commits that fix the comment as one JSON array, newest first (`[]` when there are none): each `{ sha, subject, ids }`, with `ids` every comment id the commit names. A fix commit is one reachable from `HEAD` whose `Review-Comment` trailers name the comment, made near the comment: within a week of it either way, or among the 1000 commits on either side of it, whichever reaches further.
@@ -263,23 +263,23 @@ A comment holds a conversation: every answer an agent gives (see `respond` in [U
 - `You: approved` when you approved the agent's last answer
 - `You: approval withdrawn` when you took the approval back
 
-The last two end `: <text>` when the turn has text. The quickfix row shows only the first line of the newest answer, as ` | Response: <first line>`.
+The last two end `: <text>` when the turn has text. The picker row shows only the first line of the newest answer, as ` | Response: <first line>`.
 
 `:ReviewApprove` (`<leader>cA`) approves the agent's last answer to the comment at the cursor, or takes the approval back when the comment is approved. A comment is approved exactly while its last turn is your approval, so a new answer ends it. There is nothing to approve until the agent has answered; once it has, you can take the approval back and approve again without a new answer. An approved comment gets:
 
-- `[approved] ` in front of its quickfix row (after `[outdated] `, if it is outdated too)
+- `[approved] ` in front of its picker row (after `[outdated] `, if it is outdated too)
 - ` (approved)` after its location in the export (after ` (outdated)`)
 
 `:ReviewHistory` shows each turn as a `reply` row ending `<author> <kind>` (such as `agent reply` or `user approve`), plus `: <text>` (cut short) when it has text.
 
 ### When the code changes
 
-Each comment remembers the version of the file it was written against (a snapshot in `snapshots/` in the storage directory). When the file changes, the snapshot is diffed against the file as it is now and the comment moves with its lines. This happens when a file is read or reloaded after changing on disk, as you edit it, and, for a file that isn't open, when it is read for the quickfix list, export or a jump. The new position is kept in memory only until you save the file: on `:w`, every comment in it that is current or shifted is re-anchored to the saved content (one `update` event per comment whose anchor changed), so it reopens where it is now. Unsaved edits (`:q!`, `:e!`) never change a stored anchor, and outdated comments keep theirs. Diff buffers (fugitive, diffview, gitsigns, codediff) show an old revision and never move a comment. A diff buffer shows a comment's signs at its original lines when the buffer holds exactly the revision the comment was written against, and none otherwise. Saving the working file re-anchors the comment, so after that a buffer holding the older revision no longer shows it.
+Each comment remembers the version of the file it was written against (a snapshot in `snapshots/` in the storage directory). When the file changes, the snapshot is diffed against the file as it is now and the comment moves with its lines. This happens when a file is read or reloaded after changing on disk, as you edit it, and, for a file that isn't open, when it is read for the picker, export or a jump. The new position is kept in memory only until you save the file: on `:w`, every comment in it that is current or shifted is re-anchored to the saved content (one `update` event per comment whose anchor changed), so it reopens where it is now. Unsaved edits (`:q!`, `:e!`) never change a stored anchor, and outdated comments keep theirs. Diff buffers (fugitive, diffview, gitsigns, codediff) show an old revision and never move a comment. A diff buffer shows a comment's signs at its original lines when the buffer holds exactly the revision the comment was written against, and none otherwise. Saving the working file re-anchors the comment, so after that a buffer holding the older revision no longer shows it.
 
 A comment is **outdated** when one of its lines was changed or deleted, a line was inserted inside its range, or its file or snapshot is missing. It stays where its code was (a deleted range collapses to the line before it). Outdated comments get:
 
 - the `QuickfixReviewOutdated` sign highlight (linked to `DiagnosticWarn` unless you define it)
-- `[outdated] ` in front of their quickfix row
+- `[outdated] ` in front of their picker row
 - "outdated — code changed since comment" at the top of the comment float
 - ` (outdated)` after their location in the export
 
@@ -358,7 +358,7 @@ A pattern that doesn't accept those four values falls back to the default with a
 | `:[range]ReviewAddInsight` | Add an INSIGHT comment |
 | `:[range]ReviewDelete` | Delete the comment at the cursor (you pick one when several cover the line), or all comments overlapping the range |
 | `:ReviewView` | View comment at cursor |
-| `:ReviewEdit` | Edit the text and type of the comment at cursor, or of the row under the cursor in the review's quickfix window, in a float: `<CR>` or `:w` saves, `q` cancels, `+`/`-` (the cycle keys) change the type; the change shows in `:ReviewHistory` |
+| `:ReviewEdit` | Edit the text and type of the comment at cursor in a float: `<CR>` or `:w` saves, `q` cancels, `+`/`-` (the cycle keys) change the type; the change shows in `:ReviewHistory` |
 | `:ReviewApprove` | Approve the agent's last answer to the comment at cursor, or take the approval back when it is approved (you pick one when several cover the line) |
 | `:ReviewExport` | Export to markdown and clipboard |
 | `:ReviewClear` | Clear all comments (asks first; `:ReviewClear!` doesn't) |
@@ -368,7 +368,7 @@ A pattern that doesn't accept those four values falls back to the default with a
 | `:ReviewHistory [id]` | Show the logged history of one comment, or the last 50 events |
 | `:ReviewReanchor` | Accept the current lines of the outdated comment at cursor: re-anchor it there, no longer outdated |
 | `:ReviewFix` | Open the fix commit of the comment at cursor (the commit whose `Review-Comment: <id>` trailer names it) as `git show` output in a split (you pick one when several commits or comments match) |
-| `:ReviewLoad` | Replay the review's journal from disk and show it in the quickfix list |
+| `:ReviewLoad` | Replay the review's journal from disk; your quickfix and location lists are left as they are |
 | `:ReviewSummary` | Show comment summary |
 | `:ReviewGoto` | Jump to real file from diff |
 

@@ -1,19 +1,18 @@
--- The review's comments. The plugin owns them here rather than in the quickfix
--- list, so other tools that replace the quickfix list (LSP references, grep)
+-- The review's comments. The plugin owns them here, apart from any quickfix
+-- or location list, so other tools that fill those (LSP references, grep)
 -- can't clobber the review. The source of truth is an append-only event
 -- journal (events/, numbered segments, see docs/journal.md and log.lua):
 -- every change is appended as an event, and the comments are the journal
 -- replayed through reduce.lua, so no change can lose data. Events another
 -- Neovim appends are picked up by reading the journal's tail.
--- Comments are the storage schema's records (see storage.lua); the quickfix
--- list is only a view derived from them, which M.show() publishes.
+-- Comments are the storage schema's records (see storage.lua).
 --
 -- This module is the store's public API; the work is done in store/:
 -- record (a comment record), location (where the review is stored),
 -- journal (the journal read into memory, and sealed),
 -- segment (its files), lock, migrate (opening a review),
 -- maintenance (sweeping crashed writers' temp files),
--- view (the comments as shown, and the quickfix list) and sync (the order
+-- view (the comments as shown) and sync (the order
 -- those run in for a sync or a change).
 local M = {}
 
@@ -143,13 +142,7 @@ function M.subscribe(fn)
   return view.subscribe(fn)
 end
 
--- Called after every refill of the list view with (qf_id, idx before,
--- idx after), so a selection the refill moved isn't taken for navigation
-function M.set_on_refill(fn)
-  view.set_on_refill(fn)
-end
-
--- Redraw the quickfix view and call on_change after comments moved (a
+-- Call on_change after comments moved (a
 -- relocation), without reading or writing the log: positions are never logged.
 -- opts.defer_view refills the view after the current event (as for M.all).
 function M.refresh(opts)
@@ -475,17 +468,6 @@ function M.reload()
   local ok, err = sync.sync({ full = true })
   if not ok then return false, err end
   return true, string.format('Review loaded: %d comments', #view.comments())
-end
-
--- Publish the comments as a quickfix list and make it the current one
-function M.show()
-  M.all()
-  view.show()
-end
-
--- Whether the current quickfix list is the review view
-function M.is_current_view()
-  return view.is_current_view()
 end
 
 -- utils (a leaf) reaches the store and snapshots through these
