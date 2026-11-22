@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-gerq
 title: Remove the review quickfix views and jump watcher
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-20T17:36:38Z
-updated_at: 2026-11-21T14:35:34Z
+updated_at: 2026-11-22T19:48:21Z
 parent: quickfix-review-nvim-4p88
 blocked_by:
     - quickfix-review-nvim-kq67

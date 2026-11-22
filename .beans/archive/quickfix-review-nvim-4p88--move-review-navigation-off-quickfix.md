@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-4p88
 title: Move review navigation off quickfix
-status: todo
+status: completed
 type: epic
 priority: normal
 created_at: 2026-11-21T14:31:33Z
-updated_at: 2026-11-21T15:05:19Z
+updated_at: 2026-11-22T19:48:21Z
 ---
 
 ## Review
