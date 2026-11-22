@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-4dx6
 title: Move the generated journal properties onto the simulator
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-18T17:40:07Z
-updated_at: 2026-11-22T01:33:32Z
+updated_at: 2026-11-22T17:42:25Z
 parent: quickfix-review-nvim-lmmg
 blocked_by:
     - quickfix-review-nvim-y4uh
