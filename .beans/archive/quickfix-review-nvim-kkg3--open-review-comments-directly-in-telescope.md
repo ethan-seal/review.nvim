@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-kkg3
 title: Open review comments directly in Telescope
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-18T17:50:23Z
-updated_at: 2026-11-21T14:35:34Z
+updated_at: 2026-11-22T19:01:12Z
 parent: quickfix-review-nvim-4p88
 ---
 
