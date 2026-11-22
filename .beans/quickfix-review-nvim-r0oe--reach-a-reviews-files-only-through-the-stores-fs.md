@@ -10,17 +10,17 @@ updated_at: 2026-11-22T21:34:34Z
 
 ## Review
 
-**Decision: Every read and write of a review's own files goes through one replaceable filesystem layer, moved over one module at a time.**
+**Decision: A review's own files are read and written through one shared path to disk that the crash tests can swap out.**
 
-- An injected filesystem interface: the journal and the lock already use one (`state.fs()`, default `file.disk`); snapshots, the temp sweep and `qfr.lua adopt` still call `vim.uv`, `io` and `vim.fn` directly.
-- You see no change in use: `file.disk` wraps `vim.uv` one to one.
-- What it buys: the simulator can then kill, freeze or cut the power during snapshot writes, the temp sweep and adopt, as it already does for the journal.
+- The journal and the lock already go through it. Snapshot writes, the startup cleanup of leftover temp files and `qfr.lua adopt` still write to disk on their own.
+- Switched over one part at a time; you see no change in use: files are written exactly as now.
+- What it buys: the crash tests can then kill, freeze or cut the power during snapshot writes, the startup temp-file cleanup and adopt, as they already do for the journal.
 
 **Breaks or can't be undone:** nothing.
 
-**Not in this epic:** the user's own source files (`track.lua`, `utils.lua`, `context.lua`, `record.lua` and `store/view.lua` reading or resolving them), which are not review storage, not planned; `export.lua`'s file, which the user picks: it stays on `file.disk` by default.
+**Not in this epic:** the files you comment on, which are not review storage, not planned; the file you export to, which is written as now.
 
-**My choices, unconfirmed:** one bean per module, each adding to `file.disk` and to `test/sim_fs.lua` only the calls it needs.
+**My choices, unconfirmed:** one task per part (snapshots, temp cleanup, adopt, history view), each adding only the disk operations it needs.
 
 ## Background
 
