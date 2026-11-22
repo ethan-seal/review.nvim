@@ -362,6 +362,7 @@ A pattern that doesn't accept those four values falls back to the default with a
 | `:ReviewApprove` | Approve the agent's last answer to the comment at cursor, or take the approval back when it is approved (you pick one when several cover the line) |
 | `:ReviewExport` | Export to markdown and clipboard |
 | `:ReviewClear` | Clear all comments (asks first; `:ReviewClear!` doesn't) |
+| `:ReviewList` | List the review comments in a Telescope picker (also `<leader>co`, which now needs Telescope) |
 | `:ReviewTrash` | Browse deleted and cleared comments, newest first, in a Telescope picker titled "Review trash"; `<CR>` restores the selected one and keeps the picker open |
 | `:ReviewRestore [id]` | Restore a deleted comment; with no id, the last one deleted, or every comment of the last `:ReviewClear` (asks first) |
 | `:ReviewHistory [id]` | Show the logged history of one comment, or the last 50 events |
@@ -375,7 +376,7 @@ With a range (`:3,5ReviewAddNote`, or `:'<,'>` from visual mode) a comment cover
 
 ### Telescope picker
 
-`require('quickfix-review').pick()` lists the review comments in [Telescope](https://github.com/nvim-telescope/telescope.nvim), each with its review-list text and a file preview. `<CR>` opens the comment where it is now, as `]r` would, in the real file; no quickfix list is created, switched or reordered. Telescope's split and tab selections keep Telescope's own behaviour. Without Telescope it warns once.
+`:ReviewList`, `<leader>co` and `require('quickfix-review').pick()` list the review comments in [Telescope](https://github.com/nvim-telescope/telescope.nvim), each with its review-list text and a file preview. `<CR>` opens the comment where it is now, as `]r` would, in the real file; no quickfix list is created, switched or reordered. Telescope's split and tab selections keep Telescope's own behaviour. In normal mode, `dd` and `keymaps.delete_comment` (`<leader>cd`) delete the selected comment and keep the picker open on the next row; `keymaps.edit` (`<leader>cm`) closes the picker and edits the selected comment. A comment another Neovim already removed reports `Comment no longer exists`. Without Telescope it warns once and opens nothing.
 
 ```lua
 vim.keymap.set('n', '<leader>rb', function() require('quickfix-review').pick() end)

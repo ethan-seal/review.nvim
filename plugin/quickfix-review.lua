@@ -19,6 +19,10 @@ vim.api.nvim_create_user_command('ReviewClear', function(o)
   require('quickfix-review').clear_review({ confirm = not o.bang })
 end, { bang = true, desc = 'Clear all review comments (asks first; ! skips the question)' })
 
+vim.api.nvim_create_user_command('ReviewList', function()
+  require('quickfix-review').pick()
+end, { desc = 'List the review comments in a Telescope picker' })
+
 vim.api.nvim_create_user_command('ReviewTrash', function()
   require('quickfix-review').show_trash()
 end, { desc = 'List deleted review comments (newest first) in a quickfix list' })

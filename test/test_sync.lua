@@ -119,20 +119,24 @@ assert.run_test('FocusGained and CursorHold pick up another Neovim\'s change', f
   reset()
 end)
 
-assert.run_test('dd on a comment another Neovim deleted is a no-op', function()
+assert.run_test('dd in the picker on a comment another Neovim deleted is a no-op', function()
   reset()
   vim.fn.cursor(1, 1)
   qf.add_comment('NOTE')
   local id = qf.comments()[1].id
-  qf.open_list()
-  vim.fn.cursor(1, 1)
+  test_helper.with_telescope(function(state)
+    qf.pick()
+    local p = state.picker
+    assert.equals(p:selected_id(), id, 'its row selected')
 
-  other(string.format('assert(store.remove(%q) == 1)', id))
-  local printed, notified = capture(function() qf.delete_comment_from_qf() end)
-  assert.truthy(vim.tbl_contains(printed, 'Comment no longer exists'), 'says so: ' .. vim.inspect(printed))
-  assert.length(notified, 0, 'no error or warning')
-  assert.length(test_helper.log_ops(log_file, 'delete'), 1, 'only the other one\'s delete is logged')
-  assert.length(vim.fn.getqflist(), 0, 'the view no longer lists it')
+    other(string.format('assert(store.remove(%q) == 1)', id))
+    local printed, notified = capture(function() p:press('dd') end)
+    assert.truthy(vim.tbl_contains(printed, 'Comment no longer exists'), 'says so: ' .. vim.inspect(printed))
+    assert.length(notified, 0, 'no error or warning')
+    assert.length(test_helper.log_ops(log_file, 'delete'), 1, 'only the other one\'s delete is logged')
+    assert.truthy(p:is_open(), 'picker still open')
+    assert.length(p:ids(), 0, 'the picker no longer lists it')
+  end)
   reset()
 end)
 

@@ -247,6 +247,102 @@ function M.setup_test_environment()
   return quickfix_review
 end
 
+-- A stand-in for Telescope for the review picker. Its picker lists the
+-- finder's entries in finder order, filtered by the prompt (a plain
+-- substring of the ordinal), selects the first after each sort and then
+-- runs the completion callbacks, as Telescope does. It records the
+-- normal-mode maps attach_mappings makes. body(state) runs with it loaded;
+-- state.picker is the last picker made and state.made counts them.
+local TELESCOPE_MODS = { 'telescope', 'telescope.pickers', 'telescope.finders', 'telescope.config',
+  'telescope.actions', 'telescope.actions.state' }
+function M.with_telescope(body)
+  local state = { made = 0 }
+  local Picker = {}
+  Picker.__index = Picker
+  local function sort(p)
+    p.results = {}
+    for _, r in ipairs(p.finder.results) do
+      local e = p.finder.entry_maker(r)
+      if e.ordinal:find(p.prompt, 1, true) then table.insert(p.results, e) end
+    end
+    p.sel = math.min(1, #p.results)
+    for _, cb in ipairs(p.callbacks) do cb(p) end
+  end
+  function Picker:find()
+    self.bufnr = vim.api.nvim_create_buf(false, true)
+    self.spec.attach_mappings(self.bufnr, function(mode, lhs, fn)
+      assert(mode == 'n', 'normal-mode maps only')
+      self.maps[vim.api.nvim_replace_termcodes(lhs, true, true, true)] = fn
+    end)
+    sort(self)
+  end
+  function Picker:refresh(finder, opts)
+    assert(opts and opts.reset_prompt == false, 'refresh keeps the prompt')
+    self.finder = finder
+    sort(self)
+  end
+  -- Rows as Telescope numbers them, descending: index i is row max_results - i;
+  -- set_selection wraps an out-of-range row to the other end (cycle scroller)
+  function Picker:get_selection() return self.results[self.sel] end
+  function Picker:get_selection_row() return self.max_results - self.sel end
+  function Picker:get_index(row) return self.max_results - row end
+  function Picker:get_row(index) return self.max_results - index end
+  function Picker:set_selection(row)
+    local shown = math.min(#self.results, self.max_results)
+    local i = self.max_results - row
+    if i > shown then i = 1 elseif i < 1 then i = shown end
+    self.sel = i
+  end
+  function Picker:register_completion_callback(cb) table.insert(self.callbacks, cb) end
+  -- Test controls
+  function Picker:type(s) self.prompt = s sort(self) end
+  function Picker:select(id)
+    for i, e in ipairs(self.results) do if e.value.id == id then self.sel = i return end end
+    error('no row for ' .. id)
+  end
+  function Picker:ids() return vim.tbl_map(function(e) return e.value.id end, self.results) end
+  function Picker:selected_id() local e = self:get_selection() return e and e.value.id end
+  function Picker:is_open() return vim.api.nvim_buf_is_valid(self.bufnr) end
+  function Picker:has_map(lhs) return self.maps[vim.api.nvim_replace_termcodes(lhs, true, true, true)] ~= nil end
+  function Picker:press(lhs)
+    local fn = self.maps[vim.api.nvim_replace_termcodes(lhs, true, true, true)]
+    assert(fn, 'no picker map for ' .. lhs)
+    fn(self.bufnr)
+  end
+
+  local stubs = {
+    telescope = {},
+    ['telescope.pickers'] = { new = function(_, spec)
+      state.made = state.made + 1
+      local p = setmetatable({ spec = spec, finder = spec.finder, prompt = '', results = {}, sel = 0,
+        callbacks = {}, maps = {}, max_results = state.max_results or 100 }, Picker)
+      p.manager = { iter = function()
+        local i = 0
+        return function() i = i + 1 return p.results[i] end
+      end }
+      state.picker = p
+      return p
+    end },
+    ['telescope.finders'] = { new_table = function(t) return t end },
+    ['telescope.config'] = { values = {
+      generic_sorter = function() return {} end,
+      grep_previewer = function() return {} end,
+    } },
+    ['telescope.actions'] = {
+      select_default = { replace = function(_, fn) state.picker.on_enter = fn end },
+      close = function(bufnr) vim.api.nvim_buf_delete(bufnr, { force = true }) end,
+    },
+    ['telescope.actions.state'] = { get_selected_entry = function() return state.picker:get_selection() end },
+  }
+  for _, m in ipairs(TELESCOPE_MODS) do package.loaded[m] = stubs[m] end
+  local ok, err = pcall(body, state)
+  if state.picker and state.picker.bufnr and vim.api.nvim_buf_is_valid(state.picker.bufnr) then
+    vim.api.nvim_buf_delete(state.picker.bufnr, { force = true })
+  end
+  for _, m in ipairs(TELESCOPE_MODS) do package.loaded[m] = nil end
+  if not ok then error(err, 0) end
+end
+
 function M.cleanup_test_environment()
   -- Restore original input function
   vim.fn.input = original_input

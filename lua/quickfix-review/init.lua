@@ -206,32 +206,30 @@ function M.show_list()
   show_seen()
 end
 
--- Show the review in the quickfix list and open the quickfix window
-function M.open_list()
-  show_seen()
-  vim.cmd('copen')
-end
-
 -- List the review comments in a Telescope picker. Enter opens the comment
 -- where it is now (as ]r would), never through a quickfix list, so no list
 -- is made, switched or reordered. Telescope's own split and tab selections
--- keep Telescope's behaviour.
+-- keep Telescope's behaviour. In normal mode, dd and keymaps.delete_comment
+-- delete the selected comment and keep the picker open; keymaps.edit closes
+-- it and edits the selected comment.
 function M.pick()
   local t = telescope()
   if not t then return end
   local pickers, finders, conf = t.pickers, t.finders, t.conf
   local actions, action_state = t.actions, t.action_state
   local view = require('quickfix-review.store.view')
+  local picker
+  -- The row index to select once the next refresh has sorted
+  local target
 
   -- The store's own records: a copy with a stale anchor would make the
   -- tracker forget the comment's live position
-  local results = {}
-  for _, c in ipairs(store.all()) do
-    table.insert(results, { c = c, text = (view.row_text(c, store.pos(c))), lnum = (store.range(c)) })
-  end
-  pickers.new({}, {
-    prompt_title = 'Review comments',
-    finder = finders.new_table({
+  local function finder()
+    local results = {}
+    for _, c in ipairs(store.all()) do
+      table.insert(results, { c = c, text = (view.row_text(c, store.pos(c))), lnum = (store.range(c)) })
+    end
+    return finders.new_table({
       results = results,
       entry_maker = function(r)
         return {
@@ -242,10 +240,37 @@ function M.pick()
           lnum = r.lnum,
         }
       end,
-    }),
+    })
+  end
+
+  -- The selected comment's id, read before any store call: a store call
+  -- syncs, and another Neovim's change may reorder the rows
+  local function selected_id()
+    local entry = action_state.get_selected_entry()
+    return entry and entry.value.id
+  end
+
+  local function delete_selected()
+    local id = selected_id()
+    if not id then return end
+    local row = picker:get_selection_row()
+    target = row and picker:get_index(row) or 1
+    edit.delete_one(id)
+    picker:refresh(finder(), { reset_prompt = false })
+  end
+
+  local function edit_selected(prompt_bufnr)
+    local id = selected_id()
+    actions.close(prompt_bufnr)
+    if id then edit.edit_by_id(id) end
+  end
+
+  picker = pickers.new({}, {
+    prompt_title = 'Review comments',
+    finder = finder(),
     sorter = conf.generic_sorter({}),
     previewer = conf.grep_previewer({}),
-    attach_mappings = function(prompt_bufnr)
+    attach_mappings = function(prompt_bufnr, map)
       actions.select_default:replace(function()
         local entry = action_state.get_selected_entry()
         actions.close(prompt_bufnr)
@@ -257,9 +282,31 @@ function M.pick()
           and utils.files_match(vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p'), c.filename)
         navigate.open_comment(c, (store.range(c)), not here)
       end)
+      local keymaps = config.options.keymaps
+      map('n', 'dd', delete_selected)
+      if keymaps.delete_comment and keymaps.delete_comment ~= 'dd' then
+        map('n', keymaps.delete_comment, delete_selected)
+      end
+      if keymaps.edit then
+        map('n', keymaps.edit, edit_selected)
+      end
       return true
     end,
-  }):find()
+  })
+  -- After a delete, select the row now at the deleted one's place (the
+  -- next one), or the last shown row when it was the last
+  picker:register_completion_callback(function(self)
+    if not target then return end
+    local want = target
+    target = nil
+    local n = 0
+    for _ in self.manager:iter() do n = n + 1 end
+    if n == 0 then return end
+    -- Rows past max_results are not shown; Telescope's scroller would wrap
+    -- them to the other end of the list
+    self:set_selection(self:get_row(math.min(want, n, self.max_results or n)))
+  end)
+  picker:find()
 end
 
 -- Comment counts for the review: { total = n, by_type = { { name, count }, ... } }
@@ -363,7 +410,7 @@ local function setup_keymaps()
   end
 
   if keymaps.open_list then
-    map('n', keymaps.open_list, M.open_list, 'Open review comments list')
+    map('n', keymaps.open_list, M.pick, 'Open the review comments picker')
   end
   if keymaps.next_comment then
     map('n', keymaps.next_comment, function() M.jump_comment(1) end, 'Next review comment')

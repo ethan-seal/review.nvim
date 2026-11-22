@@ -416,7 +416,8 @@ Basic workflow:
    keeps what you typed: it is put in register `"`, and the next comment on
    the same line starts with it.
 4. Repeat for all comments
-5. Press `<leader>co` to open the quickfix list and see all comments
+5. Press `<leader>co` (|:ReviewList|) to see all comments in a Telescope
+   picker
 6. Press `<leader>ce` to export the review to markdown
 
 Comment type cycling:~
@@ -455,7 +456,7 @@ immediately. The review is read back at setup, and events appended by
 another Neovim (or an external script) are picked up as they appear, so it
 is never lost when you quit.
 
-The quickfix list is only a view: `<leader>co` and |:ReviewLoad| publish
+The quickfix list is only a view: |:ReviewLoad| publishes
 the review as a new quickfix list, which then follows changes to the
 review. Replacing the quickfix list (LSP references, |:grep|) doesn't
 touch the review, and `:cnext`/`:cprev` work as usual on the view.
@@ -600,6 +601,12 @@ press `dd` to delete the comment under cursor.
                         Cleared comments can be brought back with
                         |:ReviewRestore|.
 
+                                                            *:ReviewList*
+:ReviewList             List the review comments in a Telescope picker
+                        (see |quickfix-review.pick()|). Without Telescope
+                        it warns `quickfix-review: Telescope is not
+                        installed` and opens nothing.
+
                                                             *:ReviewTrash*
 :ReviewTrash            List the deleted and cleared comments, newest
                         first, in a Telescope picker titled "Review trash"
@@ -707,7 +714,8 @@ Default keymaps (normal and visual mode where applicable):
   `<leader>cc`    Clear all comments
   `<leader>cS`    Show review summary
   `<leader>cr`    Re-read review and show it in quickfix
-  `<leader>co`    Show review in quickfix and open the window
+  `<leader>co`    List the review comments in a Telescope picker
+                  (|:ReviewList|; needs Telescope)
   `]r`            Next review comment
   `[r`            Previous review comment
   `<leader>cg`    Go to real file from diff
@@ -720,6 +728,15 @@ Quickfix window keymaps:
   `<leader>cd`    Delete comment under cursor (the global
                   `keymaps.delete_comment`; `false` leaves only `dd`)
   `<leader>cm`    Edit comment under cursor (the global `keymaps.edit`)
+
+Review picker keymaps (normal mode, in |:ReviewList|):
+  `dd`            Delete the selected comment; the picker stays open on
+                  the next row
+  `<leader>cd`    The same (the global `keymaps.delete_comment`; `false`
+                  leaves only `dd`)
+  `<leader>cm`    Close the picker and edit the selected comment (the
+                  global `keymaps.edit`; `false` leaves it unmapped)
+A comment another Neovim already removed reports `Comment no longer exists`.
 
 All keymaps can be customized or disabled via configuration.
 
@@ -815,9 +832,6 @@ require('quickfix-review').summary_data()         *quickfix-review.summary_data(
     with one entry for every configured comment type (lowercase name), in
     the order described in |quickfix-review-comment-types|.
 
-require('quickfix-review').open_list()               *quickfix-review.open_list()*
-    Show the review in the quickfix list and open the quickfix window.
-
 require('quickfix-review').jump_comment({direction})
                                                  *quickfix-review.jump_comment()*
     Jump to the next ({direction} 1) or previous ({direction} -1) comment
@@ -827,11 +841,14 @@ require('quickfix-review').jump_comment({direction})
 
 require('quickfix-review').pick()                         *quickfix-review.pick()*
     List the review comments in a Telescope picker, each with its review
-    list row's text and a preview of its file. <CR> opens the comment
+    list row's text and a preview of its file (|:ReviewList| and
+    `<leader>co` open it). <CR> opens the comment
     where it is now, as |quickfix-review.jump_comment()| would, in the real
     file (also from a diff buffer). No quickfix list is created, switched
     or reordered. Telescope's split and tab selections keep Telescope's own
-    behaviour. Without Telescope it warns
+    behaviour. In normal mode `dd` and `keymaps.delete_comment` delete the
+    selected comment and keep the picker open, and `keymaps.edit` closes it
+    and edits the selected comment. Without Telescope it warns
     `quickfix-review: Telescope is not installed`. To map it: >
 
     vim.keymap.set('n', '<leader>rb', function()

@@ -14,6 +14,7 @@
 :ReviewFix	quickfix-review.txt	/*:ReviewFix*
 :ReviewGoto	quickfix-review.txt	/*:ReviewGoto*
 :ReviewHistory	quickfix-review.txt	/*:ReviewHistory*
+:ReviewList	quickfix-review.txt	/*:ReviewList*
 :ReviewLoad	quickfix-review.txt	/*:ReviewLoad*
 :ReviewReanchor	quickfix-review.txt	/*:ReviewReanchor*
 :ReviewRestore	quickfix-review.txt	/*:ReviewRestore*
@@ -67,7 +68,6 @@ quickfix-review.export_review()	quickfix-review.txt	/*quickfix-review.export_rev
 quickfix-review.goto_real_file()	quickfix-review.txt	/*quickfix-review.goto_real_file()*
 quickfix-review.jump_comment()	quickfix-review.txt	/*quickfix-review.jump_comment()*
 quickfix-review.load_review()	quickfix-review.txt	/*quickfix-review.load_review()*
-quickfix-review.open_list()	quickfix-review.txt	/*quickfix-review.open_list()*
 quickfix-review.setup()	quickfix-review.txt	/*quickfix-review.setup()*
 quickfix-review.summary()	quickfix-review.txt	/*quickfix-review.summary()*
 quickfix-review.summary_data()	quickfix-review.txt	/*quickfix-review.summary_data()*

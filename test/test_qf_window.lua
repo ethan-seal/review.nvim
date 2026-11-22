@@ -135,7 +135,8 @@ end)
 
 assert.run_test('delete keys are removed when another list replaces the review', function()
   add_two_comments()
-  qf.open_list()
+  qf.show_list()
+  vim.cmd('copen')
   local buf = vim.api.nvim_get_current_buf()
   assert.truthy(has_buf_map(buf, 'dd'), 'dd mapped while the review shows')
 
@@ -152,7 +153,8 @@ end)
 
 assert.run_test('dd in the review list deletes the comment on that row', function()
   add_two_comments()
-  qf.open_list()
+  qf.show_list()
+  vim.cmd('copen')
   assert.equals(vim.fn.win_gettype(), 'quickfix', 'cursor in the quickfix window')
   assert.truthy(has_buf_map(vim.api.nvim_get_current_buf(), 'dd'), 'dd mapped')
   vim.fn.cursor(2, 1)
@@ -168,7 +170,8 @@ assert.run_test('the qf delete key follows keymaps.delete_comment', function()
   local ok, err = pcall(function()
     qf.setup({ storage_file = test_helper.storage_file, keymaps = { delete_comment = '<leader>cx' } })
     add_two_comments()
-    qf.open_list()
+    qf.show_list()
+    vim.cmd('copen')
     local buf = vim.api.nvim_get_current_buf()
     assert.truthy(has_buf_map(buf, 'dd'), 'dd mapped')
     assert.truthy(has_buf_map(buf, '<leader>cx'), 'configured key mapped')
@@ -181,7 +184,8 @@ assert.run_test('the qf delete key follows keymaps.delete_comment', function()
 
     qf.setup({ storage_file = test_helper.storage_file, keymaps = { delete_comment = false } })
     add_two_comments()
-    qf.open_list()
+    qf.show_list()
+    vim.cmd('copen')
     buf = vim.api.nvim_get_current_buf()
     assert.truthy(has_buf_map(buf, 'dd'), 'dd mapped with delete_comment = false')
     assert.falsy(has_buf_map(buf, '<leader>cx'), 'old configured key gone')
@@ -194,7 +198,8 @@ end)
 
 assert.run_test("edit from the review list edits the row's comment", function()
   add_two_comments()
-  qf.open_list()
+  qf.show_list()
+  vim.cmd('copen')
   assert.equals(vim.fn.win_gettype(), 'quickfix', 'cursor in the quickfix window')
   vim.fn.cursor(2, 1)
   local id = vim.fn.getqflist()[2].user_data.id
@@ -229,7 +234,8 @@ end)
 
 assert.run_test('dd deletes by id after another Neovim reorders the review', function()
   add_two_comments()
-  qf.open_list()
+  qf.show_list()
+  vim.cmd('copen')
   -- Row 1 (not 2): re-rendering the view moves the cursor back to row 1,
   -- so only row 1 exposes a positional lookup
   vim.fn.cursor(1, 1) -- the line 1 comment
@@ -277,7 +283,8 @@ end)
 
 assert.run_test("another plugin's dd in the quickfix window survives a refill", function()
   add_two_comments()
-  qf.open_list()
+  qf.show_list()
+  vim.cmd('copen')
   local buf = vim.api.nvim_get_current_buf()
   vim.fn.setqflist({ { filename = test_file, lnum = 2, text = 'grep hit' } }, ' ')
   assert.falsy(has_buf_map(buf, 'dd'), 'review dd removed')
@@ -727,7 +734,8 @@ end
 
 assert.run_test('<CR> on the current entry into a file whose comment relocates on read', function()
   jump_to_current_into_moved_file(function()
-    qf.open_list()
+    qf.show_list()
+    vim.cmd('copen')
     assert.equals(vim.bo.buftype, 'quickfix', 'in the list window')
     assert.equals(vim.fn.line('.'), 2, 'on the current row')
     navigate('execute "normal \\<CR>"')
@@ -1072,7 +1080,7 @@ local function with_telescope(choose, body)
         spec.attach_mappings(1, function() end)
         picked = choose(entries)
         enter()
-      end }
+      end, register_completion_callback = function() end }
     end },
     ['telescope.finders'] = { new_table = function(t) return t end },
     ['telescope.config'] = { values = {
