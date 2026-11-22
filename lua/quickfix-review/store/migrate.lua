@@ -7,6 +7,7 @@ local journal = require('quickfix-review.store.journal')
 local location = require('quickfix-review.store.location')
 local notify = require('quickfix-review.notify')
 local segment = require('quickfix-review.store.segment')
+local state = require('quickfix-review.store.state')
 
 -- The plugin's root (this file is <root>/lua/quickfix-review/store/migrate.lua),
 -- found as scripts/qfr.lua finds it, for the qfr.lua adopt command the
@@ -14,9 +15,10 @@ local segment = require('quickfix-review.store.segment')
 local source = (debug.getinfo(1, 'S').source:gsub('^@', ''))
 local plugin = vim.fn.fnamemodify(vim.fn.resolve(vim.fn.fnamemodify(source, ':p')), ':h:h:h:h')
 
--- Whether the review at `loc` has a journal (any segment)
+-- Whether the review at `loc` has a journal (any segment), through the
+-- store's fs
 local function has_journal(loc)
-  return #segment.list(loc.events) > 0
+  return #segment.list(loc.events, state.fs()) > 0
 end
 
 -- An in-repo review (<root>/.quickfix-review) with no journal whose root
@@ -41,13 +43,14 @@ local function moved_to_repo(loc)
   notify.once('moved:' .. loc.root, msg, vim.log.levels.WARN)
 end
 
--- Open the review at `loc`: load its journal (every event), or, with none
--- yet, show an empty review until the first change starts the journal
+-- Open the review at `loc`: load its journal (every event) through the
+-- store's fs, or, with none yet, show an empty review until the first
+-- change starts the journal
 -- Returns: ok, err, changed (what is shown was replaced)
 function M.open(loc)
   local was = journal.mode()
   if has_journal(loc) then
-    local ok, err = journal.load(loc)
+    local ok, err = journal.load(loc, state.fs())
     if not ok then return false, err, was ~= nil end
     return true, nil, true
   end

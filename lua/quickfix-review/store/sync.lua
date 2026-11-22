@@ -123,20 +123,21 @@ function M.mutate_at(loc, build, opts)
   end
   -- An error inside the lock still renders what was synced before it (its
   -- sync already advanced, so no later one would), then is re-raised
+  local fs = state.fs()
   local pok, got, result, err = pcall(journal.locked, loc, function()
     if not data() then return nil end
     local events, res = build()
     if #events == 0 then return res end
     if journal.mode() == nil then
-      local created, cerr = journal.create(loc)
+      local created, cerr = journal.create(loc, fs)
       if not created then return nil, 'Could not start the review in ' .. loc.events .. ': ' .. tostring(cerr) end
       if not data() or journal.mode() ~= 'v3' then return nil, 'Could not start the review in ' .. loc.events end
     end
     local where = journal.position().path
-    local wrote, werr, landed = journal.append(loc, events)
+    local wrote, werr, landed = journal.append(loc, events, fs)
     -- Read back what was written: all of it, some or none
     data()
-    if wrote then journal.seal_if_due(loc) end
+    if wrote then journal.seal_if_due(loc, fs) end
     if wrote then return res end
     landed = landed or 0
     if landed >= #events then
@@ -151,7 +152,7 @@ function M.mutate_at(loc, build, opts)
         where, tostring(werr))
     end
     return nil, 'Could not write ' .. tostring(where) .. ': ' .. tostring(werr)
-  end)
+  end, fs)
   if dirty then view.render(opts and opts.defer_view) end
   if not pok then error(got, 0) end
   if not got then result, err = nil, result end

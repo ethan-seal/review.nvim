@@ -1,7 +1,8 @@
 -- The plugin's process state, gathered into one store: what the store's
 -- modules (journal, sync, location, view, lock, log) would otherwise keep in
 -- module locals, and the process services they read through it: the
--- review, the clock, the wait, entropy and process identity. The default
+-- review, the fs its journal is reached through, the clock, the wait,
+-- entropy and process identity. The default
 -- store is the plugin's; the modules read and write the current store:
 -- the default one, or another (M.new) while it runs (Store:run).
 local M = {}
@@ -16,6 +17,9 @@ local live = {}
 local default_services = {
   -- The review the store works on (a store/location)
   review = function() return require('quickfix-review.store.location').resolve() end,
+  -- The fs the review's journal and lock files are reached through (a
+  -- table of file.disk's functions, not a function)
+  fs = require('quickfix-review.file').disk,
   hrtime = function() return uv.hrtime() end,
   gettimeofday = function() return uv.gettimeofday() end,
   time = function() return os.time() end,
@@ -40,10 +44,10 @@ local next_pid = 0x40000000
 -- A new store: its own copy of the modules' state (an empty review in
 -- memory, its own sync, comment list, event counter, nonce and held locks),
 -- on the review and services in `services`: review (required: a function
--- returning a store/location), hrtime, gettimeofday, time, wait, random,
--- pid, pid_alive, each defaulting to the default store's. Without a pid it
--- is given one of its own, which every store of the process takes for
--- alive. Only the default store's list is shown in the quickfix window.
+-- returning a store/location), fs, hrtime, gettimeofday, time, wait,
+-- random, pid, pid_alive, each defaulting to the default store's. Without
+-- a pid it is given one of its own, which every store of the process takes
+-- for alive. Only the default store's list is shown in the quickfix window.
 function M.new(services)
   assert(services and type(services.review) == 'function', 'a store needs a review')
   local svc = {}
@@ -78,6 +82,7 @@ function M.current() return current end
 
 -- The current store's services, by name
 function M.review() return current.services.review() end
+function M.fs() return current.services.fs end
 function M.hrtime() return current.services.hrtime() end
 function M.gettimeofday() return current.services.gettimeofday() end
 function M.time() return current.services.time() end
