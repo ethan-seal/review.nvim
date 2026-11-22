@@ -1,10 +1,11 @@
 ---
 # quickfix-review-nvim-wjw4
 title: Keep a comment's Git context when Neovim quits right after the add
-status: draft
+status: completed
 type: bug
+priority: normal
 created_at: 2026-11-19T20:31:40Z
-updated_at: 2026-11-19T20:31:40Z
+updated_at: 2026-11-22T04:31:13Z
 ---
 
 ## Review
