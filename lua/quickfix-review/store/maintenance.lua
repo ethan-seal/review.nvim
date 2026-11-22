@@ -2,7 +2,6 @@
 -- Checkpoint GC is in store/checkpoint.lua.
 local M = {}
 
-local checkpoint = require('quickfix-review.store.checkpoint')
 local file = require('quickfix-review.file')
 local journal = require('quickfix-review.store.journal')
 local location = require('quickfix-review.store.location')
@@ -23,17 +22,13 @@ local uv = vim.uv or vim.loop
 --   is one whose sha is not the segment's current hash (the segment was
 --   replaced, say by a git checkout of an in-repo journal) or in the old
 --   bare-list format;
--- - the active segment's: the newest valid checkpoint's `refs` plus the
---   hashes in the tail after it, when that checkpoint is in the active
---   segment; else the hashes of the whole active segment.
+-- - the hashes of the whole active segment.
 -- Hashes are every 64-hex run in the bytes (segment.refs_of), not decoded
 -- events, as the seal-time `.refs` are: a torn record stays an undecodable
 -- line forever, and an event shape this version doesn't know may still
 -- name snapshots, so neither may let its snapshots go. A file that can't be
 -- read, or whose header isn't one this version reads, stops the GC; so does
--- finding no segments (events/ missing, or its listing failed). A
--- checkpoint with empty `refs` past the header line is not trusted (its
--- writer may have failed to read the segment): the whole segment is scanned.
+-- finding no segments (events/ missing, or its listing failed).
 --
 -- Snapshots are written (snapshots.put) before the event naming them is
 -- appended, outside the lock, so an unreferenced snapshot may be another
@@ -45,14 +40,13 @@ local uv = vim.uv or vim.loop
 -- last completed. The sealed segments' `.refs` are read,
 -- and the segments hashed, before taking the lock (only the active segment
 -- is ever written); under the lock the segments are listed again, missing
--- or stale `.refs` rebuilt and the active segment and checkpoints read. The
+-- or stale `.refs` rebuilt and the active segment read. The
 -- hashes taken outside the lock are reused under it (one segment.observer
 -- on both sides: only while a segment's stat identity is unchanged), so no
 -- unchanged sealed segment is read under the lock unless its `.refs` must
 -- be rebuilt.
 local GC_GRACE = 24 * 3600
 local GC_EVERY = 24 * 3600
-local SHA_RUN = segment.SHA_RUN
 
 -- Temp files (<name>.tmp.<pid>) a crashed writer left behind: those of
 -- storage.atomic_write in snapshots/, of segment.durable_write in events/,
@@ -123,13 +117,6 @@ local function read_refs(refs_dir, n, refs, observe)
   return true
 end
 
--- The first line of `data` decoded, or nil
-local function header_of(data)
-  local line = data:match('^([^\n]*)\n')
-  local ok, ev = pcall(vim.json.decode, line or '', { luanil = { object = true, array = true } })
-  return ok and type(ev) == 'table' and ev or nil
-end
-
 -- Delete the review's unreferenced snapshots older than GC_GRACE, unless
 -- GC completed within GC_EVERY (`opts.force` skips that check)
 -- Returns: how many were deleted
@@ -182,32 +169,13 @@ function M.gc(loc, opts)
     end
   end
 
-  -- The active segment `n`: from the newest valid checkpoint in it, if any
+  -- The active segment `n`, whole
   local function active(n)
     local path = segment.path(loc.events, n)
     local data = location.read_bytes(path)
     if not data then return 'could not read ' .. path end
     if not log.readable_header(data) then return path .. ' has no header this version reads' end
-    local h = header_of(data)
-    local cp
-    if h and h.journal_id then
-      local j = { events = loc.events, journal_id = h.journal_id }
-      -- Only the active segment's checkpoints: loading one elsewhere would
-      -- open a sealed segment, whose .refs already cover it
-      for _, c in ipairs((checkpoint.list(loc.checkpoints))) do
-        if c.seg ~= n then break end
-        cp = checkpoint.load(c.path, j, observe)
-        if cp then break end
-      end
-    end
-    -- Empty refs past the header may be a writer's failed read: scan all
-    local hdr_end = data:find('\n', 1, true)
-    if cp and cp.refs and cp.offset <= #data and (#cp.refs > 0 or (hdr_end and cp.offset <= hdr_end)) then
-      for _, sha in ipairs(cp.refs) do refs[sha] = true end
-      for sha in data:sub(cp.offset + 1):gmatch(SHA_RUN) do refs[sha:lower()] = true end
-    else
-      for _, sha in ipairs(segment.refs_of(data)) do refs[sha] = true end
-    end
+    for _, sha in ipairs(segment.refs_of(data)) do refs[sha] = true end
   end
 
   local got, removed = journal.locked(loc, function()

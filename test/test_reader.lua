@@ -105,13 +105,13 @@ assert.run_test('reader.new at segment 1: stale when it is missing or of another
   vim.fn.mkdir(dir, 'p')
   local ok, err = pcall(function()
     local sunk = {}
-    assert.equals(reader.new(dir, 'j', nil, bodies_into(sunk)), 'stale', 'segment 1 missing: stale')
+    assert.equals(reader.new(dir, 'j', bodies_into(sunk)), 'stale', 'segment 1 missing: stale')
     local seg1 = dir .. '/000001.jsonl'
     write_bytes(seg1, vim.json.encode(log.segment_header('other', 1)) .. '\n' .. add_line('a'))
-    assert.equals(reader.new(dir, 'j', nil, bodies_into(sunk)), 'stale', 'of another journal: stale')
+    assert.equals(reader.new(dir, 'j', bodies_into(sunk)), 'stale', 'of another journal: stale')
     assert.length(sunk, 0, 'nothing sunk')
     write_bytes(seg1, vim.json.encode(log.segment_header('j', 1)) .. '\n' .. add_line('a') .. '{"torn')
-    local R = reader.new(dir, 'j', nil, bodies_into(sunk))
+    local R = reader.new(dir, 'j', bodies_into(sunk))
     assert.truthy(type(R) == 'table', 'of this journal: a reader')
     assert.equals(table.concat(sunk, ','), 'a', 'its comments sunk')
     local bytes = read_bytes(seg1)
@@ -123,36 +123,6 @@ assert.run_test('reader.new at segment 1: stale when it is missing or of another
   end)
   vim.fn.delete(dir, 'rf')
   if not ok then error(err, 0) end
-end)
-
-assert.run_test('reader.new at a checkpoint sinks the lines after it from the checkpoint\'s own read', function()
-  local store = fresh_review()
-  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added')
-  local journal = require('quickfix-review.store.journal')
-  local loc = require('quickfix-review.store.location').resolve()
-  assert.truthy(journal.write_checkpoint(loc), 'a checkpoint')
-  local seg1 = test_helper.segment_path(1)
-  local f = io.open(seg1, 'ab')
-  f:write(add_line('after'))
-  f:close()
-  local checkpoint = require('quickfix-review.store.checkpoint')
-  local reader = require('quickfix-review.store.reader')
-  local jid = journal.position().journal_id
-  local at = checkpoint.load(test_helper.checkpoint_path(), { events = events, journal_id = jid })
-  assert.truthy(at, 'the checkpoint verifies')
-  local sunk, reads = {}, 0
-  local R = wrapping(require('quickfix-review.file'), 'read', function(original, ...)
-    reads = reads + 1
-    return original(...)
-  end, function() return reader.new(events, jid, at, bodies_into(sunk)) end)
-  assert.equals(reads, 0, 'no file.read: the lines come from at.snap')
-  assert.equals(table.concat(sunk, ','), 'after', 'the line after the checkpoint is sunk')
-  local bytes = read_bytes(seg1)
-  assert.equals(R.seg, 1, 'in the checkpoint\'s segment')
-  assert.equals(R.offset, #bytes, 'at its end')
-  assert.equals(R.lines, at.lines + 1, 'a line past the checkpoint')
-  assert.equals(R.tail, bytes:sub(-reader.TAIL_BYTES), 'its tail')
-  assert.equals(R.ino, at.snap.stat.ino, 'the inode read')
 end)
 
 assert.run_test('a load the journal keeps changing under fails with kept changing while it was read, the review unchanged',

@@ -162,7 +162,7 @@ end
 local function legacy_review(loc, legacy_path)
   local events = legacy_path .. '.events'
   if #segment.list(events) == 0 or utils.files_match(events, loc.events) then return nil end
-  local r, err = journal.replay(events, nil, {}, {})
+  local r, err = journal.replay(events, {}, {})
   if not r then return false, err, events end
   local parts = {}
   for i, n in ipairs(segment.list(events)) do parts[i] = location.read_bytes(segment.path(events, n)) or '' end
@@ -354,7 +354,7 @@ local function moved_to_repo(loc)
   if not loc.in_repo then return false end
   local old = location.stdpath_location(location.stdpath_dir(loc.root))
   if not location.has_review(old) then return false end
-  local r = journal.inspect(old.events) and journal.replay(old.events, nil)
+  local r = journal.inspect(old.events) and journal.replay(old.events)
   local msg
   if r then
     msg = string.format("this project's review is now kept in %s; run  nvim --clean -l %s adopt %s  from the"
@@ -388,14 +388,14 @@ function M.init_storage(loc)
   end
   return ok, err, was_readonly
 end
--- Open the review at `loc`: load its journal (opts.full: replay every
--- event, ignoring checkpoints), or, with none yet, init_storage
--- (comments.json, the legacy import, or nothing) and then load it
+-- Open the review at `loc`: load its journal (every event), or, with none
+-- yet, init_storage (comments.json, the legacy import, or nothing) and then
+-- load it
 -- Returns: ok, err, changed (what is shown was replaced)
-function M.open(loc, opts)
+function M.open(loc)
   local was = journal.mode()
   local function load()
-    local ok, err = journal.load(loc, opts)
+    local ok, err = journal.load(loc)
     if not ok then return false, err, was ~= nil end
     return true, nil, true
   end

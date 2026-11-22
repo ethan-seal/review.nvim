@@ -32,7 +32,7 @@ end
 
 -- Bring the comments up to date with the journal (opening it first when it
 -- is not loaded, or was replaced), without rendering them: safe to run
--- under the lock. opts.full replays every event, ignoring checkpoints.
+-- under the lock. opts.full loads the journal again, skipping the tail read.
 -- Returns: ok (boolean), err (string or nil), changed (whether comments
 -- changed and the view needs rendering, even when not ok)
 function M.sync_data(opts)
@@ -59,7 +59,7 @@ function M.sync_data(opts)
     if not ok then return fail(err) end
   end
   if stale then
-    local ok, err, replaced = migrate.open(loc, opts)
+    local ok, err, replaced = migrate.open(loc)
     changed = changed or replaced
     if not ok then return fail(err) end
   end

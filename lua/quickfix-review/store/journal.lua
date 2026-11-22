@@ -165,61 +165,40 @@ end
 -- keeps changing under it
 local TRIES = 3
 
--- Replay the journal in `events` into a new state, from its newest valid
--- checkpoint in `checkpoints` (unless that is nil), through a reader
--- (store/reader.lua) that is then where the journal was read to. Only
--- reads. When `ids` is a table, the ids the replayed events mention are
--- collected in it (see apply) and returned as .ids, and with `records` a
--- list the comment records they carry, returned as .records; pass
--- checkpoints = nil for every event.
+-- Replay the journal in `events` into a new state, from segment 1,
+-- through a reader (store/reader.lua) that is then where the journal was
+-- read to. Only reads. When `ids` is a table, the ids the replayed events
+-- mention are collected in it (see apply) and returned as .ids, and with
+-- `records` a list the comment records they carry, returned as .records.
 --
 -- Property: what is returned (the state, imports, ids and records) is of
--- the complete lines of exactly the bytes the reader says it has read, so
--- no checkpoint written from it pairs old comments with new bytes.
+-- the complete lines of exactly the bytes the reader says it has read.
 --
--- A replay is up to TRIES tries, each one: inspect (its checks only), the
--- newest checkpoint checkpoint.load accepts, reader.new at it, reader.read
--- to the end. A try the journal changed under ('stale') is dropped, and
--- another made.
--- - Rule A, a checkpoint and the lines after it are one read.
---   checkpoint.verify checks the prefix of its read of the segment, whole,
---   and reader.new parses the rest of that same read: a segment replaced
---   between the check and the read can't pair the one's prefix with the
---   other's lines.
--- - Rule B, segments are found by reading them. The reader starts in the
---   checkpoint's segment (or segment 1) and moves on while a next one can
---   be read, never walking inspect's list: a segment created after inspect
---   is read like any other.
--- - Rule C, a try is kept whole or not at all. Each try builds its own
+-- A replay is up to TRIES tries, each one: inspect (its checks only),
+-- reader.new at segment 1, reader.read to the end. A try the journal
+-- changed under ('stale') is dropped, and another made.
+-- - Rule A, segments are found by reading them. The reader moves on while
+--   a next one can be read, never walking inspect's list: a segment created
+--   after inspect is read like any other. Each move-on records the sealed
+--   segment's stat identity, which reader.read compares later (a git
+--   rewrite of a sealed segment reloads the review).
+-- - Rule B, a try is kept whole or not at all. Each try builds its own
 --   state, reader, ids and records, and only a try whose reader.read
 --   returned true is returned, its ids and records copied into the
 --   caller's: a stale try's lines are of bytes that no longer exist.
--- Returns: { state, imports, since = { events, bytes } (what was read past
--- the checkpoint), reader, journal_id, ids, records }, or nil and an error
-function M.replay(events, checkpoints, ids, records)
+-- Returns: { state, imports, since = { events, bytes } (what was read),
+-- reader, journal_id, ids, records }, or nil and an error
+function M.replay(events, ids, records)
   for _ = 1, TRIES do
     local j, err = M.inspect(events)
     if not j then return nil, err end
     local state, imports = reduce.new(), {}
     local since = { events = 0, bytes = 0 }
     local try_ids, try_records = ids and {} or nil, records and {} or nil
-    local at
-    if checkpoints then
-      -- Each unchanged sealed segment hashed at most once in this try
-      local observe = segment.observer(events)
-      for _, cp in ipairs((checkpoint.list(checkpoints))) do
-        at = checkpoint.load(cp.path, { events = events, journal_id = j.journal_id }, observe)
-        if at then
-          state, imports = at.state, at.imports
-          break
-        end
-      end
-    end
-    -- After the checkpoint: the state and imports are the ones it gave
     local sink = sink_into(state, imports, since, try_ids, try_records)
     local function seen(path) return seen_lines(path, j.journal_id) end
     -- Through the module table, so tests can wrap reader.new and reader.read
-    local R, rerr = reader.new(events, j.journal_id, at, sink, seen)
+    local R, rerr = reader.new(events, j.journal_id, sink, seen)
     if R == nil then return nil, rerr end
     if R ~= 'stale' then
       local res, perr = reader.read(R, sink)
@@ -239,12 +218,12 @@ function M.replay(events, checkpoints, ids, records)
   return nil, events .. ' kept changing while it was read'
 end
 
--- Load the journal at `loc` (from its newest valid checkpoint, unless
--- opts.full): the review in memory is taken from a replay that succeeded,
--- and from nothing else. On failure nothing changes.
+-- Load the journal at `loc`: the review in memory is taken from a replay
+-- of every event that succeeded, and from nothing else. On failure nothing
+-- changes.
 -- Returns: ok, err
-function M.load(loc, opts)
-  local r, err = M.replay(loc.events, not (opts and opts.full) and loc.checkpoints or nil)
+function M.load(loc)
+  local r, err = M.replay(loc.events)
   if not r then return false, err end
   synced = fresh(loc, 'v3')
   synced.reader, synced.imports, synced.since = r.reader, r.imports, r.since

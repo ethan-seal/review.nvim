@@ -12,13 +12,12 @@
 --   sealed (the { size, sha } of each segment before seg, by number, over
 --   its whole file as its bytes were read into the state: what a checkpoint
 --   records, see store/checkpoint.lua; and `id`, the file.id of the read
---   whose bytes were checked and hashed: checkpoint.verify's at a load, a
---   move-on's after; sha is nil when it could not be hashed), seen (seen(path): the table of
+--   whose bytes were checked and hashed at its move-on; sha is nil when it
+--   could not be hashed), seen (seen(path): the table of
 --   unreadable lines already warned about in `path`, see log.parse) }
--- M.new makes one where a load starts (at a checkpoint, or segment 1), and
--- M.read brings it up to date; M.prefix, once its checks pass, replaces
--- the stretches with one over the same bytes. Only this module assigns a
--- reader's fields.
+-- M.new makes one at segment 1, where a load starts, and M.read brings it
+-- up to date; M.prefix, once its checks pass, replaces the stretches with
+-- one over the same bytes. Only this module assigns a reader's fields.
 local M = {}
 
 -- Through the module table, so tests can wrap file.read
@@ -70,52 +69,37 @@ local function parse(R, snap, path, from, lines)
   return log.parse(snap.data:sub(from - snap.from + 1), from, lines, R.seen(path), path)
 end
 
--- A reader of the journal `journal_id` in `events` (a dir), started where
--- a load starts, the lines it reads there handed to sink(events, path,
--- from, to) (see read). With `at`, a checkpoint that checkpoint.verify
--- accepted, it starts at the checkpoint and takes the lines after it from
--- at.snap, the one read of its segment the prefix hash was checked on: no
--- other read is made. With `at` nil it starts at segment 1, from one read
--- of it whose header must be of journal_id. Either way as a step does:
--- checked and parsed, then the fields set, then sink called. `seen`
--- (optional) is the reader's seen; it defaults to warning every time.
--- The first stretch at a checkpoint is the prefix verify matched.
+-- A reader of the journal `journal_id` in `events` (a dir), started at
+-- segment 1, the lines it reads there handed to sink(events, path, from,
+-- to) (see read), from one read of it whose header must be of journal_id.
+-- As a step does: checked and parsed, then the fields set, then sink
+-- called. `seen` (optional) is the reader's seen; it defaults to warning
+-- every time.
 -- Returns: the reader; 'stale' (segment 1 missing or of another journal:
 -- the journal changed since it was inspected, or a stretch could not be
 -- hashed); or nil and an error
-function M.new(events, journal_id, at, sink, seen)
+function M.new(events, journal_id, sink, seen)
   local R = { events = events, journal_id = journal_id, seen = seen or function() return nil end, sealed = {} }
-  local seg, snap, from, lines
-  if at then
-    seg, snap, from, lines = at.seg, at.snap, at.offset, at.lines
-  else
-    seg, from, lines = 1, 0, 0
-    local err, code
-    snap, err, code = file.read(segment.path(events, 1))
-    if not snap then
-      if code == 'ENOENT' then return 'stale' end
-      return nil, err
-    end
-    local h = log.header_of(snap.data)
-    if not h or h.journal_id ~= journal_id then return 'stale' end
+  local path = segment.path(events, 1)
+  local snap, err, code = file.read(path)
+  if not snap then
+    if code == 'ENOENT' then return 'stale' end
+    return nil, err
   end
-  local path = segment.path(events, seg)
-  local res, perr = parse(R, snap, path, from, lines)
+  local h = log.header_of(snap.data)
+  if not h or h.journal_id ~= journal_id then return 'stale' end
+  local res, perr = parse(R, snap, path, 0, 0)
   if not res then return nil, perr end
   local stretches = {}
-  if at then table.insert(stretches, { from = 0, to = at.offset, sha = at.prefix_sha }) end
-  if res.offset > from then
-    local st = stretch(snap, from, res.offset)
+  if res.offset > 0 then
+    local st = stretch(snap, 0, res.offset)
     if not st then return 'stale' end
     table.insert(stretches, st)
   end
-  if at then
-    for n, h in pairs(at.sealed) do R.sealed[n] = h end
-  end
-  R.seg, R.path, R.ino, R.offset, R.lines = seg, path, snap.stat.ino, res.offset, res.lines
+  R.seg, R.path, R.ino, R.offset, R.lines = 1, path, snap.stat.ino, res.offset, res.lines
   R.stretches = stretches
   R.tail = tail_of(snap.data, res.offset - snap.from)
-  sink(res.events, path, from, res.offset)
+  sink(res.events, path, 0, res.offset)
   return R
 end
 
@@ -211,7 +195,7 @@ end
 -- back, and a tool can set the mtime back, but the ctime still moves.
 -- - Rule A, the identity is of the bytes checked. Each recorded id is the
 --   fstat of the read whose bytes were checked against the review
---   (checkpoint.verify's at a load, a move-on's after), taken before any
+--   (a move-on's), taken before any
 --   byte of it was read (file.read). A change before that read fails its
 --   check; a change after it changes the identity.
 -- - Rule B, compare first. M.read runs this before its first step reads

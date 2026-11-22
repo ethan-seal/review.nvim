@@ -2258,20 +2258,18 @@ end)
 
 storage_test('a sealed segment rewritten right after the read that recorded its identity is loaded again', function()
   local file_mod
-  -- At start-up from a checkpoint in segment 2: right after the load's read
-  -- of segment 1 (checkpoint.verify), the reader looks for segment 3
+  -- At start-up: right after the load's move-on read segment 1 whole, the
+  -- reader looks for segment 3
   local events, _, _, seg1, changed = sealed_review('loadrace')
-  assert.truthy(#vim.fn.readdir(vim.fn.fnamemodify(events, ':h') .. '/checkpoints') > 0, 'a checkpoint')
   local h, reader_mod, new
-  local starts = {}
+  local starts = 0
   restart({ segment_max_bytes = 1 }, function()
     file_mod = require('quickfix-review.file')
     h = test_helper.rewrite_before(file_mod, 'read', events .. '/000003.jsonl', seg1, changed)
     reader_mod = require('quickfix-review.store.reader')
     new = reader_mod.new
     reader_mod.new = function(...)
-      local at = select(3, ...)
-      table.insert(starts, at and at.seg or 1)
+      starts = starts + 1
       return new(...)
     end
   end)
@@ -2279,7 +2277,7 @@ storage_test('a sealed segment rewritten right after the read that recorded its 
   reader_mod.new = new
   local _, store = mods()
   assert.truthy(h.fired, 'rewritten during the load')
-  assert.equals(table.concat(starts, ','), '2', 'one load, from the checkpoint in segment 2')
+  assert.equals(starts, 1, 'one load')
   assert.equals(table.concat(bodies_of(require('quickfix-review.store.journal').comments()), ','), 'aaa',
     'the load read segment 1 before the rewrite')
   assert.equals(synced_bodies(store), 'aab', 'the next sync shows the changed text')

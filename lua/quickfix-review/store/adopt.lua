@@ -54,7 +54,7 @@ local has_review = location.has_review
 -- removals, so it is not empty.
 local function empty_journal(loc)
   if uv.fs_stat(loc.path) then return false end
-  local r = journal.replay(loc.events, nil)
+  local r = journal.replay(loc.events)
   if not r then return false end
   local st = r.state
   return #st.comments == 0 and next(st.trash) == nil and #st.removed == 0
@@ -196,7 +196,7 @@ function M.adopt(old_dir)
       -- Again under the locks: another Neovim may have written meanwhile
       local reason, info, replace = refusal(loc, old)
       if reason then return false, reason end
-      local replayed, perr = journal.replay(old.events, nil)
+      local replayed, perr = journal.replay(old.events)
       if not replayed then return false, old.dir .. ': ' .. tostring(perr) end
       local from_root = old_root(old.dir, replayed.state)
       -- Copied into a staging dir beside events/ (in the repo, in
