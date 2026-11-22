@@ -27,9 +27,9 @@ local M = {}
 
 local uv = vim.uv or vim.loop
 
--- The segment format version; read, never written through
-local VERSION = require('quickfix-review.log').VERSION
+local log = require('quickfix-review.log')
 local segment = require('quickfix-review.store.segment')
+local config = require('quickfix-review.config')
 
 -- Seeds per property without QFR_SEED, and steps per history
 M.SEEDS = 200
@@ -96,50 +96,26 @@ function Rng:hex(n)
 end
 
 ---------------------------------------------------------------------------
--- Line encoders: objects as { key, value } pairs, in that order
+-- Line encoder: every key a table holds, sorted at every level (so a seed's
+-- bytes never follow table iteration order); a list is a JSON array
 
-local function obj(pairs_)
+local function encode(v)
+  if type(v) ~= 'table' then return vim.json.encode(v) end
   local parts = {}
-  for i, kv in ipairs(pairs_) do
-    local v = kv[2]
-    if type(v) == 'table' and v.__obj then
-      v = obj(v.__obj)
-    else
-      v = vim.json.encode(v)
-    end
-    parts[i] = vim.json.encode(kv[1]) .. ':' .. v
+  if #v > 0 then
+    for i, x in ipairs(v) do parts[i] = encode(x) end
+    return '[' .. table.concat(parts, ',') .. ']'
   end
+  local keys = vim.tbl_keys(v)
+  table.sort(keys)
+  for i, k in ipairs(keys) do parts[i] = vim.json.encode(k) .. ':' .. encode(v[k]) end
   return '{' .. table.concat(parts, ',') .. '}'
 end
 
-local function nested(pairs_) return { __obj = pairs_ } end
-
-local function header_line(journal_id, seg)
-  return obj({ { 'op', 'header' }, { 'v', VERSION }, { 'journal_id', journal_id }, { 'seg', seg } }) .. '\n'
-end
-
-local COMMENT_KEYS = { 'id', 'filename', 'kind', 'body', 'response', 'lnum', 'end_lnum' }
-
-local function comment_obj(c)
-  local p = {}
-  for _, k in ipairs(COMMENT_KEYS) do
-    if c[k] ~= nil then table.insert(p, { k, c[k] }) end
-  end
-  return nested(p)
-end
+local function header_line(journal_id, seg) return encode(log.segment_header(journal_id, seg)) .. '\n' end
 
 -- The line of `ev` ({ op, eid, ts, comment | id, set?, unset? })
-local function event_line(ev)
-  local p = { { 'op', ev.op }, { 'eid', ev.eid }, { 'ts', ev.ts } }
-  if ev.op == 'add' then
-    table.insert(p, { 'comment', comment_obj(ev.comment) })
-  else
-    table.insert(p, { 'id', ev.id })
-    if ev.set then table.insert(p, { 'set', comment_obj(ev.set) }) end
-    if ev.unset then table.insert(p, { 'unset', ev.unset }) end
-  end
-  return obj(p) .. '\n'
-end
+local function event_line(ev) return encode(ev) .. '\n' end
 
 ---------------------------------------------------------------------------
 -- File helpers (io.open and libuv only)
@@ -212,7 +188,7 @@ end
 -- The history
 
 local FILES = { 'a.lua', 'b.lua', 'lib/c.lua', 'README.md' }
-local COMMENT_KINDS = { 'issue', 'suggestion', 'note', 'question' }
+local COMMENT_KINDS = config.type_order(config.default_comment_types)
 local WORDS = { 'rename', 'this', 'leaks', 'why', 'off by one', 'nil here', 'ok', 'later' }
 
 local function words(rng, n)

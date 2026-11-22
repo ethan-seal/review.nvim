@@ -87,6 +87,27 @@ assert.run_test('every kind is drawn', function()
   end
 end)
 
+assert.run_test('every default comment type is drawn', function()
+  local config = require('quickfix-review.config')
+  local seen = {}
+  for seed = 1, gen.SEEDS do
+    local events = fresh_events()
+    run_history(gen.history(seed), events)
+    for _, data in pairs(files_of(events)) do
+      for line in data:gmatch('([^\n]*)\n') do
+        local ok, ev = pcall(vim.json.decode, line)
+        if ok and type(ev) == 'table' and ev.op == 'add' and type(ev.comment) == 'table' then
+          seen[ev.comment.kind or ''] = true
+        end
+      end
+    end
+    cleanup(events)
+  end
+  for _, name in ipairs(config.type_order(config.default_comment_types)) do
+    assert.truthy(seen[name], 'comment type ' .. name .. ' drawn: ' .. vim.inspect(seen))
+  end
+end)
+
 assert.run_test('no seal while a line is torn', function()
   for seed = 1, gen.SEEDS do
     local open -- the segment of the open torn line, from the describe lines
