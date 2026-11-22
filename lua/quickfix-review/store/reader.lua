@@ -70,14 +70,15 @@ end
 -- to) (see read), from one read of it whose header must be of journal_id.
 -- As a step does: checked and parsed, then the fields set, then sink
 -- called. `seen` (optional) is the reader's seen; it defaults to warning
--- every time.
+-- every time. `fs` (optional, default file.disk) is the fs every read and
+-- stat of the reader goes through.
 -- Returns: the reader; 'stale' (segment 1 missing or of another journal:
 -- the journal changed since it was inspected, or a stretch could not be
 -- hashed); or nil and an error
-function M.new(events, journal_id, sink, seen)
-  local R = { events = events, journal_id = journal_id, seen = seen or function() return nil end, sealed = {} }
+function M.new(events, journal_id, sink, seen, fs)
+  local R = { events = events, journal_id = journal_id, seen = seen or function() return nil end, sealed = {}, fs = fs }
   local path = segment.path(events, 1)
-  local snap, err, code = file.read(path)
+  local snap, err, code = file.read(path, nil, nil, R.fs)
   if not snap then
     if code == 'ENOENT' then return 'stale' end
     return nil, err
@@ -106,7 +107,7 @@ end
 -- complete new line; 'stale'; or nil and an error
 local function rest_step(R)
   local k = math.min(R.offset, M.TAIL_BYTES)
-  local snap, err, code = file.read(R.path, R.offset - k)
+  local snap, err, code = file.read(R.path, R.offset - k, nil, R.fs)
   if not snap then
     -- Gone, or shorter than what was read of it
     if code == 'ENOENT' or code == 'ESHORT' then return 'stale' end
@@ -133,7 +134,7 @@ local function move_on_step(R, next_path, nsnap)
   -- Created complete (see segment.create): no header is another journal's
   local h = log.header_of(nsnap.data)
   if not h or h.journal_id ~= R.journal_id then return 'stale' end
-  local snap = file.read(R.path)
+  local snap = file.read(R.path, nil, nil, R.fs)
   if not snap or not matches(R, snap) then return 'stale' end
   -- Rule 3: a byte read rewritten in place, even before the tail, and the
   -- identity recorded below would pair the new bytes with the old events
@@ -157,7 +158,7 @@ end
 -- may exist (an error other than ENOENT reading it).
 local function look(R)
   local next_path = segment.path(R.events, R.seg + 1)
-  local nsnap, err, code = file.read(next_path)
+  local nsnap, err, code = file.read(next_path, nil, nil, R.fs)
   if nsnap then return move_on_step(R, next_path, nsnap) end
   if code ~= 'ENOENT' then return nil, err, 'next' end
   return rest_step(R)
@@ -202,7 +203,7 @@ end
 local function sealed_changed(R)
   for n = 1, R.seg - 1 do
     local id = R.sealed[n]
-    if not id or file.stat_id(segment.path(R.events, n)) ~= id then return true end
+    if not id or file.stat_id(segment.path(R.events, n), R.fs) ~= id then return true end
   end
   return false
 end

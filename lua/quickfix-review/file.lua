@@ -16,17 +16,30 @@ function M.id(stat)
     stat.mtime.sec, stat.mtime.nsec, stat.ctime.sec, stat.ctime.nsec)
 end
 
--- M.id of a stat of `path` by path now, or nil when it can't be stat'ed
-function M.stat_id(path) return M.id(uv.fs_stat(path)) end
+-- The default fs: the file operations file.read and stat_id make, each
+-- taking and returning what the vim.uv.fs_* function of the same name does.
+-- Each looks its vim.uv function up when called, so a swapped vim.uv field
+-- is used. An fd is opaque: only handed back to the fs that opened it.
+M.disk = {
+  stat = function(...) return uv.fs_stat(...) end,
+  open = function(...) return uv.fs_open(...) end,
+  fstat = function(...) return uv.fs_fstat(...) end,
+  read = function(...) return uv.fs_read(...) end,
+  close = function(...) return uv.fs_close(...) end,
+}
 
--- Bytes [from, upto) of the open `fd`, or nil, an error and its libuv name.
--- One fs_read may return fewer bytes than asked (a network filesystem, a
--- signal): it is continued from where it stopped, and end of file before
--- `upto` is an error.
-local function read_range(fd, from, upto)
+-- M.id of a stat of `path` by path now through `fs` (default M.disk), or
+-- nil when it can't be stat'ed
+function M.stat_id(path, fs) return M.id((fs or M.disk).stat(path)) end
+
+-- Bytes [from, upto) of the open `fd` of `fs`, or nil, an error and its
+-- libuv name. One read may return fewer bytes than asked (a network
+-- filesystem, a signal): it is continued from where it stopped, and end of
+-- file before `upto` is an error.
+local function read_range(fd, from, upto, fs)
   local parts, pos = {}, from
   while pos < upto do
-    local chunk, err, code = uv.fs_read(fd, upto - pos, pos)
+    local chunk, err, code = fs.read(fd, upto - pos, pos)
     if not chunk then return nil, tostring(err), code end
     if #chunk == 0 then return nil, 'short read' end
     parts[#parts + 1] = chunk
@@ -38,29 +51,31 @@ end
 -- Read bytes [from, upto) of the file at `path` through one fd. `from`
 -- defaults to 0; `upto` defaults to the file's size and is clamped to it, so
 -- #data is exactly the clamped range (an empty range reads nothing and gives
--- ''). `stat` is the fstat of the fd, taken before any byte is read.
+-- ''). `stat` is the fstat of the fd, taken before any byte is read. All
+-- file operations go through `fs` (default M.disk).
 -- Returns: { data, from, stat, id (M.id(stat)) }, or nil, an error and a
 -- code: the libuv error name (e.g. 'ENOENT') when the OS gave one, or
 -- 'ESHORT' when the file is shorter than `from`. Never data with an error,
 -- and never data without a stat.
-function M.read(path, from, upto)
+function M.read(path, from, upto, fs)
+  fs = fs or M.disk
   from = from or 0
-  local fd, err, code = uv.fs_open(path, 'r', 0)
+  local fd, err, code = fs.open(path, 'r', 0)
   if not fd then return nil, 'Could not read ' .. path .. ': ' .. tostring(err), code end
 
-  local stat = uv.fs_fstat(fd)
+  local stat = fs.fstat(fd)
   if not stat then
-    uv.fs_close(fd)
+    fs.close(fd)
     return nil, 'Could not stat ' .. path
   end
   if from > stat.size then
-    uv.fs_close(fd)
+    fs.close(fd)
     return nil, path .. ' is shorter than what was read of it', 'ESHORT'
   end
   upto = math.max(from, math.min(upto or stat.size, stat.size))
 
-  local data, rerr, rcode = read_range(fd, from, upto)
-  uv.fs_close(fd)
+  local data, rerr, rcode = read_range(fd, from, upto, fs)
+  fs.close(fd)
   if not data then return nil, 'Could not read ' .. path .. ': ' .. rerr, rcode end
   return { data = data, from = from, stat = stat, id = M.id(stat) }
 end

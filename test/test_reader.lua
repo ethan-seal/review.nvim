@@ -341,12 +341,12 @@ local function recorder()
   local bufs, latest = {}, {}
   local armed = nil
   local r = { latest = latest }
-  file.read = function(path, from, upto)
+  file.read = function(path, from, upto, ...)
     if armed then
       armed.n = armed.n + 1
       if armed.n == armed.at then r.fire() end
     end
-    local snap, err, code = original(path, from, upto)
+    local snap, err, code = original(path, from, upto, ...)
     if snap then
       local key = path .. ':' .. snap.stat.ino
       local buf = bufs[key] or ''
@@ -526,6 +526,49 @@ assert.run_test('the next segment missing reads the rest; one that cannot be rea
   assert.equals(err, 'Could not read ' .. seg2 .. ': EIO: i/o error', 'the error')
   assert.length(bsunk, 0, 'nothing sunk')
   assert.equals(vim.inspect(B), before, 'the reader unchanged')
+end)
+
+assert.run_test('a reader bound to an fs reads through it, a move-on included', function()
+  local reader = require('quickfix-review.store.reader')
+  local file = require('quickfix-review.file')
+  local log = require('quickfix-review.log')
+  local segment = require('quickfix-review.store.segment')
+  -- A generated history of at least two segments
+  local seed = 0
+  repeat
+    seed = seed + 1
+    assert.truthy(seed <= gen.SEEDS, 'some history has two segments')
+    fresh_review()
+    for _, step in ipairs(gen.history(seed, NEOVIM_ONLY)) do step.run(events) end
+  until uv.fs_stat(segment.path(events, 2))
+  local virtual = events .. '.virtual'
+  assert.falsy(uv.fs_stat(virtual), 'the virtual dir does not exist')
+  local function remap(p) return p:sub(1, #virtual) == virtual and events .. p:sub(#virtual + 1) or p end
+  local fs = setmetatable({
+    stat = function(p) return file.disk.stat(remap(p)) end,
+    open = function(p, ...) return file.disk.open(remap(p), ...) end,
+  }, { __index = file.disk })
+  local jid = log.header_of(read_bytes(segment.path(events, 1))).journal_id
+
+  local want, got = {}, {}
+  local D = reader.new(events, jid, collect(want))
+  local V = reader.new(virtual, jid, collect(got), nil, fs)
+  assert.truthy(type(D) == 'table' and type(V) == 'table', 'both start: ' .. tostring(D) .. ', ' .. tostring(V))
+  assert.equals(reader.read(D, collect(want)), true, 'the default reader reads')
+  assert.equals(reader.read(V, collect(got)), true, 'the bound reader reads')
+  assert.truthy(D.seg >= 2, 'it moved on')
+  assert.equals(vim.inspect(got), vim.inspect(want), 'the same events')
+  assert.equals(remap(V.path), D.path, 'the same segment')
+  local function pos(R) return vim.inspect({ R.seg, R.ino, R.offset, R.lines, R.tail, R.sealed }) end
+  assert.equals(pos(V), pos(D), 'the same position and sealed identities')
+
+  -- Skipping the fs finds nothing
+  assert.equals(reader.new(virtual, jid, collect({})), 'stale', 'a reader on the virtual dir without the fs')
+  local S, sunk = reader.new(virtual, jid, collect({}), nil, fs), {}
+  S.fs = nil
+  local ret = reader.read(S, collect(sunk))
+  assert.equals(ret, 'stale', 'a read past segment 1 without the fs')
+  assert.length(sunk, 0, 'nothing sunk')
 end)
 
 assert.run_test('Reproduction: the next segment away between two of a sync\'s reads: no error, and it is read', function()
