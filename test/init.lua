@@ -71,12 +71,10 @@ function M.lock_path(file) return (file or M.storage_file) .. '.lock' end
 function M.flock_path(file) return (file or M.storage_file) .. '.journal.lock' end
 
 -- Every file a review in `file` (default: the test storage file) may leave:
--- comments.json and its backup, the journal, the lock
+-- a file at that path, the journal, the lock
 function M.remove_storage(file)
   file = file or M.storage_file
-  for _, suffix in ipairs({ '', '.pre-log.bak' }) do
-    os.remove(file .. suffix)
-  end
+  os.remove(file)
   -- Stale locks broken by renaming them aside
   for _, p in ipairs(vim.fn.glob(M.lock_path(file) .. '.stale-*', true, true)) do vim.fn.delete(p, 'rf') end
   vim.fn.delete(M.lock_path(file), 'rf')
@@ -85,6 +83,24 @@ function M.remove_storage(file)
   vim.fn.delete(M.events_path(file), 'rf')
   vim.fn.delete(M.checkpoints_path(file), 'rf')
   for _, p in ipairs(vim.fn.glob(M.events_path(file) .. '.tmp.*', true, true)) do os.remove(p) end
+end
+
+-- An add event of `rec` (a comment record table, or its raw JSON), as a
+-- line of the journal, with eid seed-<n>
+function M.add_line(rec, n)
+  local json = type(rec) == 'string' and rec or vim.json.encode(rec)
+  return string.format('{"op":"add","eid":"seed-%d","ts":%d,"comment":%s}', n or 1, n or 1, json)
+end
+
+-- Start the journal of `file` (default: the test storage file) as segment 1
+-- holding a header and `lines` (raw JSON events, one per entry), as an
+-- older version or another tool would have written it
+function M.seed_journal(lines, file)
+  vim.fn.mkdir(M.events_path(file), 'p')
+  local fh = assert(io.open(M.segment_path(1, file), 'wb'))
+  fh:write('{"op":"header","v":3,"journal_id":"00000000000000c1","seg":1}\n')
+  for _, l in ipairs(lines) do fh:write(l .. '\n') end
+  fh:close()
 end
 
 -- The segment paths of the journal `events` (an events dir), in order, as

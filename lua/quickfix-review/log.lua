@@ -142,7 +142,7 @@ function M.parse(data, from, lines, seen, where)
       if not is_header(ev) then
         return nil, where .. ' is not a quickfix-review log (its first line is not a header, possibly torn by an'
           .. ' interrupted write); to rebuild it, move it aside (e.g. rename it to ' .. where .. '.bad) and restart'
-          .. ' Neovim: comments.json beside it, if any, is migrated again'
+          .. ' Neovim'
       end
       if too_new(ev) then
         return nil, string.format('%s was written by a newer version of quickfix-review (format v%s, this'

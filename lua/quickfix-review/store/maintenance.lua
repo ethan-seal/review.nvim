@@ -120,7 +120,6 @@ end
 -- Returns: how many were deleted
 function M.gc(loc, opts)
   opts = opts or {}
-  if journal.readonly_error(loc) then return 0 end
   local dir_stat = uv.fs_stat(loc.snapshots)
   if not dir_stat or dir_stat.type ~= 'directory' then return 0 end
   local stamp = loc.gc_stamp

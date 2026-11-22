@@ -605,7 +605,7 @@ local function fixture_journal()
 end
 
 -- What a replay returned, printed: its state's comments, trash and
--- removals, and its imports
+-- removals
 local function replayed(r)
   local function keys(t)
     local out = vim.tbl_keys(t)
@@ -616,7 +616,6 @@ local function replayed(r)
   for i, x in ipairs(r.state.removed) do removed[i] = x.id .. ':' .. x.op .. ':' .. x.eid end
   return vim.inspect({
     comments = bodies(r.state.comments), trash = keys(r.state.trash), removed = removed,
-    imports = keys(r.imports),
   })
 end
 
@@ -627,7 +626,7 @@ assert.run_test('a replay of a journal returns the same state as a fixture', fun
     local r, rerr = journal.replay(dir)
     assert.truthy(r, 'replayed: ' .. tostring(rerr))
     assert.equals(replayed(r), vim.inspect({
-      comments = 'ALPHA,gamma,delta', trash = { 'b' }, removed = { 'b:delete:e4' }, imports = { 'sha-c' },
+      comments = 'ALPHA,gamma,delta', trash = { 'b' }, removed = { 'b:delete:e4' },
     }), 'replayed')
   end)
   vim.fn.delete(dir, 'rf')
@@ -768,7 +767,7 @@ assert.run_test('a stale try is dropped: a replay holds each comment once', func
     assert.truthy(r, 'replayed: ' .. tostring(rerr))
     assert.equals(reads, 2, 'a stale try, then one that read')
     assert.equals(replayed(r), vim.inspect({
-      comments = 'ALPHA,gamma,delta', trash = { 'b' }, removed = { 'b:delete:e4' }, imports = { 'sha-c' },
+      comments = 'ALPHA,gamma,delta', trash = { 'b' }, removed = { 'b:delete:e4' },
     }), 'each comment once')
   end)
   reader.read = original

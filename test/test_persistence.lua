@@ -211,22 +211,60 @@ assert.run_test('clearing persists', function()
   assert.equals(trash[1].kind, 'issue', 'with its content')
 end)
 
-assert.run_test('an unreadable file is not overwritten', function()
+assert.run_test('an existing storage_file JSON is ignored: empty review, no notice, the file untouched', function()
   reset()
-  vim.fn.writefile({ 'not json' }, storage_file)
+  local abs = vim.fn.fnamemodify(test_file, ':p')
+  local json = envelope({
+    { id = '00000000000000e1', filename = abs, lnum = 1, end_lnum = 1, kind = 'issue', body = 'old',
+      created_at = 1700000000 },
+  })
+  local fh = io.open(storage_file, 'wb')
+  fh:write(json)
+  fh:close()
 
   local calls = capture_notify(function()
-    vim.fn.cursor(1, 1)
-    qf.add_comment('ISSUE')
+    qf = restart()
+    assert.length(qf.comments(), 0, 'an empty review')
+  end)
+  assert.length(calls, 0, 'no notification: ' .. vim.inspect(calls))
+  assert.equals(read_bytes(storage_file), json, 'file untouched')
+  assert.falsy(vim.uv.fs_stat(log_file), 'no journal written')
+
+  calls = capture_notify(function()
+    vim.fn.cursor(2, 1)
     qf.add_comment('NOTE')
+    vim.api.nvim_exec_autocmds('CursorHold', {})
     qf.comments()
   end)
+  assert.length(errors_mentioning(calls, ''), 0, 'no error: ' .. vim.inspect(calls))
+  local on_disk = saved()
+  assert.length(on_disk, 1, 'the journal holds only the new comment')
+  assert.equals(on_disk[1].lnum, 2, 'the new one')
+  assert.length(test_helper.log_ops(log_file, 'import'), 0, 'no import event')
+  qf = restart()
+  assert.length(qf.comments(), 1, 'one comment after a restart')
+  assert.equals(read_bytes(storage_file), json, 'file still untouched')
+  assert.equals(vim.fn.filereadable(storage_file .. '.pre-log.bak'), 0, 'not renamed')
+  os.remove(storage_file)
+end)
 
-  assert.equals(vim.fn.readfile(storage_file)[1], 'not json', 'file untouched')
-  assert.equals(vim.fn.filereadable(log_file), 0, 'no log written')
-  assert.equals(vim.fn.filereadable(storage_file .. '.pre-log.bak'), 0, 'not moved aside')
-  assert.length(errors_mentioning(calls, storage_file), 1, 'reported exactly once, with the path')
-  assert.length(errors_mentioning(calls, 'will not be modified'), 1, 'says the file will not be modified')
+assert.run_test('a journal with an earlier import and an add loads both, across a restart', function()
+  reset()
+  local abs = vim.fn.fnamemodify(test_file, ':p')
+  test_helper.seed_journal({
+    string.format('{"op":"import","eid":"seed-1","ts":1,"source_sha256":"%s","comments":[%s]}', ('0'):rep(64),
+      vim.json.encode({ id = '00000000000000a1', filename = abs, lnum = 1, end_lnum = 1, kind = 'issue',
+        body = 'imported', created_at = 1700000000 })),
+    test_helper.add_line({ id = '00000000000000a2', filename = abs, lnum = 3, end_lnum = 3, kind = 'note',
+      body = 'added', created_at = 1700000001 }, 2),
+  })
+  qf = restart()
+  local function bodies()
+    return table.concat(vim.tbl_map(function(c) return c.body end, qf.comments()), ',')
+  end
+  assert.equals(bodies(), 'imported,added', 'both loaded')
+  qf = restart()
+  assert.equals(bodies(), 'imported,added', 'both after a restart')
 end)
 
 assert.run_test('a failed save leaves the file intact', function()
@@ -239,20 +277,13 @@ assert.run_test('a failed save leaves the file intact', function()
   local dir = vim.fn.tempname()
   vim.fn.mkdir(dir, 'p')
   local path = dir .. '/review.json'
-  -- A version 2 comment with an id and a creation time, so loading doesn't rewrite it
-  local seed = envelope({
-    { id = '0123456789abcdef', filename = vim.fn.fnamemodify(test_file, ':p'), lnum = 2, end_lnum = 2,
-      kind = 'note', body = 'seeded', created_at = 1700000000 },
-  })
-  local fh = io.open(path, 'w')
-  fh:write(seed)
-  fh:close()
-
   local log_path = test_helper.segment_path(1, path)
 
   local ok, err = pcall(function()
     qf = restart(path)
-    assert.equals(read_bytes(path .. '.pre-log.bak'), seed, 'migrated, original kept')
+    assert.truthy(require('quickfix-review.store').add({ id = '0123456789abcdef',
+      filename = vim.fn.fnamemodify(test_file, ':p'), lnum = 2, end_lnum = 2, kind = 'note', body = 'seeded' }),
+      'seeded')
     local logged = read_bytes(log_path)
     vim.fn.setfperm(dir, 'r-xr-xr-x')
     -- The lock file is kept open, not created, so a read-only dir alone no
@@ -355,7 +386,7 @@ assert.run_test('an add into a read-only storage dir is not reported as added', 
   if not ok then error(err, 0) end
 end)
 
-assert.run_test('comments.json in a read-only storage dir is listed, and changes are refused', function()
+assert.run_test('a comments.json in an unwritable storage dir: an empty review, and an add fails to lock', function()
   local uv = vim.uv or vim.loop
   if uv.getuid and uv.getuid() == 0 then
     print('  (skipped: running as root ignores directory permissions)')
@@ -364,86 +395,36 @@ assert.run_test('comments.json in a read-only storage dir is listed, and changes
 
   local dir = vim.fn.tempname()
   vim.fn.mkdir(dir, 'p')
-  local path = dir .. '/review.json'
   local abs = vim.fn.fnamemodify(test_file, ':p')
-  local fh = io.open(path, 'wb')
-  fh:write(envelope({
+  local json = envelope({
     { id = '00000000000000e1', filename = abs, lnum = 1, end_lnum = 1, kind = 'issue', body = 'one',
       created_at = 1700000000 },
-    { id = '00000000000000e2', filename = abs, lnum = 3, end_lnum = 3, kind = 'note', body = 'two',
-      created_at = 1700000000 },
-  }))
+  })
+  local fh = io.open(dir .. '/comments.json', 'wb')
+  fh:write(json)
   fh:close()
   vim.fn.setfperm(dir, 'r-xr-xr-x')
 
   local ok, err = pcall(function()
-    local loaded = capture_notify(function() qf = restart(path) end)
-    local list = qf.comments()
-    assert.length(list, 2, 'comments listed')
-    assert.equals(list[2].body, 'two', 'as in the file')
-    assert.length(errors_mentioning(loaded, ''), 0, 'no error on load: ' .. vim.inspect(loaded))
+    local loaded = capture_notify(function()
+      for name, _ in pairs(package.loaded) do
+        if name:match('^quickfix%-review') then package.loaded[name] = nil end
+      end
+      qf = require('quickfix-review')
+      qf.setup({ storage_dir = dir })
+      assert.length(qf.comments(), 0, 'an empty review')
+    end)
+    assert.length(loaded, 0, 'no notification: ' .. vim.inspect(loaded))
 
     local store = require('quickfix-review.store')
     local added
     local calls = capture_notify(function()
-      added = store.add({ filename = test_file, kind = 'note', body = 'direct', lnum = 2, end_lnum = 2 })
+      added = store.add({ filename = abs, kind = 'note', body = 'direct', lnum = 2, end_lnum = 2 })
     end)
     assert.equals(added, false, 'store.add returns false')
-    local errs = errors_mentioning(calls, dir)
-    assert.length(errs, 1, 'one error naming the dir: ' .. vim.inspect(calls))
-    assert.truthy(errs[1].msg:find('read-only', 1, true), 'says read-only: ' .. errs[1].msg)
-    assert.length(qf.comments(), 2, 'still listed')
-
-    qf = restart(path) -- flushes on the way out
-    assert.length(qf.comments(), 2, 'listed after a restart')
-    for _, suffix in ipairs({ '.events', '.pre-log.bak' }) do
-      assert.falsy(vim.uv.fs_stat(path .. suffix), 'no ' .. suffix .. ' written')
-    end
-
-    -- Writable again: migrated on the next read
-    vim.fn.setfperm(dir, 'rwxr-xr-x')
-    assert.length(qf.comments(), 2, 'still two')
-    assert.equals(vim.fn.filereadable(path .. '.pre-log.bak'), 1, 'migrated once writable')
-    assert.length(saved(path), 2, 'in the log')
-  end)
-
-  vim.fn.setfperm(dir, 'rwxr-xr-x')
-  qf = restart()
-  vim.fn.delete(dir, 'rf')
-  if not ok then error(err, 0) end
-end)
-
-assert.run_test('a record dropped from a read-only comments.json is warned about without a backup', function()
-  local uv = vim.uv or vim.loop
-  if uv.getuid and uv.getuid() == 0 then
-    print('  (skipped: running as root ignores directory permissions)')
-    return
-  end
-
-  local dir = vim.fn.tempname()
-  vim.fn.mkdir(dir, 'p')
-  local path = dir .. '/review.json'
-  local fh = io.open(path, 'wb')
-  fh:write(envelope({
-    { id = '00000000000000e3', filename = vim.fn.fnamemodify(test_file, ':p'), lnum = 'x', end_lnum = 1,
-      kind = 'issue', body = 'bad', created_at = 1700000000 },
-  }))
-  fh:close()
-  vim.fn.setfperm(dir, 'r-xr-xr-x')
-
-  local ok, err = pcall(function()
-    local calls = capture_notify(function()
-      qf = restart(path)
-      qf.comments()
-    end)
-    local warns = {}
-    for _, c in ipairs(calls) do
-      if c.level == vim.log.levels.WARN and c.msg:find('dropped', 1, true) then table.insert(warns, c) end
-    end
-    assert.truthy(#warns >= 1, 'dropped record warned: ' .. vim.inspect(calls))
-    assert.truthy(warns[1].msg:find(path, 1, true), 'names the file: ' .. warns[1].msg)
-    assert.falsy(warns[1].msg:find('.pre-log.bak', 1, true), 'no backup mentioned: ' .. warns[1].msg)
-    assert.equals(vim.fn.filereadable(path .. '.pre-log.bak'), 0, 'no backup written')
+    assert.length(errors_mentioning(calls, 'Could not lock'), 1, 'one lock error: ' .. vim.inspect(calls))
+    assert.length(errors_mentioning(calls, ''), 1, 'and no other error')
+    assert.equals(read_bytes(dir .. '/comments.json'), json, 'file untouched')
   end)
 
   vim.fn.setfperm(dir, 'rwxr-xr-x')
@@ -721,13 +702,14 @@ assert.run_test('dd in the quickfix view deletes that comment', function()
   assert.length(saved(), 1, 'deletion saved')
 end)
 
--- Write raw JSON to the storage file, as an older version or another tool would
-local function seed_legacy(json)
+-- Start the review's journal with an add event of each record (raw JSON),
+-- as an older version or another tool would have logged it
+local function seed_logged(...)
   vim.fn.setqflist({}, 'f')
   test_helper.remove_storage()
-  local fh = io.open(storage_file, 'w')
-  fh:write(json)
-  fh:close()
+  local lines = {}
+  for i, json in ipairs({ ... }) do lines[i] = test_helper.add_line(json, i) end
+  test_helper.seed_journal(lines)
   qf = restart()
 end
 
@@ -738,10 +720,10 @@ local function export_markdown()
   return content
 end
 
-assert.run_test('legacy end_lnum = 0 loads as a single line', function()
+assert.run_test('a logged end_lnum = 0 loads as a single line', function()
   local abs = vim.fn.fnamemodify(test_file, ':p')
-  seed_legacy(string.format(
-    '[{"filename":%q,"lnum":5,"end_lnum":0,"col":1,"text":"[ISSUE] legacy"}]', abs))
+  seed_logged(string.format('{"id":"00000000000000b1","filename":%q,"lnum":5,"end_lnum":0,"kind":"issue",'
+    .. '"body":"legacy","created_at":1700000000}', abs))
 
   assert.equals(qf.comments()[1].end_lnum, 5, 'end_lnum clamped to lnum')
 
@@ -758,11 +740,11 @@ assert.run_test('legacy end_lnum = 0 loads as a single line', function()
   assert.length(saved(), 0, 'deletion saved')
 end)
 
-assert.run_test('legacy JSON null decodes as nil, even nested', function()
+assert.run_test('a logged JSON null decodes as nil, even nested', function()
   local abs = vim.fn.fnamemodify(test_file, ':p')
-  seed_legacy(string.format(
-    '[{"filename":%q,"lnum":2,"end_lnum":2,"col":1,"text":"[NOTE] migrated",'
-      .. '"user_data":{"commit":null,"commit_short":null,"snippet":["   2  line 2"]}}]', abs))
+  seed_logged(string.format('{"id":"00000000000000b2","filename":%q,"lnum":2,"end_lnum":2,"kind":"note",'
+    .. '"body":"logged","created_at":1700000000,'
+    .. '"context":{"commit":null,"commit_short":null,"snippet":["   2  line 2"]}}', abs))
 
   local ctx = qf.comments()[1].context
   assert.equals(ctx.commit, nil, 'nested null commit is nil')
@@ -786,29 +768,6 @@ assert.run_test('adding a comment gives it a 16 hex char id', function()
   assert.truthy(is_id(id), 'saved id is 16 hex chars: ' .. tostring(id))
   assert.equals(qf.comments()[1].id, id, 'memory has the same id')
   assert.equals(require('quickfix-review.store').get(id).id, id, 'store.get finds it')
-end)
-
-assert.run_test('comments without ids get them on migration, logged once', function()
-  local abs = vim.fn.fnamemodify(test_file, ':p')
-  seed_legacy(string.format(
-    '[{"filename":%q,"lnum":1,"col":1,"text":"[NOTE] a"},{"filename":%q,"lnum":3,"col":1,"text":"[NOTE] b"}]',
-    abs, abs))
-
-  local list = qf.comments()
-  assert.length(list, 2, 'both loaded')
-  assert.truthy(is_id(list[1].id) and is_id(list[2].id), 'both got ids')
-  assert.not_equals(list[1].id, list[2].id, 'ids differ')
-  local on_disk = saved()
-  assert.equals(on_disk[1].id, list[1].id, 'first id logged')
-  assert.equals(on_disk[2].id, list[2].id, 'second id logged')
-
-  local bytes = read_bytes(log_file)
-  qf = restart()
-  local again = qf.comments()
-  assert.equals(read_bytes(log_file), bytes, 'second load does not append')
-  assert.length(test_helper.log_ops(log_file, 'import'), 1, 'imported once')
-  assert.equals(again[1].id, list[1].id, 'first id stable')
-  assert.equals(again[2].id, list[2].id, 'second id stable')
 end)
 
 assert.run_test('two Neovim processes give their comments different ids', function()
@@ -895,53 +854,12 @@ assert.run_test('two Neovims appending at once lose nothing and tear nothing', f
   if not ok then error(err, 0) end
 end)
 
-assert.run_test('a migration that crashed before its rename is finished without duplicates', function()
-  reset()
-  local abs = vim.fn.fnamemodify(test_file, ':p')
-  local records = {
-    { id = '00000000000000c1', filename = abs, lnum = 1, end_lnum = 1, kind = 'issue', body = 'one',
-      created_at = 1700000000 },
-    { id = '00000000000000c2', filename = abs, lnum = 3, end_lnum = 3, kind = 'note', body = 'two',
-      created_at = 1700000000 },
-  }
-  local raw = envelope(records)
-  local fh = io.open(storage_file, 'wb')
-  fh:write(raw)
-  fh:close()
-  -- What the migration had written when it crashed: the log, with the import
-  -- of comments.json, but comments.json not yet renamed
-  local log = require('quickfix-review.log')
-  vim.fn.mkdir(test_helper.events_path(), 'p')
-  assert.truthy(log.append(log_file, {
-    log.segment_header(log.new_journal_id(), 1),
-    log.event('import', { source_sha256 = vim.fn.sha256(raw), comments = records }),
-  }), 'seeded')
-
-  local calls = capture_notify(function() qf = restart() end)
-  local list = qf.comments()
-  assert.length(list, 2, 'no duplicates')
-  assert.equals(list[1].body, 'one', 'first comment')
-  assert.length(test_helper.log_ops(log_file, 'import'), 1, 'imported once')
-  assert.equals(read_bytes(storage_file .. '.pre-log.bak'), raw, 'original kept as .pre-log.bak')
-  assert.equals(vim.fn.filereadable(storage_file), 0, 'comments.json moved aside')
-  for _, c in ipairs(calls) do
-    assert.falsy(c.level == vim.log.levels.WARN or c.level == vim.log.levels.ERROR, 'no warning: ' .. c.msg)
-  end
-
-  qf = restart()
-  assert.length(qf.comments(), 2, 'still two after another restart')
-end)
-
-assert.run_test('an unreadable line is warned about once on the first sync, with comments.json beside the log', function()
+assert.run_test('an unreadable line is warned about once on the first sync', function()
   reset()
   vim.fn.cursor(1, 1)
   qf.add_comment('ISSUE')
   local fh = io.open(log_file, 'ab')
   fh:write('garbage\n')
-  fh:close()
-  fh = io.open(storage_file, 'wb')
-  fh:write(envelope({ { id = '00000000000000da', filename = vim.fn.fnamemodify(test_file, ':p'),
-    lnum = 2, end_lnum = 2, kind = 'note', body = 'stray', created_at = 1700000000 } }))
   fh:close()
   local calls = capture_notify(function()
     qf = restart()
@@ -955,7 +873,6 @@ assert.run_test('an unreadable line is warned about once on the first sync, with
   end
   assert.equals(unreadable, 1, 'warned once: ' .. vim.inspect(calls))
   assert.length(qf.comments(), 1, 'the log is read')
-  os.remove(storage_file)
 end)
 
 assert.run_test('a segment whose header is torn, with events after it, is refused and left alone', function()
@@ -979,38 +896,13 @@ assert.run_test('a segment whose header is torn, with events after it, is refuse
   qf = restart()
 end)
 
-assert.run_test('a comments.json written next to the log is warned about once and ignored', function()
-  reset()
-  vim.fn.cursor(1, 1)
-  qf.add_comment('ISSUE')
-  local other = envelope({ { id = '00000000000000d9', filename = vim.fn.fnamemodify(test_file, ':p'),
-    lnum = 2, end_lnum = 2, kind = 'note', body = 'stray', created_at = 1700000000 } })
-  local fh = io.open(storage_file, 'wb')
-  fh:write(other)
-  fh:close()
-  local calls = capture_notify(function()
-    qf.comments()
-    vim.fn.cursor(3, 1)
-    qf.add_comment('NOTE')
-    qf.comments()
-  end)
-  local warns = {}
-  for _, c in ipairs(calls) do
-    if c.level == vim.log.levels.WARN then table.insert(warns, c) end
-  end
-  assert.length(warns, 1, 'warned once')
-  assert.truthy(warns[1].msg:find(storage_file, 1, true), 'names the file')
-  assert.length(qf.comments(), 2, 'the stray file is not read')
-  assert.equals(read_bytes(storage_file), other, 'and is left alone')
-end)
-
 assert.run_test('an empty object round-trips as {}', function()
   local abs = vim.fn.fnamemodify(test_file, ':p')
-  seed_legacy(string.format(
-    '[{"id":"00000000000000aa","filename":%q,"lnum":1,"col":1,"text":"[NOTE] seeded","user_data":{}}]', abs))
+  seed_logged(string.format('{"id":"00000000000000aa","filename":%q,"lnum":1,"end_lnum":1,"kind":"note",'
+    .. '"body":"seeded","created_at":1700000000,"context":{}}', abs))
   assert.equals(type(qf.comments()[1].context), 'table', 'loads as a table')
 
-  local bytes = read_bytes(log_file) -- the import of the seeded comment
+  local bytes = read_bytes(log_file) -- the add of the seeded comment
   assert.truthy(bytes:find('"context":{}', 1, true), 'seeded {} logged as {}: ' .. bytes)
   assert.falsy(bytes:find('"context":[]', 1, true), 'not logged as []')
   vim.fn.cursor(3, 1)
@@ -1025,95 +917,6 @@ assert.run_test('an empty object round-trips as {}', function()
   assert.falsy(bytes:find('[]', 1, true), 'no [] in the log')
   qf = restart()
   assert.equals(type(qf.comments()[1].context), 'table', 'reloads as a table')
-end)
-
-assert.run_test('a null in the comment list is rejected, not truncated', function()
-  local abs = vim.fn.fnamemodify(test_file, ':p')
-  local c1 = string.format('{"filename":%q,"lnum":1,"col":1,"text":"[NOTE] a"}', abs)
-  local c3 = string.format('{"filename":%q,"lnum":3,"col":1,"text":"[NOTE] b"}', abs)
-  local cases = {
-    ['middle null'] = '[' .. c1 .. ',null,' .. c3 .. ']',
-    ['two holes'] = '[' .. c1 .. ',null,' .. c3 .. ',null,' .. c1 .. ']',
-    ['leading null'] = '[null,' .. c1 .. ',' .. c3 .. ']',
-    ['top-level object'] = '{"a":1}',
-    ['no version'] = '{"comments":[' .. c1 .. ']}',
-    ['unknown version'] = '{"version":3,"comments":[]}',
-    ['string version'] = '{"version":"2","comments":[]}',
-    ['non-list comments'] = '{"version":2,"comments":{"a":1}}',
-    ['null in v2 comments'] = '{"version":2,"comments":[' .. c1 .. ',null,' .. c3 .. ']}',
-  }
-  for name, json in pairs(cases) do
-    local calls = capture_notify(function()
-      seed_legacy(json)
-      vim.fn.cursor(1, 1)
-      qf.add_comment('ISSUE')
-      qf.comments()
-    end)
-    assert.equals(read_bytes(storage_file), json, name .. ': file untouched')
-    assert.equals(vim.fn.filereadable(log_file), 0, name .. ': no log written')
-    assert.length(errors_mentioning(calls, storage_file), 1, name .. ': reported exactly once, with the path')
-  end
-  test_helper.remove_storage()
-  qf = restart()
-end)
-
-assert.run_test('duplicate ids are split on migration', function()
-  local abs = vim.fn.fnamemodify(test_file, ':p')
-  seed_legacy(string.format(
-    '[{"id":"00000000000000aa","filename":%q,"lnum":1,"col":1,"text":"[NOTE] a"},'
-      .. '{"id":"00000000000000aa","filename":%q,"lnum":3,"col":1,"text":"[NOTE] copy"}]', abs, abs))
-
-  local list = qf.comments()
-  assert.length(list, 2, 'both loaded')
-  assert.equals(list[1].id, '00000000000000aa', 'first keeps its id')
-  assert.truthy(is_id(list[2].id), 'copy got a fresh id')
-  assert.not_equals(list[2].id, list[1].id, 'ids differ')
-  local on_disk = saved()
-  assert.equals(on_disk[2].id, list[2].id, 'fresh id logged')
-
-  assert.equals(require('quickfix-review.store').remove('00000000000000aa'), 1, 'remove deletes one')
-  local left = qf.comments()
-  assert.length(left, 1, 'one left')
-  assert.equals(left[1].body, 'copy', 'the copy remains')
-end)
-
-assert.run_test('a symlinked storage file is migrated without touching its target', function()
-  local target = vim.fn.tempname() .. '-target.json'
-  local link = vim.fn.tempname() .. '-link.json'
-  local abs = vim.fn.fnamemodify(test_file, ':p')
-  local seed = envelope({ { id = '00000000000000f1', filename = abs, lnum = 1, end_lnum = 1, kind = 'note',
-    body = 'linked', created_at = 1700000000 } })
-  vim.fn.writefile({ seed }, target)
-  assert.truthy(vim.uv.fs_symlink(target, link), 'symlink created')
-  local ok, err = pcall(function()
-    qf = restart(link)
-    assert.equals(qf.comments()[1].body, 'linked', 'read through the link')
-    vim.fn.cursor(2, 1)
-    qf.add_comment('ISSUE')
-    assert.equals(vim.uv.fs_lstat(link .. '.pre-log.bak').type, 'link', 'the link is moved aside, still a link')
-    assert.length(saved(link), 2, 'the log next to the link has both comments')
-    assert.equals(read_bytes(target), seed .. '\n', 'target untouched')
-  end)
-  qf = restart()
-  test_helper.remove_storage(link)
-  os.remove(target)
-  if not ok then error(err, 0) end
-end)
-
-assert.run_test('the storage file keeps its permission bits', function()
-  local path = vim.fn.tempname() .. '-private.json'
-  vim.fn.writefile({ '[]' }, path)
-  vim.fn.setfperm(path, 'rw-------')
-  local ok, err = pcall(function()
-    qf = restart(path)
-    vim.fn.cursor(2, 1)
-    qf.add_comment('ISSUE')
-    assert.length(saved(path), 1, 'comment saved')
-    assert.equals(vim.fn.getfperm(test_helper.segment_path(1, path)), 'rw-------', 'segment gets mode 0600')
-  end)
-  qf = restart()
-  test_helper.remove_storage(path)
-  if not ok then error(err, 0) end
 end)
 
 assert.run_test('export.item_format is applied, and a bad one falls back with a warning', function()

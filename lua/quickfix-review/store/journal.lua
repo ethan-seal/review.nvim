@@ -1,12 +1,10 @@
 -- The review's journal (docs/journal.md), read into memory: the events
 -- replayed through reduce.lua, and where reading got to. It reads, appends
--- to and seals the journal (numbered segments in `events/`); it also runs
--- a review shown read-only
--- from a comments.json (mode 'readonly'). Deciding which (and migrating
--- comments.json) is store/migrate.lua's job.
+-- to and seals the journal (numbered segments in `events/`). Opening a
+-- review is store/migrate.lua's job.
 --
 -- The state is private: callers get views of it (comments, get, trash,
--- removed, has_import) at each use, and never a table to keep or change.
+-- removed) at each use, and never a table to keep or change.
 local M = {}
 
 local config = require('quickfix-review.config')
@@ -23,11 +21,9 @@ local uv = vim.uv or vim.loop
 -- The journal replayed: records as logged, and the trash
 local reduced = reduce.new()
 -- What `reduced` reflects:
--- { key = the review (loc.events), loc, mode = nil (no journal yet), 'v3'
---   or 'readonly', reader (where the journal was read to: a cursor over its
---   segments, store/reader.lua; non-nil exactly when mode is 'v3'), imports
---   (the source_sha256 of every import), readonly_key (the comments.json
---   version loaded, for 'readonly') }
+-- { key = the review (loc.events), loc, mode = nil (no journal yet) or
+--   'v3', reader (where the journal was read to: a cursor over its
+--   segments, store/reader.lua; non-nil exactly when mode is 'v3') }
 local synced
 
 -- Unreadable lines already warned about, by file path and header id, so
@@ -41,7 +37,7 @@ local function seen_lines(path, id)
 end
 
 local function fresh(loc, mode)
-  return { key = loc and loc.events, loc = loc, mode = mode, imports = {} }
+  return { key = loc and loc.events, loc = loc, mode = mode }
 end
 synced = fresh(nil, nil)
 
@@ -55,7 +51,7 @@ end
 -- The review in memory (loc.events of its location), or nil
 function M.key() return synced.key end
 
--- nil (no journal yet), 'v3' or 'readonly'
+-- nil (no journal yet) or 'v3'
 function M.mode() return synced.mode end
 
 -- The error the review is currently refused for, so it is reported once
@@ -91,13 +87,10 @@ function M.locked(loc, fn)
   return got, a, b
 end
 
--- Apply events read from a segment to `state`, noting imports in
--- `imports`; `where` names the file, for the duplicate warning
-local function apply(state, imports, events, where)
+-- Apply events read from a segment to `state`; `where` names the file,
+-- for the duplicate warning
+local function apply(state, events, where)
   for _, ev in ipairs(events) do
-    if ev.op == 'import' and type(ev.source_sha256) == 'string' then
-      imports[ev.source_sha256] = true
-    end
     local _, ignored = reduce.apply(state, ev)
     -- A reply event read twice is not a comment: nothing to warn about
     if ignored == 'duplicate' and ev.op ~= 'reply' then
@@ -111,10 +104,10 @@ end
 -- events of bytes [from, to) of the segment at `path`, applies them to
 -- `state` and counts them. Returns sink, and a function giving how many
 -- events it was handed
-local function sink_into(state, imports)
+local function sink_into(state)
   local count = 0
   local function sink(events, path)
-    apply(state, imports, events, path)
+    apply(state, events, path)
     count = count + #events
   end
   return sink, function() return count end
@@ -156,7 +149,7 @@ local TRIES = 3
 -- through a reader (store/reader.lua) that is then where the journal was
 -- read to. Only reads.
 --
--- Property: what is returned (the state and imports) is of
+-- Property: what is returned (the state) is of
 -- the complete lines of exactly the bytes the reader says it has read.
 --
 -- A replay is up to TRIES tries, each one: inspect (its checks only),
@@ -170,13 +163,13 @@ local TRIES = 3
 -- - Rule B, a try is kept whole or not at all. Each try builds its own
 --   state and reader, and only a try whose reader.read returned true is
 --   returned: a stale try's lines are of bytes that no longer exist.
--- Returns: { state, imports, reader, journal_id }, or nil and an error
+-- Returns: { state, reader, journal_id }, or nil and an error
 function M.replay(events)
   for _ = 1, TRIES do
     local j, err = M.inspect(events)
     if not j then return nil, err end
-    local state, imports = reduce.new(), {}
-    local sink = sink_into(state, imports)
+    local state = reduce.new()
+    local sink = sink_into(state)
     local function seen(path) return seen_lines(path, j.journal_id) end
     -- Through the module table, so tests can wrap reader.new and reader.read
     local R, rerr = reader.new(events, j.journal_id, sink, seen)
@@ -185,7 +178,7 @@ function M.replay(events)
       local res, perr = reader.read(R, sink)
       if res == nil then return nil, perr end
       if res == true then
-        return { state = state, imports = imports, reader = R, journal_id = j.journal_id }
+        return { state = state, reader = R, journal_id = j.journal_id }
       end
     end
   end
@@ -200,27 +193,9 @@ function M.load(loc)
   local r, err = M.replay(loc.events)
   if not r then return false, err end
   synced = fresh(loc, 'v3')
-  synced.reader, synced.imports = r.reader, r.imports
+  synced.reader = r.reader
   reduced = r.state
   return true, nil
-end
-
--- Show `records` (serialised comments) read-only for the review at `loc`,
--- loaded from the comments.json version `key`
-function M.load_readonly(loc, records, key)
-  synced = fresh(loc, 'readonly')
-  synced.readonly_key = key
-  reduced = reduce.new()
-  reduce.apply(reduced, { op = 'import', comments = records })
-end
-
--- The comments.json version shown read-only, or nil
-function M.readonly_key() return synced.mode == 'readonly' and synced.readonly_key or nil end
-
--- The error for a change to a review loaded read-only, or nil
-function M.readonly_error(loc)
-  if not (synced.mode == 'readonly' and synced.key == loc.events) then return nil end
-  return string.format('%s is not writable: %s is shown read-only; the change was not saved', loc.dir, loc.path)
 end
 
 -- Read what was appended since the last read, through the reader
@@ -230,7 +205,7 @@ end
 -- Returns: ok, err, changed, stale
 function M.read_tail(loc)
   if synced.key ~= loc.events or synced.mode ~= 'v3' then return true, nil, false, true end
-  local sink, count = sink_into(reduced, synced.imports)
+  local sink, count = sink_into(reduced)
   local res, err = reader.read(synced.reader, sink)
   if res == 'stale' then return true, nil, count() > 0, true end
   if not res then return false, err, count() > 0, false end
@@ -245,16 +220,13 @@ local function file_mode()
   return st and bit.band(st.mode, 511) or 420
 end
 
--- Start the journal at `loc`: segment 1, holding a new header and
--- `events` (an import, when migrating comments.json), created complete.
--- Call with the lock held; the next sync loads it.
+-- Start the journal at `loc`: segment 1, holding a new header, created
+-- complete. Call with the lock held; the next sync loads it.
 -- Returns: 'created', 'exists', or nil and an error
-function M.create(loc, events, mode)
-  local all = { log.segment_header(log.new_journal_id(), 1) }
-  vim.list_extend(all, events or {})
+function M.create(loc)
   local tmp_dir, terr = location.ensure_tmp(loc)
   if terr then return nil, terr end
-  return segment.create(loc.events, 1, all, mode, tmp_dir)
+  return segment.create(loc.events, 1, { log.segment_header(log.new_journal_id(), 1) }, nil, tmp_dir)
 end
 
 -- Append `events` to the active segment. Call with
@@ -345,8 +317,5 @@ function M.removed() return reduced.removed end
 -- The old project roots of the review (rebase events, see reduce.lua), or
 -- nil for a state from before them
 function M.rebases() return reduced.rebases end
-
--- Whether an import with this source_sha256 is in the journal
-function M.has_import(sha) return synced.imports[sha] == true end
 
 return M

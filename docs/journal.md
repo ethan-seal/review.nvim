@@ -257,8 +257,6 @@ snapshots that were written but whose event never landed (a crash between
   field) that maps old events to the new shape when they are read.
 - **State-shape changes** need nothing more: the state is only ever built
   by replaying the events.
-- **Legacy `comments.json` import** (store/migrate.lua) is unchanged: it
-  appends an `import` event to the active segment.
 - **Repo-relative filenames (bean fgb6).** A comment record's `filename`
   may be relative to the project root. `add` and `import` events write it
   that way (record.relativize) when the file is under `loc.root` and the
@@ -282,8 +280,8 @@ snapshots that were written but whose event never landed (a crash between
   never `link`: the active segment is appended to) into
   `events.adopt-<pid>/`, which is renamed to `events/`. Then `snapshots/`
   is copied, while `.refs` are skipped (derived and
-  rebuilt). It refuses when the current dir already holds a segment or a
-  `comments.json` (no merge semantics), when the old dir
+  rebuilt). It refuses when the current dir already holds a segment (no
+  merge semantics), when the old dir
   has no journal, and outside the per-project dir. Records logged with
   absolute names keep naming the old location: they are not remapped.
 
@@ -317,7 +315,7 @@ Corrections to the plan above, and where the code differs from it.
 
 - The journal interface is narrowed: `store/migrate.lua` and
   `store/sync.lua` no longer call `journal.reset/reduced/synced/set_readonly/
-  unsaved`; they use `switch`, `load`, `load_readonly`,
+  unsaved`; they use `switch`, `load`,
   `read_tail`, `create`, `append` and the state views.
 - **No save command.** Every change is in the journal as it is made.
 - **Code layout.** Segment files (listing, paths, `.refs`, `create`, durable

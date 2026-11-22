@@ -303,35 +303,25 @@ gives them a snapshot. Use |:ReviewReanchor| to accept an outdated
 comment's new position.
 
                                                  *quickfix-review-migration*
-Earlier versions kept the review in `comments.json` in the same directory.
-When a project has a `comments.json` but no log yet, its comments are
-copied into a new log as one `import` event and the file is renamed to
-`comments.json.pre-log.bak`, byte for byte as it was. If a
-`comments.json.pre-log.bak` from an earlier migration is already there, it
-is kept and the new copy is named `comments.json.pre-log.<unix ms>.bak`.
-From then on the log is the review: a `comments.json` that reappears next to it (written by an
-older version or another tool) is not read; you get one warning and the
-file is left alone.
-
-Older versions kept every project's comments in one global file,
-`stdpath('data')/quickfix-review.json`, and imported a project's comments
-from it the first time the project was opened. This version never reads
-that file (or its `.pre-log.bak` copy) and never changes it, so a project
-whose comments are only there opens with an empty review. To bring them
-over, check out commit `90bc79c` of this plugin (the last that imports
-them), open each project once, before adding comments with a newer
-version, and then return to the latest version.
+Older review files are no longer imported. Earlier versions kept the
+review in `comments.json` in the storage directory, and older ones kept
+every project's comments in one global file,
+`stdpath('data')/quickfix-review.json`; a project with no journal yet had
+its comments imported from them. This version never reads, moves or
+changes those files (nor a `.pre-log.bak` copy left by a migration), so a
+project whose comments are only there opens with an empty review. Comments
+imported into a journal before keep loading. To bring them over, check out
+commit `90bc79c` of this plugin (the last that imports them), open each
+project once, before adding comments with a newer version, and then return
+to the latest version.
 
                                                  *quickfix-review-storage_file*
 `storage_file` is deprecated. When set, one review is used for every
 project, as before: no storage directory and no switching on |:cd|. Its
-journal sits next to the
-path given: `<storage_file>.events/` (and
-a `<storage_file>.journal.lock` lock file). An existing file at that
-path is migrated to the journal and renamed to `<storage_file>.pre-log.bak`,
-except the global file `stdpath('data')/quickfix-review.json` itself: it is
-left in place. If you copied the old full configuration example, remove its
-`storage_file` line to get per-project reviews.
+journal sits next to the path given: `<storage_file>.events/` (and a
+`<storage_file>.journal.lock` lock file); a file at that path itself is
+never read or changed. If you copied the old full configuration example,
+remove its `storage_file` line to get per-project reviews.
 
                                                 *quickfix-review-comment-types*
 Custom comment types:~
@@ -907,10 +897,9 @@ adopt {dir}             Copy the review in the storage directory {dir}
                         The event segments and snapshots are copied, never
                         hard-linked, and {dir} is
                         only read. Refused when this project already has a
-                        review (any segment or `comments.json` in its
-                        directory, so also one that was cleared), when
-                        {dir} holds no journal (open an older review in its
-                        own project first, to migrate it), and with
+                        review (any segment in its directory, so also one
+                        that was cleared), when {dir} holds no journal
+                        (a `comments.json` alone is not one), and with
                         |quickfix-review-storage_file| or `storage_dir`
                         set. The message is on stderr.
 

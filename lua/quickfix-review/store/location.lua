@@ -9,8 +9,8 @@ local utils = require('quickfix-review.utils')
 
 local uv = vim.uv or vim.loop
 
--- Where the review lives. Per project, in the project's storage dir (next
--- to where comments.json used to be): the journal's event segments in
+-- Where the review lives. Per project, in the project's storage dir: the
+-- journal's event segments in
 -- `events/`, the flock'ed `journal.lock`
 -- (and the mkdir lock dir `lock` where flock is unavailable). See
 -- docs/journal.md. The project root is the git toplevel of
@@ -28,7 +28,7 @@ local uv = vim.uv or vim.loop
 -- `git add -A` to pick up. Outside a git repo the review is in
 -- stdpath('data') (stdpath_dir), laid out flat as before.
 --
--- Every location has: dir, path (comments.json), lock, flock, events,
+-- Every location has: dir, lock, flock, events,
 -- snapshots, refs (where the `.refs` sidecars go: events/
 -- except in the repo), gc_stamp, and tmp (nil except in the repo: each
 -- writer then puts its temp file where it always has).
@@ -37,8 +37,7 @@ local uv = vim.uv or vim.loop
 -- next to that file, named after it (<file>.events,
 -- <file>.journal.lock, <file>.snapshots; <file>.lock is the mkdir lock), so several storage_file
 -- values in one directory never share a journal. The path is used as given,
--- not resolved: migrating renames the file, which would change a resolved
--- path.
+-- not resolved.
 --
 -- A git that fails or times out is not a "not a repo" answer: the last root
 -- git gave for this cwd is used, else the cwd itself with a warning, and the
@@ -93,7 +92,7 @@ end
 function M.stdpath_location(dir)
   local events, snapshots = dir .. '/events', dir .. '/snapshots'
   return {
-    dir = dir, path = dir .. '/comments.json',
+    dir = dir,
     lock = dir .. '/lock', flock = dir .. '/journal.lock',
     events = events, snapshots = snapshots,
     refs = events, gc_stamp = snapshots .. '/gc.stamp', tmp = nil,
@@ -104,19 +103,18 @@ end
 function M.repo_location(dir)
   local l = dir .. '/local'
   return {
-    dir = dir, in_repo = true, path = l .. '/comments.json',
+    dir = dir, in_repo = true,
     lock = l .. '/lock', flock = l .. '/journal.lock',
     events = dir .. '/events', snapshots = dir .. '/snapshots',
     refs = l .. '/refs', gc_stamp = l .. '/gc.stamp', tmp = l .. '/tmp',
   }
 end
 
--- Whether the dir at `loc` already holds a review: any event segment or a
--- comments.json. Structural, not "has comments": a review that was written
--- to and then cleared still counts. The in-repo marker files are not a
--- review.
+-- Whether the dir at `loc` already holds a review: any event segment.
+-- Structural, not "has comments": a review that was written to and then
+-- cleared still counts. The in-repo marker files are not a review.
 function M.has_review(loc)
-  return #segment.list(loc.events) > 0 or uv.fs_stat(loc.path) ~= nil
+  return #segment.list(loc.events) > 0
 end
 
 -- Create `path` holding `str` unless it exists (an existing one is left
@@ -174,7 +172,7 @@ function M.resolve()
   local explicit = config.options.storage_file
   if explicit ~= nil then
     return {
-      path = explicit, dir = vim.fn.fnamemodify(explicit, ':h'), explicit = true,
+      dir = vim.fn.fnamemodify(explicit, ':h'),
       lock = explicit .. '.lock',
       flock = explicit .. '.journal.lock',
       events = explicit .. '.events',
@@ -234,9 +232,6 @@ function M.with_location(fn, ...)
   if not res[1] then error(res[2], 0) end
   return unpack(res, 2, res.n)
 end
-
--- Where comments.json is kept once it has been migrated into the log
-M.MIGRATED = '.pre-log.bak'
 
 -- Create the directory of path if it is missing.
 -- Returns: ok (boolean), err (string or nil)

@@ -164,7 +164,6 @@ storage_test('in a git repo the default dir is <root>/.quickfix-review, with loc
   local _, store = mods()
   local expected = a .. '/.quickfix-review'
   assert.equals(store.dir(), expected, 'storage dir')
-  assert.equals(store.path(), expected .. '/local/comments.json', 'storage file')
   assert.equals(store.events_dir(), expected .. '/events', 'journal')
   assert.equals(store.root(), a, 'project root')
   local loc = require('quickfix-review.store.location').resolve()
@@ -189,7 +188,6 @@ storage_test('outside git the default dir is stdpath(data)/quickfix-review/<base
     .. vim.fn.sha256(a):sub(1, 12)
   assert.equals(expected, stdpath_dir(a), 'stdpath_dir')
   assert.equals(store.dir(), expected, 'storage dir')
-  assert.equals(store.path(), expected .. '/comments.json', 'storage file')
   assert.equals(store.events_dir(), expected .. '/events', 'journal')
   assert.equals(store.root(), a, 'project root')
   local loc = require('quickfix-review.store.location').resolve()
@@ -287,7 +285,7 @@ end)
 
 -- :cd into a project whose review can't be read: the other project's comments
 -- must not stay visible, and nothing may be written into the bad review
-for _, case in ipairs({ 'log', 'comments.json' }) do
+for _, case in ipairs({ 'log' }) do
   storage_test(':cd into a project with an unreadable ' .. case .. ' empties the view and refuses writes', function()
     local a, file_a = make_repo('pi')
     local b, file_b = make_repo('rho')
@@ -296,15 +294,11 @@ for _, case in ipairs({ 'log', 'comments.json' }) do
     local dir_b = dir_of(b)
     vim.fn.mkdir(dir_b, 'p')
     local bad_log = '{"op":"add","not":"a header"}\n'
-    if case == 'log' then
-      vim.fn.mkdir(dir_b .. '/events', 'p')
-      local fh = io.open(dir_b .. '/events/000001.jsonl', 'wb')
-      assert.truthy(fh, 'bad log opened')
-      fh:write(bad_log)
-      fh:close()
-    else
-      vim.fn.writefile({ '{ not json' }, dir_b .. '/comments.json')
-    end
+    vim.fn.mkdir(dir_b .. '/events', 'p')
+    local fh = io.open(dir_b .. '/events/000001.jsonl', 'wb')
+    assert.truthy(fh, 'bad log opened')
+    fh:write(bad_log)
+    fh:close()
 
     cd(a)
     restart({ storage_dir = dir_of })
@@ -351,9 +345,9 @@ storage_test(':lcd does not switch the project', function()
   restart()
   local _, store = mods()
   note(file_a, 'eps note')
-  local path = store.path()
+  local events = store.events_dir()
   vim.cmd('lcd ' .. vim.fn.fnameescape(b))
-  assert.equals(store.path(), path, 'same storage file after :lcd')
+  assert.equals(store.events_dir(), events, 'same journal after :lcd')
   assert.length(store.all(), 1, 'same comments')
 end)
 
@@ -367,7 +361,7 @@ storage_test('storage_dir as a function gets the resolved root', function()
   restart({ storage_dir = function(root) got = root return target end })
   local _, store = mods()
   assert.equals(got, a, 'root passed with symlinks resolved')
-  assert.equals(store.path(), target .. '/comments.json', 'custom dir used')
+  assert.equals(store.events_dir(), target .. '/events', 'custom dir used')
   os.remove(link)
 end)
 
@@ -377,7 +371,7 @@ storage_test('storage_dir as a string is used as-is, created on first write', fu
   cd(a)
   restart({ storage_dir = target })
   local _, store = mods()
-  assert.equals(store.path(), target .. '/comments.json', 'string dir used')
+  assert.equals(store.events_dir(), target .. '/events', 'string dir used')
   note(file_a, 'theta note')
   assert.length(saved(target .. '/events'), 1, 'written into the new dir')
 end)
@@ -480,11 +474,11 @@ storage_test('an explicit storage_file behaves as before: one file, no dirs, no 
   cd(a)
   local calls = capture_notify(function() restart({ storage_file = file }) end)
   local _, store = mods()
-  assert.equals(store.path(), file, 'explicit file used')
+  assert.equals(store.events_dir(), file .. '.events', 'explicit file used')
   assert.length(mentioning(calls, 'imported'), 0, 'no import')
   assert.length(store.all(), 0, 'nothing imported')
   cd(b)
-  assert.equals(store.path(), file, 'unchanged after :cd')
+  assert.equals(store.events_dir(), file .. '.events', 'unchanged after :cd')
   note(file_b, 'global')
   cd(a)
   assert.length(store.all(), 1, 'same global review in every project')
@@ -1751,7 +1745,7 @@ storage_test('adding a comment before qfr.lua adopt makes the adopt refuse', fun
   assert.truthy(tostring(reason):find('already has a review', 1, true), 'saying why: ' .. tostring(reason))
 end)
 
-storage_test('a comments.json-only stdpath review gets the notice that it can\'t be adopted', function()
+storage_test('a stdpath dir holding only a comments.json gets no "is now kept in" notice', function()
   local a = make_repo('migj')
   local old = stdpath_dir(a)
   vim.fn.mkdir(old, 'p')
@@ -1762,10 +1756,7 @@ storage_test('a comments.json-only stdpath review gets the notice that it can\'t
     local _, store = mods()
     store.all()
   end)
-  local found = mentioning(calls, "can't bring over")
-  assert.length(found, 1, 'one notice')
-  assert.truthy(found[1].msg:find(old .. '/comments.json', 1, true), 'naming the file')
-  assert.truthy(found[1].msg:find('qfr.lua adopt', 1, true), 'naming qfr.lua adopt')
+  assert.length(mentioning(calls, 'is now kept in'), 0, 'no notice')
 end)
 
 storage_test('the moved notice shell-quotes a plugin path and an old dir that contain a space', function()

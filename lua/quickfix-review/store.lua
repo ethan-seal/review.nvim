@@ -11,8 +11,8 @@
 -- This module is the store's public API; the work is done in store/:
 -- record (a comment record), location (where the review is stored),
 -- journal (the journal read into memory, and sealed),
--- segment (its files), lock, migrate (getting a review into
--- a journal, from comments.json), maintenance (snapshot GC),
+-- segment (its files), lock, migrate (opening a review),
+-- maintenance (snapshot GC),
 -- view (the comments as shown, and the quickfix list) and sync (the order
 -- those run in for a sync or a change).
 local M = {}
@@ -81,12 +81,6 @@ end
 -- skipped
 function M._set_sync_debounce_ns(ns)
   sync._set_debounce_ns(ns)
-end
-
--- The comments.json of the review: the pre-log storage file, which is
--- migrated into the journal (and renamed to comments.json.pre-log.bak) on first use
-function M.path()
-  return location.resolve().path
 end
 
 -- The review's journal: its directory of event segments, the source of truth

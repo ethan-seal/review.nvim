@@ -63,11 +63,6 @@ function M.sync_data(opts)
     changed = changed or replaced
     if not ok then return fail(err) end
   end
-  if changed or stale then
-    -- comments.json is looked at again only once the journal changed: a
-    -- sync with nothing new costs no stat for it
-    if journal.mode() == 'v3' then migrate.check_reappeared(loc) end
-  end
   journal.clear_refusal()
   if changed then
     local list = {}
@@ -102,22 +97,14 @@ end
 -- latest state, all with the journal locked; then seal the segment if it is
 -- full. Memory changes
 -- only by reading back what was appended, so it never holds a change that
--- isn't on disk. Refuses to change anything if the journal (or a
--- comments.json to migrate) is unusable (sync() reports that once) or the
--- lock can't be taken.
+-- isn't on disk. Refuses to change anything if the journal is unusable
+-- (sync() reports that once) or the lock can't be taken.
 -- build() returns: events (a list, possibly empty), result
 -- Returns: result, or nil if the change was refused or failed, and then
 -- 'partial' as a second value when some, but not all, of it was written, and
 -- the reason (a string, when one is known) as a third
 -- opts.defer_view: as for store.all, for every sync the change makes
 function M.mutate_at(loc, build, opts)
-  -- Before locking: the lock can't be taken in a dir that is not writable
-  if journal.readonly_error(loc) then M.sync(opts) end
-  local ro_err = journal.readonly_error(loc)
-  if ro_err then
-    vim.notify('quickfix-review: ' .. ro_err, vim.log.levels.ERROR)
-    return nil, nil, ro_err
-  end
   local partial = false
   -- Only the journal is read and written under the lock: the render any
   -- sync inside it needs happens once, after the lock is released
@@ -138,7 +125,7 @@ function M.mutate_at(loc, build, opts)
     local events, res = build()
     if #events == 0 then return res end
     if journal.mode() == nil then
-      local created, cerr = journal.create(loc, {})
+      local created, cerr = journal.create(loc)
       if not created then return nil, 'Could not start the review in ' .. loc.events .. ': ' .. tostring(cerr) end
       if not data() or journal.mode() ~= 'v3' then return nil, 'Could not start the review in ' .. loc.events end
     end

@@ -47,13 +47,11 @@ end
 -- structural, so adopting never has to merge two journals
 local has_review = location.has_review
 
--- Whether the review at `loc` is a journal that never held a comment: no
--- comments.json, and nothing live, trashed
--- or removed (e.g. a journal holding only the empty import of a review
--- created before empty imports were skipped). A cleared review has
--- removals, so it is not empty.
+-- Whether the review at `loc` is a journal that never held a comment:
+-- nothing live, trashed or removed (e.g. a journal holding only the empty
+-- import of a review created before empty imports were skipped). A
+-- cleared review has removals, so it is not empty.
 local function empty_journal(loc)
-  if uv.fs_stat(loc.path) then return false end
   local r = journal.replay(loc.events)
   if not r then return false end
   local st = r.state
@@ -159,8 +157,7 @@ local function refusal(loc, old)
   end
   local info, err = journal.inspect(old.events)
   if not info then
-    return old.dir .. ' holds no v3 review (' .. tostring(err) .. '); a review from an older version'
-      .. ' is migrated when it is opened in its own project'
+    return old.dir .. ' holds no v3 review (' .. tostring(err) .. '); a comments.json alone is not a review'
   end
   return nil, info, replace
 end
