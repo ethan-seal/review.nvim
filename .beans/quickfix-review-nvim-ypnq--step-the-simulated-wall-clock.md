@@ -5,7 +5,8 @@ status: draft
 type: task
 priority: normal
 created_at: 2026-11-22T21:45:59Z
-updated_at: 2026-11-22T21:57:58Z
+updated_at: 2026-11-22T22:14:34Z
+parent: quickfix-review-nvim-dl1m
 blocked_by:
     - quickfix-review-nvim-6ttv
     - quickfix-review-nvim-kjcc

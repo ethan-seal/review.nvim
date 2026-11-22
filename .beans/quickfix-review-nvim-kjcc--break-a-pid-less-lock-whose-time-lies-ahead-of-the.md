@@ -5,7 +5,8 @@ status: todo
 type: bug
 priority: normal
 created_at: 2026-11-22T21:45:59Z
-updated_at: 2026-11-22T21:58:08Z
+updated_at: 2026-11-22T22:14:34Z
+parent: quickfix-review-nvim-dl1m
 ---
 
 ## Review
