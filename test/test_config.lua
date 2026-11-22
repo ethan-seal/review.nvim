@@ -97,7 +97,7 @@ assert.run_test('options hold the defaults before setup()', function()
   end
   assert.equals(fresh.options.storage_file, nil, 'no storage_file by default')
   assert.equals(fresh.options.storage_dir, nil, 'default storage_dir')
-  assert.equals(fresh.options.auto_show, true, 'auto_show on by default')
+  assert.equals(fresh.options.auto_show, nil, 'no auto_show option')
   assert.equals(fresh.options.segment_max_bytes, 4 * 1024 * 1024, 'seal segments at 4 MiB')
   assert.equals(fresh.options.checkpoint_every, nil, 'no checkpoint interval')
   assert.equals(fresh.options.checkpoint_keep, nil, 'no checkpoint count')
@@ -149,6 +149,28 @@ assert.run_test('checkpoint_every and checkpoint_keep are ignored, each noted on
   assert.length(warnings(calls), 0, 'a second setup warns no more')
   config.setup({ storage_file = test_helper.storage_file })
 end)
+
+for _, value in ipairs({ true, false }) do
+  assert.run_test('auto_show = ' .. tostring(value) .. ' is ignored with one warning across setups', function()
+    local notify = require('quickfix-review.notify')
+    -- As in a fresh Neovim
+    notify.forget('deprecated-auto_show')
+    local calls = capture_notify(function()
+      config.setup({ storage_file = test_helper.storage_file, auto_show = value })
+    end)
+    local w = warnings(calls)
+    assert.length(w, 1, 'one warning')
+    assert.equals(w[1].msg, 'quickfix-review: auto_show is ignored: the review is no longer a quickfix list',
+      'the warning')
+    assert.equals(w[1].level, vim.log.levels.WARN, 'at WARN')
+    assert.equals(config.options.auto_show, nil, 'auto_show dropped')
+    calls = capture_notify(function()
+      config.setup({ storage_file = test_helper.storage_file, auto_show = value })
+    end)
+    assert.length(warnings(calls), 0, 'a second setup warns no more')
+    config.setup({ storage_file = test_helper.storage_file })
+  end)
+end
 
 assert.run_test('a comment type sign wider than 2 cells warns and is truncated', function()
   local ok, err = pcall(function()

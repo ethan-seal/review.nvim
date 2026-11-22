@@ -83,10 +83,6 @@ options are optional; defaults are shown below.
       -- true shows a one-time notice.
       prompt_on_file_change = false,
 
-      -- Show the comment float when :cnext/:cprev/:cc/:cfirst/:clast
-      -- lands on an entry of the review quickfix list
-      auto_show = true,
-
       -- Comment types: replaces defaults if provided (see comment_types section)
       -- comment_types = { ... },
 
