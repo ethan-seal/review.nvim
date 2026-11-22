@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-njq9
 title: Remove journal checkpoints
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-19T20:45:17Z
-updated_at: 2026-11-21T14:35:34Z
+updated_at: 2026-11-22T14:03:52Z
 parent: quickfix-review-nvim-m7wa
 blocked_by:
     - quickfix-review-nvim-wjw4
