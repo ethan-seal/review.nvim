@@ -757,6 +757,157 @@ assert.run_test('leftover checkpoint from a capped version: the oldest of 1500 d
   assert.equals(bytes(planted.valid), before, 'the leftover checkpoint is untouched')
 end)
 
+-- An fs that sends every path under `from` to `to` (on disk), and every
+-- other path to the disk unchanged
+local function remapping_fs(from, to)
+  local disk = require('quickfix-review.file').disk
+  local function map(p)
+    if type(p) == 'string' and (p == from or p:sub(1, #from + 1) == from .. '/') then
+      return to .. p:sub(#from + 1)
+    end
+    return p
+  end
+  local fs = {}
+  for name, f in pairs(disk) do
+    if name == 'write' then
+      fs[name] = f
+    else
+      fs[name] = function(...)
+        local args = vim.F.pack_len(...)
+        for i = 1, args.n do args[i] = map(args[i]) end
+        return f(unpack(args, 1, args.n))
+      end
+    end
+  end
+  return fs
+end
+
+-- Every path under `dir`, relative to it, sorted
+local function tree(dir)
+  local out = {}
+  local function walk(rel)
+    local handle = uv.fs_scandir(rel == '' and dir or (dir .. '/' .. rel))
+    while handle do
+      local name, kind = uv.fs_scandir_next(handle)
+      if not name then break end
+      local r = rel == '' and name or (rel .. '/' .. name)
+      table.insert(out, r)
+      if kind == 'directory' then walk(r) end
+    end
+  end
+  walk('')
+  table.sort(out)
+  return out
+end
+
+assert.run_test('adds, seals and restarts through a path-remapping fs land only in the mapped dir', function()
+  local gen = dofile(test_helper.root .. '/test/gen_journal.lua')
+  local journal = require('quickfix-review.store.journal')
+  local location = require('quickfix-review.store.location')
+  local segment = require('quickfix-review.store.segment')
+  local log = require('quickfix-review.log')
+  local config = require('quickfix-review.config')
+  local saved_max = config.options.segment_max_bytes
+
+  -- The steps of seed `seed`: { kind = 'add', n, max } or { kind = 'restart' }
+  local function steps(seed)
+    local rng = gen.rng(seed)
+    local out = {}
+    for _ = 1, 8 do
+      if rng:int(1, 4) == 1 then
+        table.insert(out, { kind = 'restart' })
+      else
+        table.insert(out, { kind = 'add', n = rng:int(1, 3), max = rng:pick({ 1, 400, 4096 }) })
+      end
+    end
+    return out
+  end
+
+  local function run(seed, loc, fs)
+    local counter = 0
+    local function sync()
+      if journal.key() ~= loc.events or journal.mode() ~= 'v3' then
+        journal.switch(loc)
+        if location.has_review(loc, fs) then assert.truthy(journal.load(loc, fs), 'loaded') end
+      else
+        local ok, err, _, stale = journal.read_tail(loc)
+        assert.truthy(ok, tostring(err))
+        if stale then
+          journal.switch(loc)
+          assert.truthy(journal.load(loc, fs), 'reloaded')
+        end
+      end
+    end
+    journal.switch(nil)
+    for _, step in ipairs(steps(seed)) do
+      if step.kind == 'restart' then
+        journal.switch(nil)
+      else
+        config.options.segment_max_bytes = step.max
+        local got, err = journal.locked(loc, function()
+          sync()
+          if journal.mode() == nil then
+            assert.truthy(journal.create(loc, fs), 'created')
+            sync()
+          end
+          local events = {}
+          for i = 1, step.n do
+            counter = counter + 1
+            events[i] = {
+              op = 'add', eid = 'remap-' .. counter, ts = 1700000000000 + counter,
+              comment = { id = string.format('%016x', counter), filename = 'a.lua', kind = 'NOTE',
+                body = 'comment ' .. counter, lnum = counter, end_lnum = counter },
+            }
+          end
+          local wrote, werr = journal.append(loc, events, fs)
+          assert.truthy(wrote, tostring(werr))
+          sync()
+          journal.seal_if_due(loc, fs)
+        end, fs)
+        assert.truthy(got, tostring(err))
+      end
+    end
+    journal.switch(nil)
+    sync()
+    return vim.deepcopy(journal.comments())
+  end
+
+  -- The events of each segment in `events` (on disk), headers without
+  -- their journal_id
+  local function segments_in(events)
+    local out = {}
+    for _, n in ipairs(segment.list(events)) do
+      local r = log.read(segment.path(events, n))
+      assert.truthy(r, 'segment ' .. n .. ' read')
+      local h = vim.deepcopy(r.header)
+      h.journal_id = nil
+      table.insert(out, { n = n, header = h, events = r.events })
+    end
+    return out
+  end
+
+  local ok, err = pcall(gen.check, 'remapped fs', function(seed)
+    local base = vim.fn.tempname()
+    local plain, mapped, named = base .. '/plain/.quickfix-review', base .. '/mapped', base .. '/named/.quickfix-review'
+    vim.fn.mkdir(base .. '/plain', 'p')
+    vim.fn.mkdir(mapped, 'p')
+    -- The lock's own files are not reached through the fs yet
+    vim.fn.mkdir(named .. '/local', 'p')
+    local want = run(seed, location.repo_location(plain), nil)
+    local got = run(seed, location.repo_location(named), remapping_fs(named, mapped))
+    assert.equals(vim.inspect(got), vim.inspect(want), 'the same comments')
+    assert.truthy(#want > 0, 'comments were added')
+    assert.equals(vim.inspect(segments_in(mapped .. '/events')), vim.inspect(segments_in(plain .. '/events')),
+      'the same segments')
+    assert.equals(vim.inspect(tree(named)), vim.inspect({ 'local', 'local/journal.lock' }),
+      'only the lock files at the unmapped path')
+    vim.fn.delete(base, 'rf')
+  end, { listing = function(seed) return vim.inspect(steps(seed)) end })
+  config.options.segment_max_bytes = saved_max
+  journal.switch(nil)
+  if not ok then error(err, 0) end
+end)
+
 test_helper.remove_storage()
 qf = restart({})
 test_helper.cleanup_test_environment()

@@ -16,17 +16,54 @@ function M.id(stat)
     stat.mtime.sec, stat.mtime.nsec, stat.ctime.sec, stat.ctime.nsec)
 end
 
--- The default fs: the file operations file.read and stat_id make, each
--- taking and returning what the vim.uv.fs_* function of the same name does.
--- Each looks its vim.uv function up when called, so a swapped vim.uv field
--- is used. An fd is opaque: only handed back to the fs that opened it.
+-- The default fs: every file operation the journal's readers and writers
+-- make, each taking and returning what the vim.uv.fs_* function of the same
+-- name does. Each looks its vim.uv function up when called, so a swapped
+-- vim.uv field is used. An fd is opaque: only handed back to the fs that
+-- opened it.
+-- - mkdirp(path, mode): mkdir with its missing parents; true, or nil, an
+--   error and its name (as uv.fs_mkdir), an existing dir being success
+-- - list(dir): the bare names in `dir` (as uv.fs_scandir yields them), or
+--   nil, an error and its name
 M.disk = {
   stat = function(...) return uv.fs_stat(...) end,
   open = function(...) return uv.fs_open(...) end,
   fstat = function(...) return uv.fs_fstat(...) end,
   read = function(...) return uv.fs_read(...) end,
   close = function(...) return uv.fs_close(...) end,
+  write = function(...) return uv.fs_write(...) end,
+  fsync = function(...) return uv.fs_fsync(...) end,
+  link = function(...) return uv.fs_link(...) end,
+  unlink = function(...) return uv.fs_unlink(...) end,
 }
+
+function M.disk.mkdirp(path, mode)
+  local s = uv.fs_stat(path)
+  if s then
+    if s.type == 'directory' then return true end
+    return nil, 'EEXIST: file already exists: ' .. path, 'EEXIST'
+  end
+  local parent = path:match('^(.+)/[^/]+$')
+  if parent and not uv.fs_stat(parent) then
+    local ok, err, name = M.disk.mkdirp(parent, mode)
+    if not ok then return nil, err, name end
+  end
+  local ok, err, name = uv.fs_mkdir(path, mode or 493)
+  if ok or (name == 'EEXIST' and (uv.fs_stat(path) or {}).type == 'directory') then return true end
+  return nil, err, name
+end
+
+function M.disk.list(dir)
+  local handle, err, name = uv.fs_scandir(dir)
+  if not handle then return nil, err, name end
+  local out = {}
+  while true do
+    local n = uv.fs_scandir_next(handle)
+    if not n then break end
+    out[#out + 1] = n
+  end
+  return out
+end
 
 -- M.id of a stat of `path` by path now through `fs` (default M.disk), or
 -- nil when it can't be stat'ed

@@ -76,12 +76,14 @@ M.too_new = too_new
 -- line into several writes. If the log does not end in \n (an earlier short
 -- write, or a torn record), a \n is written first, so the torn record stays
 -- one undecodable line instead of swallowing this one. The fd is not kept.
--- Call with the log's lock held.
+-- Call with the log's lock held. Every file operation goes through `fs`
+-- (default file.disk).
 -- Returns: ok (boolean), err (string or nil), landed: how many of `events`
 -- are in the log as complete lines (#events on success; on a failed write,
 -- fsync or close, the ones written whole, which a read will see; nil when
 -- nothing was written)
-function M.append(path, events, mode)
+function M.append(path, events, mode, fs)
+  fs = fs or file.disk
   local parts = {}
   for i, ev in ipairs(events) do
     local ok, line = pcall(vim.json.encode, ev)
@@ -90,32 +92,32 @@ function M.append(path, events, mode)
   end
   local data = table.concat(parts)
 
-  local fd, err = uv.fs_open(path, 'a+', mode or 420)
+  local fd, err = fs.open(path, 'a+', mode or 420)
   if not fd then return false, err end
   local function fail(e, landed)
-    uv.fs_close(fd)
+    fs.close(fd)
     return false, e or 'unknown error', landed
   end
 
-  local stat, serr = uv.fs_fstat(fd)
+  local stat, serr = fs.fstat(fd)
   if not stat then return fail(serr) end
   local prefix = 0
   if stat.size > 0 then
-    local last, rerr = uv.fs_read(fd, 1, stat.size - 1)
+    local last, rerr = fs.read(fd, 1, stat.size - 1)
     if not last then return fail(rerr) end
     if last ~= '\n' then data, prefix = '\n' .. data, 1 end
   end
 
-  local n, werr = uv.fs_write(fd, data)
+  local n, werr = fs.write(fd, data)
   if not n then return fail(werr) end
   if n ~= #data then
     -- The events whose \n was written landed whole
     local _, landed = data:sub(prefix + 1, n):gsub('\n', '')
     return fail(string.format('short write (%d of %d bytes)', n, #data), landed)
   end
-  local synced, ferr = uv.fs_fsync(fd)
+  local synced, ferr = fs.fsync(fd)
   if not synced then return fail(ferr, #events) end
-  local closed, cerr = uv.fs_close(fd)
+  local closed, cerr = fs.close(fd)
   if not closed then return false, cerr, #events end
   return true, nil, #events
 end
@@ -193,9 +195,9 @@ end
 -- The header of the log or segment at `path` (a complete first line, within
 -- its first 4096 bytes, that is a header, of any version), or nil when it has
 -- none. A file that can't be read is not one without a header: nil, the
--- read's error and its libuv error name (file.read)
-function M.read_header(path)
-  local snap, err, code = file.read(path, 0, 4096)
+-- read's error and its libuv error name (file.read, through `fs`)
+function M.read_header(path, fs)
+  local snap, err, code = file.read(path, 0, 4096, fs)
   if not snap then return nil, err, code end
   return M.header_of(snap.data)
 end

@@ -3,6 +3,7 @@
 local M = {}
 
 local config = require('quickfix-review.config')
+local file = require('quickfix-review.file')
 local notify = require('quickfix-review.notify')
 local segment = require('quickfix-review.store.segment')
 local state = require('quickfix-review.store.state')
@@ -112,16 +113,17 @@ end
 -- Whether the dir at `loc` already holds a review: any event segment.
 -- Structural, not "has comments": a review that was written to and then
 -- cleared still counts. The in-repo marker files are not a review.
-function M.has_review(loc)
-  return #segment.list(loc.events) > 0
+function M.has_review(loc, fs)
+  return #segment.list(loc.events, fs) > 0
 end
 
 -- Create `path` holding `str` unless it exists (an existing one is left
--- byte-identical, whatever it holds), its temp file in `tmp_dir`
+-- byte-identical, whatever it holds), its temp file in `tmp_dir`, through
+-- `fs` (default file.disk)
 -- Returns: ok, err
-local function seed(path, str, tmp_dir)
+local function seed(path, str, tmp_dir, fs)
   local tmp = tmp_dir .. '/' .. vim.fn.fnamemodify(path, ':t') .. '.tmp.' .. state.pid()
-  local res, err = segment.create_file(path, str, 420, tmp)
+  local res, err = segment.create_file(path, str, 420, tmp, fs)
   if res == 'created' or res == 'exists' then return true, nil end
   return false, err
 end
@@ -129,32 +131,26 @@ end
 -- Make the in-repo review's local/tmp (seeding local/.gitignore first, so
 -- nothing under local/ is ever untracked-but-visible) and return it; nil
 -- for every other location, whose writers put temp files where they always
--- have.
+-- have. Through `fs` (default file.disk).
 -- Returns: the tmp dir or nil, err
-function M.ensure_tmp(loc)
+function M.ensure_tmp(loc, fs)
   if not loc.in_repo then return nil, nil end
-  if vim.fn.isdirectory(loc.tmp) == 0 then
-    pcall(vim.fn.mkdir, loc.tmp, 'p')
-    if vim.fn.isdirectory(loc.tmp) == 0 then return nil, 'Could not create ' .. loc.tmp end
-  end
-  local ok, err = seed(loc.dir .. '/local/.gitignore', '*\n', loc.tmp)
+  if not segment.ensure_dir(loc.tmp, fs) then return nil, 'Could not create ' .. loc.tmp end
+  local ok, err = seed(loc.dir .. '/local/.gitignore', '*\n', loc.tmp, fs)
   if not ok then return nil, err end
   return loc.tmp, nil
 end
 
 -- Seed the in-repo review's marker files: local/.gitignore (via
 -- ensure_tmp) and events/.gitattributes. Existing ones are left alone.
--- Nothing for other locations.
+-- Nothing for other locations. Through `fs` (default file.disk).
 -- Returns: ok, err
-function M.seed_markers(loc)
+function M.seed_markers(loc, fs)
   if not loc.in_repo then return true, nil end
-  local _, terr = M.ensure_tmp(loc)
+  local _, terr = M.ensure_tmp(loc, fs)
   if terr then return false, terr end
-  if vim.fn.isdirectory(loc.events) == 0 then
-    pcall(vim.fn.mkdir, loc.events, 'p')
-    if vim.fn.isdirectory(loc.events) == 0 then return false, 'Could not create ' .. loc.events end
-  end
-  return seed(loc.events .. '/.gitattributes', M.GITATTRIBUTES, loc.tmp)
+  if not segment.ensure_dir(loc.events, fs) then return false, 'Could not create ' .. loc.events end
+  return seed(loc.events .. '/.gitattributes', M.GITATTRIBUTES, loc.tmp, fs)
 end
 
 -- events/.gitattributes of an in-repo review: segments are only ever
@@ -234,22 +230,18 @@ function M.with_location(fn, ...)
   return unpack(res, 2, res.n)
 end
 
--- Create the directory of path if it is missing.
+-- Create the directory of path if it is missing, through `fs` (default
+-- file.disk).
 -- Returns: ok (boolean), err (string or nil)
-function M.mkdir_for(path)
-  local parent = vim.fn.fnamemodify(path, ':h')
-  if vim.fn.isdirectory(parent) == 1 then return true, nil end
-  local ok, err = pcall(vim.fn.mkdir, parent, 'p')
-  if vim.fn.isdirectory(parent) == 1 then return true, nil end
-  return false, ok and 'not a directory' or tostring(err)
+function M.mkdir_for(path, fs)
+  return segment.ensure_dir(vim.fn.fnamemodify(path, ':h'), fs)
 end
 
-function M.read_bytes(path)
-  local fh = io.open(path, 'rb')
-  if not fh then return nil end
-  local content = fh:read('*a')
-  fh:close()
-  return content
+-- The bytes of the file at `path`, read through `fs` (default file.disk),
+-- or nil
+function M.read_bytes(path, fs)
+  local snap = file.read(path, nil, nil, fs)
+  return snap and snap.data or nil
 end
 
 return M

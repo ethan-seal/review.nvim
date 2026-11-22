@@ -8,6 +8,7 @@
 local M = {}
 
 local config = require('quickfix-review.config')
+local file = require('quickfix-review.file')
 local location = require('quickfix-review.store.location')
 local lock = require('quickfix-review.store.lock')
 local log = require('quickfix-review.log')
@@ -16,8 +17,6 @@ local reader = require('quickfix-review.store.reader')
 local reduce = require('quickfix-review.reduce')
 local segment = require('quickfix-review.store.segment')
 local state = require('quickfix-review.store.state')
-
-local uv = vim.uv or vim.loop
 
 local function fresh(loc, mode)
   return { key = loc and loc.events, loc = loc, mode = mode }
@@ -76,12 +75,13 @@ function M.clear_refusal() st().bad_notified = nil end
 -- events/.gitattributes: every writer comes through here). Nested calls on
 -- the same review (a sync inside a change) run under the outer lock;
 -- another review's lock is taken as usual.
+-- `fs` (default file.disk) is the fs its directories and markers are made
+-- through.
 -- Returns: true and fn's two results, or false and the lock error
-function M.locked(loc, fn)
-  local mk_ok, mk_err = location.mkdir_for(loc.flock)
+function M.locked(loc, fn, fs)
+  local mk_ok, mk_err = location.mkdir_for(loc.flock, fs)
   if not mk_ok then return false, 'Could not create ' .. vim.fn.fnamemodify(loc.flock, ':h') .. ': ' .. mk_err end
-  local seeded, serr = location.seed_markers(loc)
-  if not seeded then return false, tostring(serr) end
+  local seeded, serr = location.seed_markers(loc, fs)
   -- Through the module table, so tests can wrap lock.with_lock; taken by
   -- the store working now
   local ok, got, a, b = pcall(lock.with_lock, loc, fn, state.current())
@@ -117,15 +117,16 @@ end
 
 -- The headers of the segments of the journal in `events` (a dir), checked:
 -- numbered 1..N with no gap, all of one journal_id.
+-- Through `fs` (default file.disk).
 -- Returns: { segs = { n... }, journal_id }, or nil and an error
-function M.inspect(events)
-  local segs = segment.list(events)
+function M.inspect(events, fs)
+  local segs = segment.list(events, fs)
   if #segs == 0 then return nil, 'no segments in ' .. events end
   local journal_id
   for i, n in ipairs(segs) do
     local path = segment.path(events, n)
     if n ~= i then return nil, string.format('%s is missing (the journal has a gap)', segment.path(events, i)) end
-    local h, rerr = log.read_header(path)
+    local h, rerr = log.read_header(path, fs)
     if rerr then return nil, rerr end
     if h and log.too_new(h) then
       return nil, string.format('%s was written by a newer version of quickfix-review (format v%s, this'
@@ -165,16 +166,17 @@ local TRIES = 3
 -- - Rule B, a try is kept whole or not at all. Each try builds its own
 --   state and reader, and only a try whose reader.read returned true is
 --   returned: a stale try's lines are of bytes that no longer exist.
+-- Every read goes through `fs` (default file.disk).
 -- Returns: { state, reader, journal_id }, or nil and an error
-function M.replay(events)
+function M.replay(events, fs)
   for _ = 1, TRIES do
-    local j, err = M.inspect(events)
+    local j, err = M.inspect(events, fs)
     if not j then return nil, err end
     local state = reduce.new()
     local sink = sink_into(state)
     local function seen(path) return seen_lines(path, j.journal_id) end
     -- Through the module table, so tests can wrap reader.new and reader.read
-    local R, rerr = reader.new(events, j.journal_id, sink, seen)
+    local R, rerr = reader.new(events, j.journal_id, sink, seen, fs)
     if R == nil then return nil, rerr end
     if R ~= 'stale' then
       local res, perr = reader.read(R, sink)
@@ -189,10 +191,10 @@ end
 
 -- Load the journal at `loc`: the review in memory is taken from a replay
 -- of every event that succeeded, and from nothing else. On failure nothing
--- changes.
+-- changes. Through `fs` (default file.disk), which later reads keep.
 -- Returns: ok, err
-function M.load(loc)
-  local r, err = M.replay(loc.events)
+function M.load(loc, fs)
+  local r, err = M.replay(loc.events, fs)
   if not r then return false, err end
   local s = st()
   s.synced = fresh(loc, 'v3')
@@ -219,34 +221,37 @@ end
 
 -- The file mode of the review's files: the active file's, so a private
 -- review stays private
-local function file_mode()
+local function file_mode(fs)
   local R = st().synced.reader
-  local stat = R and uv.fs_stat(R.path)
+  local stat = R and fs.stat(R.path)
   return stat and bit.band(stat.mode, 511) or 420
 end
 
 -- Start the journal at `loc`: segment 1, holding a new header, created
--- complete. Call with the lock held; the next sync loads it.
+-- complete. Call with the lock held; the next sync loads it. Through `fs`
+-- (default file.disk).
 -- Returns: 'created', 'exists', or nil and an error
-function M.create(loc)
-  local tmp_dir, terr = location.ensure_tmp(loc)
+function M.create(loc, fs)
+  local tmp_dir, terr = location.ensure_tmp(loc, fs)
   if terr then return nil, terr end
-  return segment.create(loc.events, 1, { log.segment_header(log.new_journal_id(), 1) }, nil, tmp_dir)
+  return segment.create(loc.events, 1, { log.segment_header(log.new_journal_id(), 1) }, nil, tmp_dir, fs)
 end
 
 -- Append `events` to the active segment. Call with
 -- the lock held, right after a sync: the active segment is then the
 -- highest-numbered one. Memory changes only by reading it back (a sync).
+-- Through `fs` (default file.disk).
 -- Returns: as log.append
-function M.append(loc, events)
+function M.append(loc, events, fs)
+  fs = fs or file.disk
   local synced = st().synced
   if synced.key ~= loc.events or synced.mode ~= 'v3' then
     return false, 'the review is not loaded'
   end
   local path = synced.reader.path
   -- log.append creates a missing file: never a segment without its header
-  if not uv.fs_stat(path) then return false, path .. ' is missing' end
-  return log.append(path, events)
+  if not fs.stat(path) then return false, path .. ' is missing' end
+  return log.append(path, events, nil, fs)
 end
 
 -- A positive number option, or its default
@@ -260,25 +265,27 @@ end
 -- the next segment (its header only) and move to it.
 -- Call with the lock held, right after a sync.
 -- A failure is only warned about: every event is already in the journal.
+-- Through `fs` (default file.disk).
 -- Returns: true if a new segment was started
-function M.seal_if_due(loc)
+function M.seal_if_due(loc, fs)
+  fs = fs or file.disk
   local synced = st().synced
   if synced.mode ~= 'v3' or synced.key ~= loc.events then return false end
   local R = synced.reader
   local path = R.path
-  local stat = uv.fs_stat(path)
+  local stat = fs.stat(path)
   if not stat or stat.size < option('segment_max_bytes') then return false end
-  local mode = file_mode()
+  local mode = file_mode(fs)
   local n = R.seg
   local function warn(e)
     vim.notify('quickfix-review: could not seal ' .. path .. ': ' .. tostring(e), vim.log.levels.WARN)
     return false
   end
   -- The sync below hashes segment n as it moves on (store/reader.lua)
-  local tmp_dir, terr = location.ensure_tmp(loc)
+  local tmp_dir, terr = location.ensure_tmp(loc, fs)
   if terr then return warn(terr) end
   local created, cerr = segment.create(loc.events, n + 1, { log.segment_header(R.journal_id, n + 1) }, mode,
-    tmp_dir)
+    tmp_dir, fs)
   if not created then return warn(cerr) end
   local rok, rerr, _, stale = M.read_tail(loc)
   -- The journal changed since the sync (a sealed segment rewritten, see
