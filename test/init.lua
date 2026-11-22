@@ -142,6 +142,65 @@ function M.saved(events)
   return state.comments
 end
 
+-- Plant the checkpoint files an older version of the plugin left in `dir`
+-- for the journal `events` (an events dir), as of its bytes now: a valid
+-- one at the end of its last segment (the replayed state, real content
+-- hashes and refs), one of a stale state_v, a corrupt one and a writer's
+-- temp file. Built by hand, in the format such a version wrote
+-- (STATE_VERSION 4), so nothing of this plugin is needed to make them.
+-- Returns: { valid, stale, corrupt, tmp } (their paths)
+function M.plant_checkpoints(dir, events)
+  local segs = M.segments_of(events)
+  local last = segs[#segs]
+  local function bytes(path)
+    local fh = assert(io.open(path, 'rb'))
+    local data = fh:read('*a')
+    fh:close()
+    return data
+  end
+  local data = bytes(last.path)
+  local sealed = {}
+  for i = 1, #segs - 1 do
+    local b = bytes(segs[i].path)
+    sealed[i] = { size = #b, sha = vim.fn.sha256(b) }
+  end
+  local refs, seen = {}, {}
+  local nl = data:find('\n', 1, true)
+  for sha in data:sub(nl + 1):gmatch('%f[%x]' .. ('%x'):rep(64) .. '%f[^%x]') do
+    if not seen[sha:lower()] then
+      seen[sha:lower()] = true
+      table.insert(refs, sha:lower())
+    end
+  end
+  local reduce = require('quickfix-review.reduce')
+  local state = reduce.new()
+  for _, r in ipairs(M.log_records(events)) do reduce.apply(state, r) end
+  local header = vim.json.decode(data:sub(1, nl - 1))
+  local _, lines = data:gsub('\n', '')
+  local function doc(state_v)
+    return vim.json.encode({
+      v = 3, state_v = state_v, journal_id = header.journal_id, seg = last.n, offset = #data, lines = lines,
+      state = { comments = state.comments, trash = vim.empty_dict(), removed = {} }, imports = {}, refs = refs,
+      prefix_sha = vim.fn.sha256(data), sealed = sealed,
+    })
+  end
+  vim.fn.mkdir(dir, 'p')
+  local function put(name, content)
+    local path = dir .. '/' .. name
+    local fh = assert(io.open(path, 'wb'))
+    fh:write(content)
+    fh:close()
+    return path
+  end
+  local name = string.format('%06d-%012d.json', last.n, #data)
+  return {
+    valid = put(name, doc(4)),
+    stale = put(string.format('%06d-%012d.json', last.n, #data - 1), doc(3)),
+    corrupt = put(string.format('%06d-%012d.json', last.n + 1, 1), '{not json'),
+    tmp = put(name .. '.tmp.4194303', 'x'),
+  }
+end
+
 function M.setup_test_environment()
   -- Clear any existing quickfix list
   vim.fn.setqflist({})

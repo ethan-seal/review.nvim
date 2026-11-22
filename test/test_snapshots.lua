@@ -412,6 +412,21 @@ assert.run_test('gc: a checkpoint with empty refs past the header is not trusted
   assert.truthy(exists(named), 'named before the offset: kept')
 end)
 
+assert.run_test('gc: leftover checkpoint files: snapshots named before and after the newest one are kept', function()
+  local dir = use_dir()
+  local _, before = anchored({ 'named before the checkpoint' })
+  test_helper.plant_checkpoints(dir .. '/checkpoints', store.events_dir())
+  local _, after = anchored({ 'named after the checkpoint' })
+  local orphan = snapshots.put({ 'orphan' })
+  backdate(before)
+  backdate(after)
+  backdate(orphan)
+  assert.equals(store.gc_snapshots({ force = true }), 1, 'only the orphan deleted')
+  assert.truthy(exists(before), 'named before the checkpoint\'s position: kept')
+  assert.truthy(exists(after), 'named after it: kept')
+  assert.falsy(exists(orphan), 'the orphan deleted')
+end)
+
 config.options.storage_file = original_file
 config.options.storage_dir = original_dir
 snapshots._clear_cache()
