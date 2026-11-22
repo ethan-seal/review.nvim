@@ -162,25 +162,40 @@ assert.run_test('history reads back across segments', function()
   assert.length(qf.history_rows(), 3, 'every event')
 end)
 
+-- Each writer's add bodies: "<who> <i> " then 100 letters drawn from the
+-- seed, so every run still fills segments of 3000 bytes
+local function writer_bodies(seed, who)
+  local rng = dofile(test_helper.root .. '/test/gen_journal.lua').rng(seed * 2 + (who == 'one' and 0 or 1))
+  local out = {}
+  for i = 1, 50 do
+    local letters = {}
+    for k = 1, 100 do letters[k] = string.char(rng:int(97, 122)) end
+    out[i] = who .. ' ' .. i .. ' ' .. table.concat(letters)
+  end
+  return out
+end
+
 assert.run_test('two Neovims appending while sealing lose and duplicate nothing', function()
+  local seed = tonumber(vim.env.QFR_SEED) or os.time()
   local file = vim.fn.tempname() .. '-sealing.json'
   local script = vim.fn.tempname() .. '-writer.lua'
   vim.fn.writefile({
-    'local who = ...',
+    'local who, bodies = ...',
     string.format('require("quickfix-review").setup({ storage_file = %q, segment_max_bytes = 3000 })', file),
     'local store = require("quickfix-review.store")',
-    'local ok = 0',
-    'for i = 1, 50 do',
-    string.format('  if store.add({ filename = %q, lnum = 1, kind = "note",', abs),
-    '    body = who .. " " .. i .. " " .. string.rep("x", 100) }) then ok = ok + 1 end',
+    'for _, body in ipairs(bodies) do',
+    string.format('  if store.add({ filename = %q, lnum = 1, kind = "note", body = body }) then', abs),
+    '    io.stdout:write(body .. "\\n")',
+    '  end',
     'end',
-    'if ok ~= 50 then io.stderr:write("only " .. ok .. " adds succeeded\\n") vim.cmd("cquit 3") end',
   }, script)
   local function writer(who)
+    local list = {}
+    for i, b in ipairs(writer_bodies(seed, who)) do list[i] = string.format('%q', b) end
     return vim.system({
       vim.v.progpath, '--headless', '--clean',
       '--cmd', 'set rtp^=' .. test_helper.root,
-      '-c', string.format('lua assert(loadfile(%q))(%q)', script, who),
+      '-c', string.format('lua assert(loadfile(%q))(%q, { %s })', script, who, table.concat(list, ', ')),
       '-c', 'qall!',
     })
   end
@@ -189,6 +204,15 @@ assert.run_test('two Neovims appending while sealing lose and duplicate nothing'
   local ok, err = pcall(function()
     assert.equals(r1.code, 0, 'writer one exits cleanly: ' .. tostring(r1.stderr))
     assert.equals(r2.code, 0, 'writer two exits cleanly: ' .. tostring(r2.stderr))
+    -- The bodies of the adds that succeeded, as each writer printed them
+    local printed, wanted = { one = 0, two = 0 }, {}
+    for _, out in ipairs({ r1.stdout, r2.stdout }) do
+      for body in out:gmatch('(%a+ %d+ %a+)\n') do
+        printed[body:match('^(%a+) ')] = printed[body:match('^(%a+) ')] + 1
+        wanted[body] = (wanted[body] or 0) + 1
+      end
+    end
+    assert.truthy(printed.one > 0 and printed.two > 0, 'both writers added: ' .. vim.inspect(printed))
     local list = test_helper.segments_of(test_helper.events_path(file))
     assert.truthy(#list >= 3, 'sealed several times: ' .. #list)
     local eids, adds, journal_id = {}, { one = 0, two = 0 }, nil
@@ -206,14 +230,22 @@ assert.run_test('two Neovims appending while sealing lose and duplicate nothing'
         adds[ev.comment.body:match('^(%a+) ')] = adds[ev.comment.body:match('^(%a+) ')] + 1
       end
     end
-    assert.equals(adds.one, 50, 'every add of writer one, once')
-    assert.equals(adds.two, 50, 'every add of writer two, once')
-    assert.length(test_helper.saved(test_helper.events_path(file)), 100, '100 live comments')
+    assert.equals(adds.one, printed.one, 'every successful add of writer one, once')
+    assert.equals(adds.two, printed.two, 'every successful add of writer two, once')
+    assert.length(test_helper.saved(test_helper.events_path(file)), printed.one + printed.two, 'every add live')
     assert.falsy(require('quickfix-review.store.lock').held(test_helper.flock_path(file)), 'no lock left behind')
+    -- What a fresh sync on that file lists: each printed add, once
+    local _, store = restart({ storage_file = file })
+    local got = {}
+    for _, c in ipairs(store.all()) do got[c.body] = (got[c.body] or 0) + 1 end
+    assert.equals(vim.inspect(got), vim.inspect(wanted), 'a fresh sync lists each successful add once')
   end)
+  restart({})
   test_helper.remove_storage(file)
   os.remove(script)
-  if not ok then error(err, 0) end
+  if not ok then
+    error(string.format('failed on seed %d (QFR_SEED=%d replays it): %s', seed, seed, tostring(err)), 0)
+  end
 end)
 
 -- The comments shown after a restart, which replays every event
