@@ -468,6 +468,30 @@ assert.run_test('two BufEnters 50 ms apart read the journal once; FocusGained st
   reset()
 end)
 
+-- Reviews written while an add logged its git context by a later update
+-- (an add with the buffer snippet, then an update setting `context`) still
+-- load with that context
+assert.run_test('an add followed by an update of its context replays with the context', function()
+  reset()
+  other_add(2, 'two-step')
+  local add = test_helper.log_ops(log_file, 'add')[1]
+  assert.truthy(add, 'the add is logged')
+  local ctx = { commit = string.rep('a', 40), commit_short = string.rep('a', 8),
+    snippet = { '@@ -2 +2 @@', '-b', '+changed' }, snippet_source = 'diff' }
+  local f = io.open(log_file, 'a')
+  assert.truthy(f, 'the segment opens for append')
+  f:write(vim.json.encode({ op = 'update', eid = 'old-writer-1', ts = os.time() * 1000,
+    id = add.comment.id, set = { context = ctx },
+    prev = { context = { snippet = { '   2  line 2' }, snippet_source = 'buffer' } } }) .. '\n')
+  f:close()
+  vim.api.nvim_exec_autocmds('FocusGained', {})
+  local c = qf.comments()[1]
+  assert.truthy(c, 'the comment loads')
+  assert.equals(c.context.commit, ctx.commit, 'with the commit')
+  assert.equals(c.context.snippet_source, 'diff', 'and the diff snippet')
+  reset()
+end)
+
 -- A repo with file.txt committed twice (so HEAD~1 exists and its diff has a
 -- hunk at line 2); returns its dir and the file's path
 local function repo_file()
