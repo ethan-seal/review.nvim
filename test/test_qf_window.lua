@@ -1204,6 +1204,157 @@ assert.run_test('jump_comment with a :cd from BufEnter and a stale selection def
   if not ok then error(err, 0) end
 end)
 
+-- A stand-in for Telescope: pick() builds its picker, then `choose(entries)`
+-- returns the entry Enter is pressed on. Returns the picker's entries.
+local TELESCOPE_MODS = { 'telescope', 'telescope.pickers', 'telescope.finders', 'telescope.config',
+  'telescope.actions', 'telescope.actions.state' }
+local function with_telescope(choose, body)
+  local entries, enter = {}, nil
+  local picked
+  local actions = {
+    select_default = { replace = function(_, fn) enter = fn end },
+    close = function() end,
+  }
+  local stubs = {
+    telescope = {},
+    ['telescope.pickers'] = { new = function(_, spec)
+      return { find = function()
+        for _, r in ipairs(spec.finder.results) do table.insert(entries, spec.finder.entry_maker(r)) end
+        spec.attach_mappings(1, function() end)
+        picked = choose(entries)
+        enter()
+      end }
+    end },
+    ['telescope.finders'] = { new_table = function(t) return t end },
+    ['telescope.config'] = { values = {
+      generic_sorter = function() return {} end,
+      grep_previewer = function() return {} end,
+    } },
+    ['telescope.actions'] = actions,
+    ['telescope.actions.state'] = { get_selected_entry = function() return picked end },
+  }
+  for _, m in ipairs(TELESCOPE_MODS) do package.loaded[m] = stubs[m] end
+  local ok, err = pcall(body, function() return entries end)
+  for _, m in ipairs(TELESCOPE_MODS) do package.loaded[m] = nil end
+  if not ok then error(err, 0) end
+end
+
+local function entry_on(lnum)
+  return function(entries)
+    for _, e in ipairs(entries) do if e.lnum == lnum then return e end end
+    error('no entry on line ' .. lnum)
+  end
+end
+
+assert.run_test('pick opens a shifted comment and leaves a non-review list alone', function()
+  local path = vim.fn.tempname() .. '-picked.txt'
+  vim.fn.writefile({ 'a', 'b', 'c', 'd', 'e' }, path)
+  local ok, err = pcall(function()
+    qf.clear_review()
+    vim.cmd('only')
+    local home = vim.api.nvim_get_current_buf()
+    vim.cmd('edit ' .. vim.fn.fnameescape(path))
+    local buf = vim.api.nvim_get_current_buf()
+    vim.fn.cursor(3, 1)
+    qf.add_comment('ISSUE')
+    vim.api.nvim_set_current_buf(home)
+    vim.cmd('bwipeout! ' .. buf)
+    vim.fn.writefile({ 'x', 'y', 'a', 'b', 'c', 'd', 'e' }, path)
+    vim.fn.setqflist({}, 'f')
+    vim.fn.setqflist({}, ' ', { title = 'other', items = {
+      { filename = path, lnum = 1, text = 'one' }, { filename = path, lnum = 2, text = 'two' } } })
+    vim.fn.setqflist({}, 'a', { idx = 2 })
+    local before = vim.fn.getqflist({ id = 0, idx = 0, items = 0, nr = '$' })
+    with_telescope(entry_on(5), function(entries)
+      qf.pick()
+      assert.length(entries(), 1, 'one entry')
+      assert.equals(entries()[1].display, '[ISSUE] Test comment', 'row text')
+    end)
+    vim.api.nvim_exec_autocmds('CursorMoved', {})
+    vim.wait(100, function() return #floats() > 0 end)
+    assert.equals(vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p'),
+      vim.fn.fnamemodify(path, ':p'), 'in the picked file')
+    assert.equals(vim.fn.line('.'), 5, 'on the shifted line')
+    assert.length(floats(), 1, 'preview open')
+    local after = vim.fn.getqflist({ id = 0, idx = 0, items = 0, nr = '$' })
+    assert.equals(after.id, before.id, 'same list current')
+    assert.equals(after.idx, 2, 'selection unchanged')
+    assert.equals(#after.items, 2, 'entries unchanged')
+    assert.equals(after.items[1].text, 'one', 'entries unchanged')
+    assert.equals(after.nr, before.nr, 'stack depth unchanged')
+  end)
+  pcall(reset_nav)
+  pcall(vim.cmd, 'bwipeout! ' .. vim.fn.fnameescape(path))
+  os.remove(path)
+  qf.clear_review()
+  if not ok then error(err, 0) end
+end)
+
+-- With the review list current, reading the file of its selected entry is
+-- not taken for a jump to that entry: the picked comment, now on the
+-- entry's old line, keeps the cursor
+assert.run_test('pick into the selected entry\'s file keeps the picked comment', function()
+  local path = vim.fn.tempname() .. '-picked.txt'
+  local body = {}
+  for i = 1, 15 do body[i] = 'l' .. i end
+  vim.fn.writefile(body, path)
+  local ok, err = pcall(function()
+    qf.clear_review()
+    vim.cmd('only')
+    local home = vim.api.nvim_get_current_buf()
+    vim.cmd('edit ' .. vim.fn.fnameescape(path))
+    local buf = vim.api.nvim_get_current_buf()
+    vim.fn.cursor(7, 1)
+    qf.add_comment('NOTE')
+    vim.fn.cursor(10, 1)
+    qf.add_comment('ISSUE')
+    vim.api.nvim_set_current_buf(home)
+    vim.cmd('bwipeout! ' .. buf)
+    qf.show_list()
+    navigate('cc 2')
+    vim.api.nvim_set_current_buf(home)
+    vim.api.nvim_exec_autocmds('CursorMoved', {})
+    vim.cmd('bwipeout! ' .. vim.fn.bufnr(path))
+    qf.show_list()
+    local idx, item = selected()
+    assert.equals(idx, 2, 'entry 2 selected')
+    assert.equals(item.lnum, 10, 'on line 10')
+    table.insert(body, 1, 'z') table.insert(body, 1, 'y') table.insert(body, 1, 'x')
+    vim.fn.writefile(body, path)
+    with_telescope(entry_on(10), function() qf.pick() end)
+    vim.api.nvim_exec_autocmds('CursorMoved', {})
+    vim.wait(100, function() return #floats() > 0 end)
+    vim.wait(50, function() return false end)
+    assert.equals(vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p'),
+      vim.fn.fnamemodify(path, ':p'), 'in the picked file')
+    assert.equals(vim.fn.line('.'), 10, 'stays on the picked comment')
+    assert.equals(selected(), 2, 'selection unchanged')
+  end)
+  pcall(reset_nav)
+  pcall(vim.cmd, 'bwipeout! ' .. vim.fn.fnameescape(path))
+  os.remove(path)
+  qf.clear_review()
+  if not ok then error(err, 0) end
+end)
+
+assert.run_test('pick without Telescope warns once and leaves the quickfix stack alone', function()
+  qf.clear_review()
+  vim.fn.setqflist({}, 'f')
+  local saved_notify = vim.notify
+  local warnings = {}
+  vim.notify = function(msg, level) table.insert(warnings, { msg, level }) end
+  package.loaded.telescope = nil
+  package.preload.telescope = function() error('not installed') end
+  local ok, err = pcall(qf.pick)
+  package.preload.telescope = nil
+  vim.notify = saved_notify
+  assert.truthy(ok, 'no error: ' .. tostring(err))
+  assert.length(warnings, 1, 'one warning')
+  assert.equals(warnings[1][1], 'quickfix-review: Telescope is not installed', 'the warning')
+  assert.equals(warnings[1][2], vim.log.levels.WARN, 'at WARN')
+  assert.equals(vim.fn.getqflist({ nr = '$' }).nr, 0, 'stack still empty')
+end)
+
 qf.clear_review()
 test_helper.cleanup_test_environment()
 

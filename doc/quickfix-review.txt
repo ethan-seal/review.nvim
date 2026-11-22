@@ -815,6 +815,20 @@ require('quickfix-review').jump_comment({direction})
     ends, and show it. A comment past the end of its file lands on the last
     line.
 
+require('quickfix-review').pick()                         *quickfix-review.pick()*
+    List the review comments in a Telescope picker, each with its review
+    list row's text and a preview of its file. <CR> opens the comment
+    where it is now, as |quickfix-review.jump_comment()| would, in the real
+    file (also from a diff buffer). No quickfix list is created, switched
+    or reordered. Telescope's split and tab selections keep Telescope's own
+    behaviour. Without Telescope it warns
+    `quickfix-review: Telescope is not installed`. To map it: >
+
+    vim.keymap.set('n', '<leader>rb', function()
+      require('quickfix-review').pick()
+    end)
+<
+
 require('quickfix-review').goto_real_file()       *quickfix-review.goto_real_file()*
     Jump from a diff buffer to the actual file.
 

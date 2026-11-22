@@ -373,6 +373,14 @@ A pattern that doesn't accept those four values falls back to the default with a
 
 With a range (`:3,5ReviewAddNote`, or `:'<,'>` from visual mode) a comment covers those lines; without one, the current line. `setup()` makes a `:ReviewAdd<Type>` command for every configured comment type, custom ones included, CamelCased from the type name (`nit` gives `:ReviewAddNit`, `needs_work` gives `:ReviewAddNeedsWork`). Type names are lowercased at setup (with a warning), so `Bug` becomes `bug` and gets `:ReviewAddBug`. Only type names of lowercase letters, digits and `_` get one; any other name (such as `needs-work`) warns and is reachable through `:ReviewAdd {type}`. A type left out of the config (for example when `comment_types` replaces the defaults) loses its command.
 
+### Telescope picker
+
+`require('quickfix-review').pick()` lists the review comments in [Telescope](https://github.com/nvim-telescope/telescope.nvim), each with its review-list text and a file preview. `<CR>` opens the comment where it is now, as `]r` would, in the real file; no quickfix list is created, switched or reordered. Telescope's split and tab selections keep Telescope's own behaviour. Without Telescope it warns once.
+
+```lua
+vim.keymap.set('n', '<leader>rb', function() require('quickfix-review').pick() end)
+```
+
 ## Documentation
 
 See `:help quickfix-review` for full documentation.

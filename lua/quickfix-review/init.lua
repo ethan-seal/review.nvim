@@ -215,6 +215,62 @@ function M.open_list()
   vim.cmd('copen')
 end
 
+-- List the review comments in a Telescope picker. Enter opens the comment
+-- where it is now (as ]r would), never through a quickfix list, so no list
+-- is made, switched or reordered. Telescope's own split and tab selections
+-- keep Telescope's behaviour.
+function M.pick()
+  local ok = pcall(require, 'telescope')
+  if not ok then
+    vim.notify('quickfix-review: Telescope is not installed', vim.log.levels.WARN)
+    return
+  end
+  local pickers = require('telescope.pickers')
+  local finders = require('telescope.finders')
+  local conf = require('telescope.config').values
+  local actions = require('telescope.actions')
+  local action_state = require('telescope.actions.state')
+  local view = require('quickfix-review.store.view')
+
+  -- The store's own records: a copy with a stale anchor would make the
+  -- tracker forget the comment's live position
+  local results = {}
+  for _, c in ipairs(store.all()) do
+    table.insert(results, { c = c, text = (view.row_text(c, store.pos(c))), lnum = (store.range(c)) })
+  end
+  pickers.new({}, {
+    prompt_title = 'Review comments',
+    finder = finders.new_table({
+      results = results,
+      entry_maker = function(r)
+        return {
+          value = r.c,
+          display = r.text,
+          ordinal = r.text,
+          filename = r.c.filename,
+          lnum = r.lnum,
+        }
+      end,
+    }),
+    sorter = conf.generic_sorter({}),
+    previewer = conf.grep_previewer({}),
+    attach_mappings = function(prompt_bufnr)
+      actions.select_default:replace(function()
+        local entry = action_state.get_selected_entry()
+        actions.close(prompt_bufnr)
+        if not entry then return end
+        local c = entry.value
+        -- Only the real file c is on is opened in place; a diff buffer of
+        -- it or another file opens the real file
+        local here = not utils.is_special_buffer(0)
+          and utils.files_match(vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p'), c.filename)
+        navigate.open_comment(c, (store.range(c)), not here)
+      end)
+      return true
+    end,
+  }):find()
+end
+
 -- Comment counts for the review: { total = n, by_type = { { name, count }, ... } }
 -- by_type lists every configured type (lowercase name), in utils.get_comment_types() order
 function M.summary_data()
