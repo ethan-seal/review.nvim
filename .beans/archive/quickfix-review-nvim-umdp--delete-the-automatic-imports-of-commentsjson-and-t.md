@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-umdp
 title: Stop automatically importing legacy review files
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-20T05:19:58Z
-updated_at: 2026-11-21T14:35:34Z
+updated_at: 2026-11-22T14:24:41Z
 parent: quickfix-review-nvim-m7wa
 blocked_by:
     - quickfix-review-nvim-njq9
