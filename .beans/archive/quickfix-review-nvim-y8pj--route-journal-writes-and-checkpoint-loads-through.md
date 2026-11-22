@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-y8pj
 title: Route journal writes and lock files through the filesystem interface
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-19T21:09:00Z
-updated_at: 2026-11-22T01:32:06Z
+updated_at: 2026-11-22T16:30:58Z
 parent: quickfix-review-nvim-lmmg
 blocked_by:
     - quickfix-review-nvim-xqhy
