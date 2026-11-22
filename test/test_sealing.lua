@@ -930,6 +930,34 @@ assert.run_test('leftover checkpoint files are never touched: adds past 500 even
   assert.equals(listing(), before, 'the leftover files keep their names, sizes and mtimes')
 end)
 
+assert.run_test('leftover checkpoint from a capped version: the oldest of 1500 deletions is restored from the journal', function()
+  reset()
+  local store = require('quickfix-review.store')
+  for i = 1, 1500 do
+    assert.truthy(store.add({ filename = abs, lnum = 1 + i % 5, kind = 'note', body = 'd' .. i }), 'added ' .. i)
+  end
+  local ids = {}
+  for i, c in ipairs(store.all()) do ids[i] = c.id end
+  assert.length(ids, 1500, 'every comment added')
+  for _, id in ipairs(ids) do assert.truthy(store.remove(id), 'deleted ' .. id) end
+  -- Its state holds an empty trash, as a capped version's left nothing old
+  local planted = test_helper.plant_checkpoints(checkpoints, events)
+  local function bytes(path)
+    local fh = io.open(path, 'rb')
+    if not fh then error('cannot open ' .. path) end
+    local data = fh:read('*a')
+    fh:close()
+    return data
+  end
+  local before = bytes(planted.valid)
+  _, store = restart({})
+  assert.length(store.trash_list(), 1500, 'every deletion in the trash')
+  local res = store.restore({ ids[1] })
+  assert.equals(res.restored, 1, 'the oldest restored')
+  assert.truthy(store.get(ids[1]), 'the oldest is live')
+  assert.equals(bytes(planted.valid), before, 'the leftover checkpoint is untouched')
+end)
+
 test_helper.remove_storage()
 qf = restart({})
 test_helper.cleanup_test_environment()

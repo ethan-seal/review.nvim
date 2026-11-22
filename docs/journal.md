@@ -145,17 +145,11 @@ Segment names are zero-padded, so sorting by name sorts by position.
 
 ## State
 
-- **Bounded trash.** `trash` and `removed` keep only the newest
-  `reduce.TRASH_KEEP` (1000) removals, plus every removal of the newest
-  removing event, so undo of the last delete or clear stays whole. The
-  reducer prunes the oldest after each delete and clear, so the state is
-  bounded by the live comments plus that tail rather than by every deletion
-  ever made. `TRASH_KEEP` is a module constant, never a user option: every
-  replay must agree for every config. Raw events stay forever; only the
-  reduced state is bounded. An id pruned from the trash is no longer known
-  to the reducer, so an `add` of it is applied rather than
-  ignored as a duplicate, and `:ReviewTrash` / `:ReviewRestore {id}` cannot
-  reach it.
+- **Unbounded trash.** `trash` and `removed` keep every removal ever made,
+  so `:ReviewTrash` lists and `:ReviewRestore {id}` restores every deleted
+  or cleared comment, and an `add` of any removed id is ignored as a
+  duplicate. The reduced state grows with every deletion (about 11 MB for
+  10k removals).
 - **Load.** Replay every segment from segment 1 to the end.
 - **No checkpoints.** Earlier versions wrote checkpoints (the replayed
   state at a journal position, in `checkpoints/`) to shorten loads. Their

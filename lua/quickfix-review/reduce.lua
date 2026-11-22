@@ -7,11 +7,8 @@
 -- the order they were added; `trash` holds the deleted comments, so they can
 -- be restored. `removed` lists the trashed ids in the (file) order they were
 -- removed, with the removing event's op ('delete' or 'clear'), eid and ts:
--- the comments of one clear share its eid. Both are bounded: after each
--- delete or clear only the newest M.TRASH_KEEP removals are kept,
--- plus every removal of the newest removing event (a clear is never cut in
--- half); older ones are dropped from both (see prune). The events stay in
--- the journal. `rebases` lists the old project
+-- the comments of one clear share its eid. Both keep every removal ever
+-- made: nothing is dropped from them. `rebases` lists the old project
 -- roots of the review (rebase events, written by store/adopt.lua), in the
 -- order they were logged: an absolute filename under one of them is shown
 -- under the current root (record.resolve_filename). Records are comment records in
@@ -24,7 +21,6 @@
 -- Rules:
 -- - add of an id that is live or still in the trash is ignored, so
 --   appending the same event twice changes nothing.
---   An id pruned from the trash is no longer known: an add of it is applied.
 -- - import events (the one-time import of legacy review files) are
 --   historical: they have no handler, so replay skips them as 'unknown op'
 --   and their comments never load. They stay in the journal for
@@ -41,10 +37,6 @@
 -- - rebase adds its from_root to `rebases`; one already there is ignored
 --   silently (never 'duplicate': it is not a comment).
 local M = {}
-
--- How many removals `trash`/`removed` keep (see prune). A module constant,
--- never a user option: every replay must agree for every config.
-M.TRASH_KEEP = 1000
 
 function M.new()
   return { comments = {}, trash = {}, removed = {}, rebases = {}, index = { by_id = {} } }
@@ -125,29 +117,6 @@ local function trash(state, id, ev)
   return nil
 end
 
--- Drop the oldest removals from state.removed, and their records from
--- state.trash, until at most M.TRASH_KEEP are left. The removals of the
--- newest removing event (those sharing the last entry's non-nil eid, which
--- are contiguous at the end) are never dropped, so undo of the last delete
--- or clear stays complete. Call once per event, never per comment of a clear.
-local function prune(state)
-  local removed = state.removed
-  local n = #removed
-  local drop = n - M.TRASH_KEEP
-  if drop <= 0 then return end
-  local eid = removed[n].eid
-  if eid ~= nil then
-    local first = n
-    while first > 1 and removed[first - 1].eid == eid do first = first - 1 end
-    drop = math.min(drop, first - 1)
-  end
-  if drop <= 0 then return end
-  for i = 1, drop do state.trash[removed[i].id] = nil end
-  local kept = {}
-  for i = drop + 1, n do kept[i - drop] = removed[i] end
-  state.removed = kept
-end
-
 local handlers = {}
 
 function handlers.header() return nil end
@@ -206,9 +175,7 @@ end
 
 function handlers.delete(state, ev)
   if type(ev.id) ~= 'string' then return 'invalid' end
-  local why = trash(state, ev.id, ev)
-  if not why then prune(state) end
-  return why
+  return trash(state, ev.id, ev)
 end
 
 -- Only the comments the clear lists are trashed, so a comment added by
@@ -218,7 +185,6 @@ function handlers.clear(state, ev)
   for _, record in ipairs(ev.comments) do
     if valid(record) then trash(state, record.id, ev) end
   end
-  prune(state)
   return nil
 end
 

@@ -606,11 +606,8 @@ press `dd` to delete the comment under cursor.
                         "Review trash" (the review's list is left alone).
                         Each row shows when and how (delete or clear) the
                         comment was removed, its kind, the first line of
-                        its body and its id. The trash keeps the 1000 most
-                        recent removals (plus every comment of the last
-                        delete or clear). Older deleted comments stay in
-                        the log and in |:ReviewHistory|, but can no longer
-                        be listed, completed or restored by id.
+                        its body and its id. Every deleted or cleared
+                        comment stays in the trash.
 
                                                           *:ReviewRestore*
 :ReviewRestore [id]     Restore the deleted comment {id}, with the same id
