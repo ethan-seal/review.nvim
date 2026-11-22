@@ -28,12 +28,13 @@ end
 
 -- Per store (store/state.lua): nonce, per-process, so two Neovims never
 -- mint the same eid; counter, the events made
-local st = require('quickfix-review.store.state').slot('log', function()
-  return { nonce = hex(assert(uv.random(4))), counter = 0 }
+local state = require('quickfix-review.store.state')
+local st = state.slot('log', function()
+  return { nonce = hex(state.random(4)), counter = 0 }
 end)
 
 local function now_ms()
-  local sec, usec = uv.gettimeofday()
+  local sec, usec = state.gettimeofday()
   return sec * 1000 + math.floor(usec / 1000)
 end
 
@@ -50,7 +51,7 @@ end
 
 -- A new journal's id
 function M.new_journal_id()
-  return hex(assert(uv.random(8)))
+  return hex(state.random(8))
 end
 
 -- The header of segment `seg` of the journal `journal_id`

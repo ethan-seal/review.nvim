@@ -9,6 +9,7 @@
 local M = {}
 
 local uv = vim.uv or vim.loop
+local state = require('quickfix-review.store.state')
 
 -- The file name of segment `n`: zero-padded, so names sort by position
 function M.name(n) return string.format('%06d.jsonl', n) end
@@ -62,8 +63,8 @@ end
 -- The temp name for a write to `path`: `<path>.tmp.<pid>`, or, with
 -- `tmp_dir` (an in-repo review's local/tmp), `<tmp_dir>/<name>.tmp.<pid>`
 local function tmp_for(path, tmp_dir)
-  if not tmp_dir then return path .. '.tmp.' .. uv.os_getpid() end
-  return tmp_dir .. '/' .. vim.fn.fnamemodify(path, ':t') .. '.tmp.' .. uv.os_getpid()
+  if not tmp_dir then return path .. '.tmp.' .. state.pid() end
+  return tmp_dir .. '/' .. vim.fn.fnamemodify(path, ':t') .. '.tmp.' .. state.pid()
 end
 M.tmp_for = tmp_for
 
@@ -84,8 +85,8 @@ function M.create(dir, n, events, mode, tmp_dir)
     local ok = pcall(vim.fn.mkdir, dir, 'p')
     if not ok or vim.fn.isdirectory(dir) == 0 then return nil, 'Could not create ' .. dir end
   end
-  local tmp = tmp_dir and (tmp_dir .. '/' .. vim.fn.fnamemodify(dir, ':t') .. '.tmp.' .. uv.os_getpid())
-    or (dir .. '.tmp.' .. uv.os_getpid())
+  local tmp = tmp_dir and (tmp_dir .. '/' .. vim.fn.fnamemodify(dir, ':t') .. '.tmp.' .. state.pid())
+    or (dir .. '.tmp.' .. state.pid())
   local res, err = M.create_file(M.path(dir, n), table.concat(parts), mode, tmp)
   if res == 'created' then
     M.fsync_dir(vim.fn.fnamemodify(dir, ':h'))
@@ -100,7 +101,7 @@ end
 -- file), and `path`'s dir fsync'ed.
 -- Returns: 'created', 'exists' (nothing written), or nil and an error
 function M.create_file(path, str, mode, tmp)
-  tmp = tmp or (path .. '.tmp.' .. uv.os_getpid())
+  tmp = tmp or (path .. '.tmp.' .. state.pid())
   os.remove(tmp)
   local ok, err = write_new(tmp, str, mode)
   if not ok then return nil, 'Could not write ' .. tmp .. ': ' .. tostring(err) end

@@ -25,6 +25,7 @@ local record = require('quickfix-review.store.record')
 local reduce = require('quickfix-review.reduce')
 local snapshots = require('quickfix-review.snapshots')
 local storage = require('quickfix-review.storage')
+local state = require('quickfix-review.store.state')
 local sync = require('quickfix-review.store.sync')
 local utils = require('quickfix-review.utils')
 local view = require('quickfix-review.store.view')
@@ -85,29 +86,29 @@ end
 
 -- The review's journal: its directory of event segments, the source of truth
 function M.events_dir()
-  return location.resolve().events
+  return state.review().events
 end
 
 -- The directory of the review's file snapshots (see snapshots.lua):
 -- `snapshots/` in the storage dir, or `<storage_file>.snapshots`
 function M.snapshots_dir()
-  return location.resolve().snapshots
+  return state.review().snapshots
 end
 
 -- The project's storage directory (for an explicit storage_file, its directory)
 function M.dir()
-  return location.resolve().dir
+  return state.review().dir
 end
 
 -- The project root the storage dir belongs to, or nil for an explicit storage_file
 function M.root()
-  return location.resolve().root
+  return state.review().root
 end
 
 -- Delete the temp files crashed writers left in the review's dirs (see
 -- maintenance.sweep_tmp)
 function M.sweep_tmp()
-  maintenance.sweep_tmp(location.resolve())
+  maintenance.sweep_tmp(state.review())
 end
 
 -- Sweep the review's temp files once this session, 5s after startup (not in
@@ -177,7 +178,7 @@ function M.add(item)
     if not c then return {}, false end
     -- Written root-relative in a per-project dir (see record.relativize);
     -- resolve() returns the location the change pinned
-    local stored = record.relativize(storage.serialise(c), location.resolve())
+    local stored = record.relativize(storage.serialise(c), state.review())
     return { log.event('add', { comment = stored }) }, true
   end)
   if res == true then return true end
@@ -194,7 +195,7 @@ end
 -- Treat as read-only.
 function M.trash()
   sync.sync()
-  local root = location.resolve().root
+  local root = state.review().root
   local out = {}
   for id, r in pairs(journal.trash()) do
     out[id] = view.view_of(r, root, journal.rebases()) or r
@@ -206,7 +207,7 @@ end
 -- 'clear'), ts (unix ms, or nil), comment (its view, or the raw record) }
 function M.trash_list()
   sync.sync()
-  local root = location.resolve().root
+  local root = state.review().root
   local removed = journal.removed()
   local out = {}
   for i = #removed, 1, -1 do
@@ -311,7 +312,7 @@ function M.edit(id, body, kind)
   local unknown_kind = false
   local res, _, err = mutate(function()
     local r = journal.get(id)
-    local c = r and view.view_of(r, location.resolve().root, journal.rebases())
+    local c = r and view.view_of(r, state.review().root, journal.rebases())
     if not c then return {}, 'missing' end
     local set, prev = {}, {}
     if c.body ~= body then set.body, prev.body = body, c.body end
@@ -341,7 +342,7 @@ local function append_turn(id, author, kind, text, guard)
   if not reduce.valid_turn({ eid = '', ts = 0, author = author, kind = kind, text = text }) then return nil end
   local res, _, err = mutate(function()
     local r = journal.get(id)
-    local c = r and view.view_of(r, location.resolve().root, journal.rebases())
+    local c = r and view.view_of(r, state.review().root, journal.rebases())
     if not c then return {}, 'missing' end
     local stop = guard and guard(c)
     if stop then return {}, stop end
@@ -409,7 +410,7 @@ end
 -- or failed, and then 'partial' when some of the deletes may have landed
 function M.remove_if(pred)
   return mutate(function()
-    local root = location.resolve().root
+    local root = state.review().root
     local events = {}
     for _, r in ipairs(journal.comments()) do
       local c = view.view_of(r, root, journal.rebases())

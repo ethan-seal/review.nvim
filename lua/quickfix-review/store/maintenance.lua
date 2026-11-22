@@ -5,8 +5,8 @@
 -- That only follows a failure, and costs one file's size.
 local M = {}
 
-local location = require('quickfix-review.store.location')
 local log = require('quickfix-review.log')
+local state = require('quickfix-review.store.state')
 
 local uv = vim.uv or vim.loop
 
@@ -22,7 +22,7 @@ local uv = vim.uv or vim.loop
 local TMP_MAX_AGE = 3600
 
 function M.sweep_tmp(loc)
-  local now = os.time()
+  local now = state.time()
   -- `dirs`: pid_of may also match staging dirs, removed whole
   local function sweep(dir, pid_of, dirs)
     local handle = uv.fs_scandir(dir)
@@ -62,7 +62,7 @@ function M.schedule_startup_sweep()
   if vim.g._quickfix_review_startup_sweep or vim.g._quickfix_review_no_startup_sweep then return end
   vim.g._quickfix_review_startup_sweep = true
   vim.defer_fn(function()
-    local ok, err = pcall(M.sweep_tmp, location.resolve())
+    local ok, err = pcall(M.sweep_tmp, state.review())
     if not ok then vim.notify('quickfix-review: temp file sweep failed: ' .. tostring(err), vim.log.levels.DEBUG) end
   end, 5000)
 end

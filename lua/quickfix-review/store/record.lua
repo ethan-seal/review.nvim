@@ -7,13 +7,14 @@ local M = {}
 local notify = require('quickfix-review.notify')
 local reduce = require('quickfix-review.reduce')
 local storage = require('quickfix-review.storage')
+local state = require('quickfix-review.store.state')
 local track = require('quickfix-review.track')
 
--- A stable identity for a comment: 16 hex chars from the OS RNG. Not
--- math.random, which LuaJIT leaves unseeded, so every Neovim would produce
--- the same sequence.
+-- A stable identity for a comment: 16 hex chars from the store's entropy
+-- (the OS RNG). Not math.random, which LuaJIT leaves unseeded, so every
+-- Neovim would produce the same sequence.
 function M.new_id()
-  local bytes = assert((vim.uv or vim.loop).random(8))
+  local bytes = state.random(8)
   return (bytes:gsub('.', function(b) return string.format('%02x', b:byte()) end))
 end
 
@@ -238,7 +239,7 @@ function M.normalize(item, root, rebases)
     end_lnum = end_lnum,
     context = context,
     anchor = M.parse_anchor(item.anchor),
-    created_at = finite(item.created_at) or os.time(),
+    created_at = finite(item.created_at) or state.time(),
     extra = next(extra) ~= nil and extra or nil,
   }
 end

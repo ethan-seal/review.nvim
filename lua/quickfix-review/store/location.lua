@@ -8,8 +8,6 @@ local segment = require('quickfix-review.store.segment')
 local state = require('quickfix-review.store.state')
 local utils = require('quickfix-review.utils')
 
-local uv = vim.uv or vim.loop
-
 -- Where the review lives. Per project, in the project's storage dir: the
 -- journal's event segments in
 -- `events/`, the flock'ed `journal.lock`
@@ -55,7 +53,7 @@ function M._set_retry_ns(ns)
   RETRY_NS = ns
   utils._set_retry_ns(ns)
   local resolved = st().resolved
-  if resolved.retry_at then resolved.retry_at = math.min(resolved.retry_at, uv.hrtime() + ns) end
+  if resolved.retry_at then resolved.retry_at = math.min(resolved.retry_at, state.hrtime() + ns) end
 end
 
 -- The project root of `cwd`: its git toplevel, else the cwd itself
@@ -122,7 +120,7 @@ end
 -- byte-identical, whatever it holds), its temp file in `tmp_dir`
 -- Returns: ok, err
 local function seed(path, str, tmp_dir)
-  local tmp = tmp_dir .. '/' .. vim.fn.fnamemodify(path, ':t') .. '.tmp.' .. uv.os_getpid()
+  local tmp = tmp_dir .. '/' .. vim.fn.fnamemodify(path, ':t') .. '.tmp.' .. state.pid()
   local res, err = segment.create_file(path, str, 420, tmp)
   if res == 'created' or res == 'exists' then return true, nil end
   return false, err
@@ -184,7 +182,7 @@ function M.resolve()
   local opt = config.options.storage_dir
   local resolved = s.resolved
   if resolved.cwd == cwd and resolved.opt == opt
-      and (not resolved.retry_at or uv.hrtime() < resolved.retry_at) then
+      and (not resolved.retry_at or state.hrtime() < resolved.retry_at) then
     return resolved
   end
 
@@ -216,7 +214,7 @@ function M.resolve()
   s.resolved = resolved
   resolved.cwd, resolved.opt, resolved.root = cwd, opt, root
   resolved.shared, resolved.per_project = shared, per_project
-  resolved.retry_at = retry and uv.hrtime() + RETRY_NS or nil
+  resolved.retry_at = retry and state.hrtime() + RETRY_NS or nil
   return resolved
 end
 
@@ -226,7 +224,7 @@ end
 -- the previous pin is restored even if fn errors.
 -- Returns: what fn returns
 function M.with_location(fn, ...)
-  local loc = M.resolve()
+  local loc = state.review()
   local s = st()
   local prev = s.pinned
   s.pinned = loc

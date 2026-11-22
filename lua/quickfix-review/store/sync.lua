@@ -4,7 +4,6 @@
 local M = {}
 
 local journal = require('quickfix-review.store.journal')
-local location = require('quickfix-review.store.location')
 local migrate = require('quickfix-review.store.migrate')
 local state = require('quickfix-review.store.state')
 local view = require('quickfix-review.store.view')
@@ -29,8 +28,8 @@ local function recently_synced()
   local s = st()
   local last = s.last_debounced
   if not last or last.gen ~= s.generation then return false end
-  if vim.uv.hrtime() - last.ns >= DEBOUNCE_NS then return false end
-  return journal.key() == last.key and location.resolve().events == last.key
+  if state.hrtime() - last.ns >= DEBOUNCE_NS then return false end
+  return journal.key() == last.key and state.review().events == last.key
 end
 
 -- Bring the comments up to date with the journal (opening it first when it
@@ -42,7 +41,7 @@ function M.sync_data(opts)
   opts = opts or {}
   local s = st()
   s.generation = s.generation + 1
-  local loc = location.resolve()
+  local loc = state.review()
   local changed = false
   -- A review that can't be read after a switch (or once its journal is
   -- gone) shows nothing, rather than the previous review's comments
@@ -92,7 +91,7 @@ function M.sync(opts)
   local ok, err, changed = M.sync_data(opts)
   if changed then view.render((opts or {}).defer_view) end
   if debounce then
-    st().last_debounced = { ns = vim.uv.hrtime(), gen = st().generation, key = journal.key() }
+    st().last_debounced = { ns = state.hrtime(), gen = st().generation, key = journal.key() }
   end
   return ok, err
 end

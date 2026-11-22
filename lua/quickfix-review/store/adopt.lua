@@ -27,6 +27,7 @@ local log = require('quickfix-review.log')
 local location = require('quickfix-review.store.location')
 local lock = require('quickfix-review.store.lock')
 local segment = require('quickfix-review.store.segment')
+local state = require('quickfix-review.store.state')
 
 local uv = vim.uv or vim.loop
 
@@ -179,7 +180,7 @@ end
 -- Returns: true and the number of segments copied, or false and a reason
 function M.adopt(old_dir)
   if type(old_dir) ~= 'string' or old_dir == '' then return false, 'no directory given' end
-  local loc = location.resolve()
+  local loc = state.review()
   if not loc.per_project then
     return false, 'adopting needs the default per-project storage dir (storage_file or storage_dir is set)'
   end
@@ -212,7 +213,7 @@ function M.adopt(old_dir)
       local tmp_dir, terr = location.ensure_tmp(loc)
       if terr then return false, terr end
       local staging_dir = tmp_dir or loc.dir
-      local staging = staging_dir .. '/events.adopt-' .. uv.os_getpid()
+      local staging = staging_dir .. '/events.adopt-' .. state.pid()
       vim.fn.delete(staging, 'rf')
       if not pcall(vim.fn.mkdir, staging, 'p') or vim.fn.isdirectory(staging) == 0 then
         return false, 'Could not create ' .. staging
@@ -269,7 +270,7 @@ function M.adopt(old_dir)
       -- written to) is replaced
       local aside
       if replace then
-        aside = staging_dir .. '/events.replaced-' .. uv.os_getpid()
+        aside = staging_dir .. '/events.replaced-' .. state.pid()
         vim.fn.delete(aside, 'rf')
         local moved, merr = uv.fs_rename(loc.events, aside)
         if not moved then

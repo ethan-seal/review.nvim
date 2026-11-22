@@ -82,8 +82,9 @@ function M.locked(loc, fn)
   if not mk_ok then return false, 'Could not create ' .. vim.fn.fnamemodify(loc.flock, ':h') .. ': ' .. mk_err end
   local seeded, serr = location.seed_markers(loc)
   if not seeded then return false, tostring(serr) end
-  -- Through the module table, so tests can wrap lock.with_lock
-  local ok, got, a, b = pcall(lock.with_lock, loc, fn)
+  -- Through the module table, so tests can wrap lock.with_lock; taken by
+  -- the store working now
+  local ok, got, a, b = pcall(lock.with_lock, loc, fn, state.current())
   if not ok then error(got, 0) end
   return got, a, b
 end

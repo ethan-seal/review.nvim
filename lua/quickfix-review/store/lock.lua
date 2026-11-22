@@ -10,7 +10,6 @@ local uv = vim.uv or vim.loop
 
 local M = {}
 
-local log = require('quickfix-review.log')
 local state = require('quickfix-review.store.state')
 
 local WAIT_MS = 1000
@@ -24,8 +23,8 @@ local WAIT_MS = 1000
 --   tried again on the next.
 local st = state.slot('lock', function() return { held = {}, flock_unsupported = {} } end)
 
--- Whether this process holds the lock at `path`
-function M.held(path) return st().held[path] ~= nil end
+-- Whether `store` (default: the default store) holds the lock at `path`
+function M.held(path, store) return st(store or state.default()).held[path] ~= nil end
 
 local function timed_out(path) return false, 'Timed out waiting for the lock ' .. path end
 
@@ -52,15 +51,16 @@ local function errno_text(e)
   return 'errno ' .. tostring(e)
 end
 
--- Run fn with `path` flock'ed, for the store whose lock state is `S`. The
--- file is opened for appending (never
+-- Run fn with `path` flock'ed by `store`, through a file description of its
+-- own. The file is opened for appending (never
 -- truncated nor written: its content is irrelevant) and kept open for as
 -- long as the lock is held; closing it releases the lock. Only contention
 -- is retried: any other failure returns nil, 'unsupported' and its errno.
-local function with_flock(S, path, fn)
+local function with_flock(store, path, fn)
+  local svc, S = store.services, st(store)
   local fd, err = uv.fs_open(path, 'a', 420) -- 0644
   if not fd then return false, 'Could not lock ' .. path .. ': ' .. tostring(err) end
-  local deadline = uv.hrtime() + WAIT_MS * 1e6
+  local deadline = svc.hrtime() + WAIT_MS * 1e6
   while ffi.C.flock(fd, LOCK_EX_NB) ~= 0 do
     -- Read before any other call can overwrite it
     local e = ffi.errno()
@@ -68,11 +68,11 @@ local function with_flock(S, path, fn)
       uv.fs_close(fd)
       return nil, 'unsupported', e
     end
-    if uv.hrtime() > deadline then
+    if svc.hrtime() > deadline then
       uv.fs_close(fd)
       return timed_out(path)
     end
-    uv.sleep(10)
+    svc.wait(10)
   end
   S.held[path] = fd
   local results = { pcall(fn) }
@@ -110,13 +110,14 @@ end
 -- crash or an earlier process with a reused pid.
 -- Returns: stale (boolean), and the pid it was judged by (nil when there
 -- was none, and it was judged by age)
-local function stale(lockdir)
+local function stale(store, lockdir)
+  local svc = store.services
   local stat = uv.fs_stat(lockdir)
   if not stat then return false end
   local pid = read_pid(lockdir)
-  if not pid then return os.time() - stat.mtime.sec > STALE_SECONDS, nil end
-  if pid == uv.os_getpid() then return true, pid end
-  return not log.pid_alive(pid), pid
+  if not pid then return svc.time() - stat.mtime.sec > STALE_SECONDS, nil end
+  if pid == svc.pid() then return true, pid end
+  return not svc.pid_alive(pid), pid
 end
 
 local function unlock(lockdir)
@@ -124,12 +125,12 @@ local function unlock(lockdir)
   uv.fs_rmdir(lockdir)
 end
 
--- Release a lock this process took: only while it still names this process.
+-- Release a lock `store` took: only while it still names its pid.
 -- One broken as stale meanwhile (see break_lock) may be another holder's
 -- now, which is left alone. The check and the removal are not atomic, which
 -- narrows, but does not close, that window.
-local function release(lockdir)
-  if read_pid(lockdir) == uv.os_getpid() then unlock(lockdir) end
+local function release(store, lockdir)
+  if read_pid(lockdir) == store.services.pid() then unlock(lockdir) end
 end
 
 -- Break a stale lock: rename it aside, then remove it. Of two processes
@@ -138,23 +139,24 @@ end
 -- lock is left alone if its pid has changed since (it was broken and taken
 -- again meanwhile), which narrows, but does not close, the window in which
 -- a fresh lock could be broken; take() recovers from that ('lost').
-local function break_lock(lockdir, judged)
+local function break_lock(store, lockdir, judged)
   if read_pid(lockdir) ~= judged then return end
-  local aside = string.format('%s.stale-%d-%s', lockdir, uv.os_getpid(), hex(assert(uv.random(4))))
+  local svc = store.services
+  local aside = string.format('%s.stale-%d-%s', lockdir, svc.pid(), hex(svc.random(4)))
   if uv.fs_rename(lockdir, aside) then unlock(aside) end
 end
 
--- Take `lockdir`: mkdir it and write this process's pid inside, then read
+-- Take `lockdir`: mkdir it and write `store`'s pid inside, then read
 -- the pid back, in case a breaker moved the dir away meanwhile.
 -- Returns: 'ok', 'busy' (it exists), 'lost' (someone else's now), or nil
 -- and an error
-local function take(lockdir)
+local function take(store, lockdir)
   local ok, err, name = uv.fs_mkdir(lockdir, 448) -- 0700
   if not ok then
     if name == 'EEXIST' then return 'busy' end
     return nil, 'Could not lock ' .. lockdir .. ': ' .. tostring(err)
   end
-  local me = uv.os_getpid()
+  local me = store.services.pid()
   local fh = io.open(lockdir .. '/pid', 'w')
   local wrote = fh and fh:write(tostring(me), '\n')
   if fh then fh:close() end
@@ -170,32 +172,33 @@ local function take(lockdir)
   return read_pid(lockdir) == me and 'ok' or 'lost'
 end
 
--- Run fn with `lockdir` held: mkdir'ed, with this process's pid inside. A
+-- Run fn with `lockdir` held by `store`: mkdir'ed, with its pid inside. A
 -- stale lock (see stale) is broken; one whose holder is alive, however old,
 -- is waited on for up to a second.
-local function with_mkdir(S, lockdir, fn)
-  local deadline = uv.hrtime() + WAIT_MS * 1e6
+local function with_mkdir(store, lockdir, fn)
+  local svc, S = store.services, st(store)
+  local deadline = svc.hrtime() + WAIT_MS * 1e6
   while true do
-    local got, err = take(lockdir)
+    local got, err = take(store, lockdir)
     if got == 'ok' then break end
     if not got then return false, err end
     local is_stale, judged = false, nil
-    if got == 'busy' then is_stale, judged = stale(lockdir) end
+    if got == 'busy' then is_stale, judged = stale(store, lockdir) end
     if is_stale then
-      break_lock(lockdir, judged)
+      break_lock(store, lockdir, judged)
       -- A lock that can't be broken (its rename keeps failing) is not
       -- retried forever
-      if uv.hrtime() > deadline then return timed_out(lockdir) end
-    elseif uv.hrtime() > deadline then
+      if svc.hrtime() > deadline then return timed_out(lockdir) end
+    elseif svc.hrtime() > deadline then
       return timed_out(lockdir)
     else
-      uv.sleep(5)
+      svc.wait(5)
     end
   end
   S.held[lockdir] = true
   local results = { pcall(fn) }
   S.held[lockdir] = nil
-  release(lockdir)
+  release(store, lockdir)
   if not results[1] then error(results[2], 0) end
   return true, unpack(results, 2, table.maxn(results))
 end
@@ -212,17 +215,20 @@ M.backend = (has_ffi and vim.fn.has('win32') == 0) and 'flock' or 'mkdir'
 -- anything but contention, the mkdir lock alone is taken instead, with one
 -- warning: from then on, except after ENOLCK, where flock is tried again on
 -- the next call.
+-- `store` (default: the default store) is the one taking it: its own held
+-- locks, pid, clock and wait.
 -- Returns: true and fn's results, or false and an error (fn not run)
-function M.with_lock(loc, fn)
-  -- Either lock held means this process holds the review: after a fallback
+function M.with_lock(loc, fn, store)
+  store = store or state.default()
+  -- Either lock held means this store holds the review: after a fallback
   -- (ENOLCK) the flock would be tried again, and the mkdir lock under it
   -- would judge its own pid stale and break the outer lock
-  local S = st()
+  local S = st(store)
   local held, flock_unsupported = S.held, S.flock_unsupported
   if held[loc.lock] or held[loc.flock] then return true, fn() end
-  if M.backend ~= 'flock' or flock_unsupported[loc.flock] then return with_mkdir(S, loc.lock, fn) end
-  local r = vim.F.pack_len(with_flock(S, loc.flock, function()
-    return vim.F.pack_len(with_mkdir(S, loc.lock, fn))
+  if M.backend ~= 'flock' or flock_unsupported[loc.flock] then return with_mkdir(store, loc.lock, fn) end
+  local r = vim.F.pack_len(with_flock(store, loc.flock, function()
+    return vim.F.pack_len(with_mkdir(store, loc.lock, fn))
   end))
   if r[1] == true then return unpack(r[2], 1, r[2].n) end
   if r[1] == nil and r[2] == 'unsupported' then
@@ -232,7 +238,7 @@ function M.with_lock(loc, fn)
       'flock on ' .. loc.flock .. ' failed (' .. errno_text(r[3]) .. '); using the mkdir lock ' .. tostring(loc.lock) .. ' instead',
       vim.log.levels.WARN
     )
-    return with_mkdir(S, loc.lock, fn)
+    return with_mkdir(store, loc.lock, fn)
   end
   return unpack(r, 1, r.n)
 end
