@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-grjr
 title: Open review trash in Telescope
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-21T14:32:26Z
-updated_at: 2026-11-21T15:01:38Z
+updated_at: 2026-11-22T19:18:36Z
 parent: quickfix-review-nvim-4p88
 blocked_by:
     - quickfix-review-nvim-kkg3
