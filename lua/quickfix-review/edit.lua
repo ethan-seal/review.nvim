@@ -260,6 +260,28 @@ local function wrap_line(line, width)
   return out
 end
 
+-- The note shown above an outdated comment's thread
+M.OUTDATED_NOTE = 'outdated — code changed since comment'
+
+-- Comment `c`'s thread as display lines at most `width` cells wide (a longer
+-- word is cut): its headline, then each turn after a blank line. Bodies and
+-- responses may contain newlines (Lua API, external tools, imports); buffer
+-- lines cannot, so each is split before wrapping.
+function M.thread_lines(c, width)
+  local out = {}
+  local function add(text)
+    for _, part in ipairs(vim.split(text, '\n', { plain = true })) do
+      vim.list_extend(out, wrap_line(part, width))
+    end
+  end
+  add(store.headline(c))
+  for _, t in ipairs(store.turns(c)) do
+    table.insert(out, '')
+    add(store.turn_line(t))
+  end
+  return out
+end
+
 -- Every comment whose range (as shown in the current buffer) covers the
 -- cursor line, sorted by start line
 local function comments_on_line()
@@ -317,32 +339,14 @@ function M.view_comment()
   -- left out, as it is from the sign
   local special = utils.is_special_buffer(vim.api.nvim_get_current_buf())
 
-  -- Build lines for a floating window
-  local lines = {}
-  for i, c in ipairs(comments) do
-    if i > 1 then table.insert(lines, '') end
-    if not special and store.is_outdated(c) then
-      table.insert(lines, 'outdated — code changed since comment')
-    end
-    table.insert(lines, store.headline(c))
-    for _, t in ipairs(store.turns(c)) do
-      local line = store.turn_line(t)
-      if line then
-        table.insert(lines, '')
-        table.insert(lines, line)
-      end
-    end
-  end
-
   local width = math.min(80, vim.o.columns - 4)
-  -- Word-wrap lines to fit width
   local wrapped = {}
-  for _, line in ipairs(lines) do
-    -- Bodies and responses may contain newlines (Lua API, external tools,
-    -- imports); buffer lines cannot, so split before wrapping
-    for _, part in ipairs(vim.split(line, '\n', { plain = true })) do
-      vim.list_extend(wrapped, wrap_line(part, width))
+  for i, c in ipairs(comments) do
+    if i > 1 then table.insert(wrapped, '') end
+    if not special and store.is_outdated(c) then
+      vim.list_extend(wrapped, wrap_line(M.OUTDATED_NOTE, width))
     end
+    vim.list_extend(wrapped, M.thread_lines(c, width))
   end
 
   -- One float at a time: replace any float still open

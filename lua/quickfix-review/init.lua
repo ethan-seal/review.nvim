@@ -192,9 +192,11 @@ end
 -- List the review comments in a Telescope picker. Enter opens the comment
 -- where it is now (as ]r would), never through a quickfix list, so no list
 -- is made, switched or reordered. Telescope's own split and tab selections
--- keep Telescope's behaviour. In normal mode, dd and keymaps.delete_comment
--- delete the selected comment and keep the picker open; keymaps.edit closes
--- it and edits the selected comment.
+-- keep Telescope's behaviour. The preview shows the comment's thread and
+-- the code around it; keymaps.cycle_preview (both modes) switches it to
+-- the whole file, then the thread alone (see picker_preview). In normal
+-- mode, dd and keymaps.delete_comment delete the selected comment and keep
+-- the picker open; keymaps.edit closes it and edits the selected comment.
 function M.pick()
   local t = telescope()
   if not t then return end
@@ -210,7 +212,8 @@ function M.pick()
   local function finder()
     local results = {}
     for _, c in ipairs(store.all()) do
-      table.insert(results, { c = c, text = (view.row_text(c, store.pos(c))), lnum = (store.range(c)) })
+      local lnum, end_lnum = store.range(c)
+      table.insert(results, { c = c, text = (view.row_text(c, store.pos(c))), lnum = lnum, end_lnum = end_lnum })
     end
     return finders.new_table({
       results = results,
@@ -221,6 +224,7 @@ function M.pick()
           ordinal = r.text,
           filename = r.c.filename,
           lnum = r.lnum,
+          lnend = r.end_lnum,
         }
       end,
     })
@@ -252,7 +256,7 @@ function M.pick()
     prompt_title = 'Review comments',
     finder = finder(),
     sorter = conf.generic_sorter({}),
-    previewer = conf.grep_previewer({}),
+    previewer = require('quickfix-review.picker_preview').previewers(conf),
     attach_mappings = function(prompt_bufnr, map)
       actions.select_default:replace(function()
         local entry = action_state.get_selected_entry()
@@ -272,6 +276,9 @@ function M.pick()
       end
       if keymaps.edit then
         map('n', keymaps.edit, edit_selected)
+      end
+      if keymaps.cycle_preview then
+        map({ 'i', 'n' }, keymaps.cycle_preview, actions.cycle_previewers_next)
       end
       return true
     end,

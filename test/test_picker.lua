@@ -114,6 +114,51 @@ assert.run_test('a picker row shows only the first line of a multiline body and 
   qf.clear_review()
 end)
 
+assert.run_test('the preview shows the whole wrapped thread, then the numbered code around the comment', function()
+  qf.clear_review()
+  local path = vim.fn.tempname() .. '-preview.txt'
+  local file_lines = {}
+  for i = 1, 20 do file_lines[i] = 'line ' .. i end
+  vim.fn.writefile(file_lines, path)
+  local ok, err = pcall(function()
+    local store = require('quickfix-review.store')
+    local long = string.rep('word ', 20)
+    store.add({ filename = path, lnum = 8, end_lnum = 9, kind = 'issue', body = 'first\n' .. long,
+      response = 'r1\nr2' })
+    with_telescope(function(state)
+      qf.pick()
+      local both = state.picker:preview(1, 40)
+      assert.equals(both[1], vim.fn.fnamemodify(path, ':.') .. ':8-9', 'location header')
+      local sep
+      for i, l in ipairs(both) do
+        if not sep and l:find('─', 1, true) then sep = i end
+      end
+      assert.truthy(sep, 'separator: ' .. vim.inspect(both))
+      -- The location is a path, left whole; the thread follows it
+      local thread = vim.list_slice(both, 2, sep - 1)
+      for _, want in ipairs({ '[ISSUE:L8-9] first', 'Agent: r1', 'r2' }) do
+        assert.contains(thread, want, 'thread line ' .. want)
+      end
+      for _, l in ipairs(thread) do
+        assert.truthy(vim.fn.strdisplaywidth(l) <= 40, 'wrapped to the window: ' .. l)
+      end
+      assert.truthy(#vim.tbl_filter(function(l) return l:find('word') end, thread) > 1, 'long body wrapped')
+      local code = vim.list_slice(both, sep + 1)
+      local want = {}
+      for n = 3, 14 do table.insert(want, string.format('%2d  line %d', n, n)) end
+      assert.equals(table.concat(code, '\n'), table.concat(want, '\n'), 'five lines either side')
+
+      local thread_only = state.picker:preview(3, 40)
+      assert.contains(thread_only, 'r2', 'thread view has the reply')
+      assert.falsy(vim.iter(thread_only):find(function(l) return l:find('line 8', 1, true) end),
+        'thread view has no code: ' .. vim.inspect(thread_only))
+    end)
+  end)
+  os.remove(path)
+  qf.clear_review()
+  if not ok then error(err, 0) end
+end)
+
 assert.run_test('Enter opens a shifted comment with its preview and leaves the quickfix list alone', function()
   local path = vim.fn.tempname() .. '-picked.txt'
   vim.fn.writefile({ 'a', 'b', 'c', 'd', 'e' }, path)

@@ -118,6 +118,7 @@ options are optional; defaults are shown below.
         summary = '<leader>cS',
         load = '<leader>cr',
         open_list = '<leader>co',
+        cycle_preview = '<C-s>',  -- cycle the |:ReviewList| preview
         next_comment = ']r',
         prev_comment = '[r',
         goto_real_file = '<leader>cg',
@@ -713,7 +714,12 @@ Default keymaps (normal and visual mode where applicable):
 `keymaps.reanchor` (|:ReviewReanchor|) and `keymaps.fix` (|:ReviewFix|) are
 not mapped by default.
 
-Review picker keymaps (normal mode, in |:ReviewList|):
+Review picker keymaps (in |:ReviewList|):
+  `<C-s>`         Cycle the preview: comment and code, the whole file,
+                  the comment alone; the selection is kept (insert and
+                  normal mode; `keymaps.cycle_preview`, `false` leaves it
+                  unmapped)
+Normal mode only:
   `dd`            Delete the selected comment; the picker stays open on
                   the next row
   `<leader>cd`    The same (the global `keymaps.delete_comment`; `false`
@@ -825,8 +831,13 @@ require('quickfix-review').jump_comment({direction})
 
 require('quickfix-review').pick()                         *quickfix-review.pick()*
     List the review comments in a Telescope picker, each with its review
-    list row's text and a preview of its file (|:ReviewList| and
-    `<leader>co` open it). <CR> opens the comment
+    list row's text (|:ReviewList| and `<leader>co` open it). The preview
+    shows where the comment is, its whole thread wrapped to the preview
+    width and, under it, the code it covers with five lines either side,
+    numbered and syntax-highlighted. `keymaps.cycle_preview` (`<C-s>`, in
+    insert and normal mode) cycles the preview through comment and code,
+    the whole file at the comment's lines, and the comment alone, keeping
+    the selection. <CR> opens the comment
     where it is now, as |quickfix-review.jump_comment()| would, in the real
     file (also from a diff buffer). No quickfix list is created, switched
     or reordered. Telescope's split and tab selections keep Telescope's own

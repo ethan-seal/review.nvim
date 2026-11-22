@@ -148,6 +148,7 @@ require('quickfix-review').setup({
     summary = '<leader>cS',
     load = '<leader>cr',
     open_list = '<leader>co',
+    cycle_preview = '<C-s>',  -- In :ReviewList (insert and normal mode): cycle the preview
     next_comment = ']r',
     prev_comment = '[r',
     goto_real_file = '<leader>cg',
@@ -372,7 +373,7 @@ With a range (`:3,5ReviewAddNote`, or `:'<,'>` from visual mode) a comment cover
 
 ### Telescope picker
 
-`:ReviewList`, `<leader>co` and `require('quickfix-review').pick()` list the review comments in [Telescope](https://github.com/nvim-telescope/telescope.nvim), each with its review-list text and a file preview. `<CR>` opens the comment where it is now, as `]r` would, in the real file; no quickfix list is created, switched or reordered. Telescope's split and tab selections keep Telescope's own behaviour. In normal mode, `dd` and `keymaps.delete_comment` (`<leader>cd`) delete the selected comment and keep the picker open on the next row; `keymaps.edit` (`<leader>cm`) closes the picker and edits the selected comment. A comment another Neovim already removed reports `Comment no longer exists`. Without Telescope it warns once and opens nothing.
+`:ReviewList`, `<leader>co` and `require('quickfix-review').pick()` list the review comments in [Telescope](https://github.com/nvim-telescope/telescope.nvim), each with its review-list text. The preview shows where the comment is, its whole thread (body and every reply, wrapped to the preview width) and, under it, the code it covers with five lines either side, numbered and syntax-highlighted. `keymaps.cycle_preview` (`<C-s>`, in insert and normal mode) cycles the preview through three views: comment and code, the whole file at the comment's lines (Telescope's "Grep Preview"), and the comment alone. The selection and prompt stay as they are. `<CR>` opens the comment where it is now, as `]r` would, in the real file; no quickfix list is created, switched or reordered. Telescope's split and tab selections keep Telescope's own behaviour. In normal mode, `dd` and `keymaps.delete_comment` (`<leader>cd`) delete the selected comment and keep the picker open on the next row; `keymaps.edit` (`<leader>cm`) closes the picker and edits the selected comment. A comment another Neovim already removed reports `Comment no longer exists`. Without Telescope it warns once and opens nothing.
 
 ```lua
 vim.keymap.set('n', '<leader>rb', function() require('quickfix-review').pick() end)

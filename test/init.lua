@@ -238,6 +238,7 @@ function M.setup_test_environment()
       goto_real_file = false,
       view = false,
       edit = false,
+      cycle_preview = false,
     }
   })
 
@@ -247,11 +248,12 @@ end
 -- A stand-in for Telescope for the review picker. Its picker lists the
 -- finder's entries in finder order, filtered by the prompt (a plain
 -- substring of the ordinal), selects the first after each sort and then
--- runs the completion callbacks, as Telescope does. It records the
--- normal-mode maps attach_mappings makes. body(state) runs with it loaded;
--- state.picker is the last picker made and state.made counts them.
+-- runs the completion callbacks, as Telescope does. It records the maps
+-- attach_mappings makes, per mode, and builds buffer previewers as their
+-- spec. body(state) runs with it loaded; state.picker is the last picker
+-- made and state.made counts them.
 local TELESCOPE_MODS = { 'telescope', 'telescope.pickers', 'telescope.finders', 'telescope.config',
-  'telescope.actions', 'telescope.actions.state' }
+  'telescope.actions', 'telescope.actions.state', 'telescope.previewers' }
 function M.with_telescope(body)
   local state = { made = 0 }
   local Picker = {}
@@ -267,9 +269,11 @@ function M.with_telescope(body)
   end
   function Picker:find()
     self.bufnr = vim.api.nvim_create_buf(false, true)
-    self.spec.attach_mappings(self.bufnr, function(mode, lhs, fn)
-      assert(mode == 'n', 'normal-mode maps only')
-      self.maps[vim.api.nvim_replace_termcodes(lhs, true, true, true)] = fn
+    self.spec.attach_mappings(self.bufnr, function(modes, lhs, fn)
+      for _, mode in ipairs(type(modes) == 'table' and modes or { modes }) do
+        self.maps[mode] = self.maps[mode] or {}
+        self.maps[mode][vim.api.nvim_replace_termcodes(lhs, true, true, true)] = fn
+      end
     end)
     sort(self)
   end
@@ -300,11 +304,27 @@ function M.with_telescope(body)
   function Picker:ids() return vim.tbl_map(function(e) return e.value.id end, self.results) end
   function Picker:selected_id() local e = self:get_selection() return e and e.value.id end
   function Picker:is_open() return vim.api.nvim_buf_is_valid(self.bufnr) end
-  function Picker:has_map(lhs) return self.maps[vim.api.nvim_replace_termcodes(lhs, true, true, true)] ~= nil end
+  function Picker:has_map(lhs, mode)
+    return (self.maps[mode or 'n'] or {})[vim.api.nvim_replace_termcodes(lhs, true, true, true)] ~= nil
+  end
   function Picker:press(lhs)
-    local fn = self.maps[vim.api.nvim_replace_termcodes(lhs, true, true, true)]
+    local fn = (self.maps.n or {})[vim.api.nvim_replace_termcodes(lhs, true, true, true)]
     assert(fn, 'no picker map for ' .. lhs)
     fn(self.bufnr)
+  end
+  -- The lines buffer previewer `index` (of spec.previewer) shows for the
+  -- selected entry in a preview window `width` cells wide
+  function Picker:preview(index, width)
+    local bufnr = vim.api.nvim_create_buf(false, true)
+    local winid = vim.api.nvim_open_win(bufnr, false,
+      { relative = 'editor', row = 0, col = 0, width = width, height = 10 })
+    local ok, err = pcall(self.spec.previewer[index].define_preview,
+      { state = { bufnr = bufnr, winid = winid } }, self:get_selection())
+    local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+    vim.api.nvim_win_close(winid, true)
+    vim.api.nvim_buf_delete(bufnr, { force = true })
+    if not ok then error(err, 0) end
+    return lines
   end
 
   local stubs = {
@@ -323,13 +343,14 @@ function M.with_telescope(body)
     ['telescope.finders'] = { new_table = function(t) return t end },
     ['telescope.config'] = { values = {
       generic_sorter = function() return {} end,
-      grep_previewer = function() return {} end,
+      grep_previewer = function() return { grep = true } end,
     } },
     ['telescope.actions'] = {
       select_default = { replace = function(_, fn) state.picker.on_enter = fn end },
       close = function(bufnr) vim.api.nvim_buf_delete(bufnr, { force = true }) end,
     },
     ['telescope.actions.state'] = { get_selected_entry = function() return state.picker:get_selection() end },
+    ['telescope.previewers'] = { new_buffer_previewer = function(spec) return spec end },
   }
   for _, m in ipairs(TELESCOPE_MODS) do package.loaded[m] = stubs[m] end
   local ok, err = pcall(body, state)
