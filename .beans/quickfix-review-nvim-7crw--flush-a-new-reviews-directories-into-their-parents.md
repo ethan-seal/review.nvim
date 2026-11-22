@@ -5,7 +5,7 @@ status: todo
 type: bug
 priority: normal
 created_at: 2026-11-22T21:01:14Z
-updated_at: 2026-11-22T21:03:52Z
+updated_at: 2026-11-22T21:18:04Z
 ---
 
 ## Review
@@ -14,9 +14,9 @@ updated_at: 2026-11-22T21:03:52Z
 
 **Decision: When the plugin creates a review's folders, it writes each new folder to disk before saving the first comment into it.**
 
-- Today the new `.quickfix-review` folder is never written into the folder holding it, so a power cut can erase it and every comment inside it.
+- Today the new `.quickfix-review` folder may not be on disk yet when the add says it saved, so a power cut can erase it and every comment inside it.
 - After the fix, a comment reported saved in a new project survives a power cut.
-- A project that already has a review is untouched, and later comments save exactly as they do today.
+- Later comments save as they do today; the only new flushes are for folders the plugin has to create.
 
 | Situation | What you'll see |
 |---|---|
@@ -24,35 +24,38 @@ updated_at: 2026-11-22T21:03:52Z
 
 **Breaks or can't be undone:** nothing.
 
-**Not in this bean:** the folders `qfr.lua adopt` makes, not planned; the simulated power-loss test that covers this, quickfix-review-nvim-djkn.
+**Not in this bean:** the folders `qfr.lua adopt` makes, not planned; the lock's temporary mkdir folder, which holds nothing durable, not planned; the simulated power-loss test that covers this, quickfix-review-nvim-djkn.
 
 **My choices, unconfirmed:** none.
 
-**Root cause**: a first comment's add takes a snapshot before the store's change [E5]; `snapshots.put` makes `snapshots/`, and with it `.quickfix-review`, through `vim.fn.mkdir` [E4]. `segment.ensure_dir` then makes `local`, `local/tmp` and `events`, flushing none [E1]. The seeded markers and the first segment flush `local/`, `events/`, `local/tmp` and `.quickfix-review/` [E2], but nothing flushes the repo root, which holds the entry of `.quickfix-review` (for a review in `stdpath('data')`, the folder holding the topmost new one). A directory entry is durable only once its directory is fsynced [E6]:
+**Root cause**: a first comment's add takes a snapshot before the store's change [E5]. `snapshots.put` makes `snapshots/`, and with it `.quickfix-review`, through `vim.fn.mkdir` [E4], then `local/` and `local/tmp` through `segment.ensure_dir`, which flushes nothing it makes [E1]. The writes after that flush only folders inside the review: the seeded markers flush `local/` and `events/`, the snapshot `snapshots/` and `local/tmp`, segment 1 `events/`, `.quickfix-review/` and `local/tmp` [E2][E6]. Nothing flushes the repo root, which holds the entry of `.quickfix-review`. A directory entry is durable only once its directory is fsynced [E7]:
 
 ```text
-first add   snapshots.put: mkdir -p .quickfix-review/snapshots          (no fsync of the repo root)
-            change: ensure_dir local, local/tmp, events; markers; segment 1; fsync of the folders inside
-            append: write, fsync -> "added"
-power cut   repo root never fsynced: .quickfix-review may vanish, and all under it
+snapshots.put   mkdir -p .quickfix-review/snapshots; ensure_dir local/tmp; seed .gitignore; snapshot
+change          ensure_dir events; seed .gitattributes; segment 1; append, fsync -> "added"
+power cut       repo root never fsynced: .quickfix-review may vanish, and all under it
 ```
 
-**Reproduction**: none on a real disk yet (on ext4 the journal likely commits the mkdir with a later fsync; unverified). Recording which directories are fsynced during a first anchored add in a fresh repo shows no fsync of the repo root.
+**Reproduction**: none on a real disk yet. Recording the directories fsynced through `vim.uv` during a first anchored add in a fresh Git repo shows no fsync of the repo root.
 
 **Expected**: every review folder the plugin creates is fsynced into its parent before the add returns.
 
 ## The edit
 
-### Commit 1: Flush the directories a review is made of
+### Commit 1: Make the snapshots folder through segment.ensure_dir
 
-`segment.ensure_dir` becomes the one way a review's folders are made: it finds the first ancestor that already exists, calls `fs.mkdirp`, then fsyncs the parent of each directory it created, from that ancestor down, through `segment.fsync_dir` [E3]. A directory that already exists costs nothing, as today. `snapshots.put` makes its directory through `segment.ensure_dir` instead of `vim.fn.mkdir`, on the disk fs as now.
+`snapshots.put` makes its directory through `segment.ensure_dir` instead of `vim.fn.mkdir`, on the disk fs as now; its `Could not create <dir>` error stays the same. Nothing else changes.
+
+### Commit 2: Flush the directories a review is made of
+
+`segment.ensure_dir` makes durable each directory it creates: it finds the first ancestor that already exists, calls `fs.mkdirp`, then fsyncs the parent of each directory it created, from that ancestor down, through `segment.fsync_dir` [E3]. A directory that already exists costs nothing, as today. Its callers stay unchanged.
 
 ## Verify
 
 ### Tests
 
 ```sh
-scripts/test.sh test/test_sealing.lua
+scripts/test.sh test/test_durability.lua
 ```
 
 → exit 0
@@ -63,16 +66,17 @@ scripts/test.sh
 
 → exit 0
 
-- [ ] (commit 1) `ensure_dir` of `a/b/c` under an existing root, through an fs that records calls → after the mkdirs, fsyncs of the root, `a` and `b`; of an existing directory → no mkdir and no fsync.
-- [ ] (commit 1) A first anchored add in a fresh repo on disk, recording which directories are fsynced → the repo root is fsynced after `.quickfix-review` exists, before the add returns.
+- [ ] (commit 2) In a new `test/test_durability.lua`, run from `test/run.lua`: `ensure_dir` of `a/b/c` under an existing root, through an fs that records calls → after the mkdirs, fsyncs of the root, `a` and `b`; of an existing directory → no mkdir and no fsync.
+- [ ] (commit 2) A first anchored add in a fresh Git repo on disk, recording the directories fsynced through `vim.uv` → the repo root is fsynced after `.quickfix-review` exists, before the add returns.
 
 ### Manual
 
-- [ ] (commit 1) Remove the new fsyncs. Both tests fail.
+- [ ] (commit 2) Remove the new fsyncs. Both tests fail.
 
 ## Do not
 
 - Do not fsync only the deepest directory's parent: the entry that vanishes is the topmost new one, in a directory that existed before.
+- Do not record only the store's fs in the add test: `snapshots.put` writes through `file.disk`, where the first folders are made.
 
 ---
 
@@ -86,10 +90,12 @@ scripts/test.sh
 
 **E3.** `lua/quickfix-review/store/segment.lua` `fsync_dir` opens a directory, fsyncs it and closes it, ignoring a failure.
 
-**E4.** `lua/quickfix-review/snapshots.lua` `put` makes a missing snapshots directory with `vim.fn.mkdir(dir, 'p')`.
+**E4.** `lua/quickfix-review/snapshots.lua` `put` makes a missing snapshots directory with `vim.fn.mkdir(dir, 'p')`, then calls `location.ensure_tmp` and writes the snapshot with `storage.atomic_write`.
 
 **E5.** `lua/quickfix-review/edit.lua` builds a new comment's add with `context.anchor`, which calls `snapshots.put` before `store.add` runs.
 
+**E6.** `lua/quickfix-review/storage.lua` `atomic_write` fsyncs the target's directory and its `tmp_dir`.
+
 ### Outside
 
-**E6.** fsync(2) (man-pages, read 2026-11-22): fsyncing a file does not ensure that the entry in the directory containing it has reached disk; that needs an explicit fsync of the directory.
+**E7.** fsync(2) (man-pages, read 2026-11-22): fsyncing a file does not ensure that the entry in the directory containing it has reached disk; that needs an explicit fsync of the directory.
