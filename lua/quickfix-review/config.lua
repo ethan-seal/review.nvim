@@ -43,14 +43,6 @@ M.defaults = {
   -- log_max_bytes is its deprecated name.
   segment_max_bytes = 4 * 1024 * 1024,
 
-  -- A checkpoint (a disposable cache of the replayed journal, so a load
-  -- reads only the tail past it) is written once this many events were
-  -- read past the newest one (or 256 KiB of them)
-  checkpoint_every = 500,
-
-  -- How many valid checkpoints are kept; older ones are deleted
-  checkpoint_keep = 2,
-
   -- Default export filename (nil = clipboard only, set to 'quickfix-review.md' to also save to file)
   export_file = nil,
 
@@ -316,14 +308,20 @@ local function derive(user_opts)
       vim.log.levels.WARN)
     M.options.log_retention_days = nil
   end
-  -- A bad value falls back to the default
-  for _, name in ipairs({ 'segment_max_bytes', 'checkpoint_every', 'checkpoint_keep' }) do
-    local v = M.options[name]
-    if not (type(v) == 'number' and v > 0) then
-      vim.notify('quickfix-review: ' .. name .. ' must be a positive number; using the default',
+  -- The review no longer keeps checkpoints: their options are ignored
+  for _, name in ipairs({ 'checkpoint_every', 'checkpoint_keep' }) do
+    if user_opts[name] ~= nil then
+      notify.once('deprecated-' .. name, name .. ' is ignored: the review no longer keeps checkpoints',
         vim.log.levels.WARN)
-      M.options[name] = M.defaults[name]
+      M.options[name] = nil
     end
+  end
+  -- A bad value falls back to the default
+  local v = M.options.segment_max_bytes
+  if not (type(v) == 'number' and v > 0) then
+    vim.notify('quickfix-review: segment_max_bytes must be a positive number; using the default',
+      vim.log.levels.WARN)
+    M.options.segment_max_bytes = M.defaults.segment_max_bytes
   end
 
   -- Generate keymaps for available comment types

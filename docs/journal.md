@@ -1,7 +1,7 @@
-# Journal v3: permanent events, disposable checkpoints
+# Journal v3: permanent events
 
 This doc carries the argument for the storage redesign. The edits are in the
-beans that link here: flock locking, the segmented journal with checkpoints
+beans that link here: flock locking, the segmented journal
 and the `comments.json` migration, reducer indexes, and snapshot refs/GC. Line references are as
 of the store split (quickfix-review-nvim-b8r8).
 
@@ -10,9 +10,9 @@ of the store split (quickfix-review-nvim-b8r8).
 1. **Every event is kept forever, byte for byte.** Nothing the plugin does
    deletes or rewrites an event. `:ReviewHistory` can always show the full
    history of every comment.
-2. **Startup and sync cost does not grow with history.** Only the tail since
-   the last checkpoint is replayed.
-3. **Derived data is disposable.** Checkpoints, refs sidecars and in-memory
+2. **Sync cost does not grow with history.** A sync reads only the tail
+   since the last one; a load replays every event.
+3. **Derived data is disposable.** Refs sidecars and in-memory
    indexes can be deleted at any time. The next load rebuilds them from the
    events. They are never the source of truth, so a corrupt or stale one can
    only cost time, never data.
@@ -38,8 +38,6 @@ events/
   000001.jsonl          sealed segment
   000001.refs           snapshot hashes referenced by 000001 (derived)
   000002.jsonl          active segment: the only file appended to
-checkpoints/
-  000002-000000048213.json    state as of segment 2, byte 48213 (derived)
 snapshots/                    unchanged, content-addressed
 journal.lock                  empty file, locked with flock
                               (<storage_file>.journal.lock when storage_file is set)
@@ -56,7 +54,6 @@ snapshots/                    tracked
 local/                        untracked
   .gitignore                  `*`: local/ ignores itself
   journal.lock, lock
-  checkpoints/
   refs/000001.refs            the `.refs` sidecars
   gc.stamp
   tmp/                        every temp file (seal, snapshot, adopt staging)
@@ -74,13 +71,12 @@ also merges the add/add of the two `00000N+1.jsonl` files, keeping both
 sides' lines. Their headers name the same journal and segment, so the merged
 file holds one header, or two when they differ in key order; a header line
 after the first is ignored on replay. Sealed segment N changes on such a
-merge, and its checkpoints and `.refs` are rejected by their content hashes
-and rebuilt. A running Neovim compares each sealed segment's stat identity
+merge, and its `.refs` is rejected by its content hash and rebuilt. A
+running Neovim compares each sealed segment's stat identity
 (device, inode, size, mtime and ctime, as of the read it checked) on every
 sync, and loads the review again when one changed.
 
-Segment and checkpoint names are zero-padded, so sorting by name sorts by
-position.
+Segment names are zero-padded, so sorting by name sorts by position.
 
 ## Events
 
@@ -99,7 +95,7 @@ position.
   permanent and part of the state (`rebases`), so replay is deterministic. A
   `from_root` already recorded is a no-op. Versions from before rebase events
   skip it as an unknown op, and show those comments at the old path. The
-  state shape change bumped `STATE_VERSION` to 2.
+  state shape change bumped the (then) checkpoint state version to 2.
 - **Reply events.** `{"op":"reply","id":"<comment id>","author":"agent",
   "kind":"reply","text":"…"}` appends one turn to a live comment's
   conversation. `author` is `user` or `agent`. `kind` is `reply` (`text` a
@@ -112,117 +108,61 @@ position.
   turn is a user's `approve`. An answer is no longer an `update` setting
   `response`; a record written before reply events may still carry
   `response`, which is read as an agent turn before those in `replies` and
-  never written. The `replies` field bumped `STATE_VERSION` to 4.
-- **No checkpoint events in segments.** Checkpoints are only files, loaded
-  via `reduce.load_state`.
+  never written. The `replies` field bumped the (then) checkpoint state
+  version to 4.
 - **Append** takes the lock, appends to the highest-numbered segment, fsyncs
   and releases. Readers do not lock. They tolerate a partial last line, as
   today.
 - **Sealing** happens when the active segment passes `segment_max_bytes`
-  (default 4 MiB). This replaces `log_max_bytes`, and the size is fixed: it
-  no longer grows with the checkpoint size. Under the lock, in order:
+  (default 4 MiB). This replaces `log_max_bytes`. Under the lock, in order:
   1. Write `N.refs`: `{"sha": <sha256 of segment N>, "refs": [...]}`, the
      hashes referenced by segment N and the hash of the bytes they were
      read from, written with an atomic rename.
   2. Create `N+1.jsonl` with O_EXCL, containing only its header, then fsync
      it and the directory.
-  3. Write a checkpoint at (N+1, end of header).
 
-  A crash after step 1 leaves an extra refs file, which is harmless. A crash
-  after step 2 leaves a new segment with no checkpoint, which is also
-  harmless: the next load replays from the previous checkpoint. Sealing never
-  renames or links an event file.
+  A crash after step 1 leaves an extra refs file, which is harmless. Sealing
+  never renames or links an event file.
 - **Writers stay out of sealed segments.** Sealing and appending both hold
   the lock, and a writer always appends to the highest-numbered segment. So
   nothing is written to a sealed segment.
 - **Sync.** A reader (`store/reader.lua`) holds its position in memory: the
   segment, the offset read to, and what it saw there (the inode, the last
-  256 bytes before the offset, and each sealed segment's size and hash).
-  Sync reads in steps (`reader.read`): it reads the next segment first; if
+  256 bytes before the offset, the hash of each stretch of bytes read, and
+  each sealed segment's stat identity). Sync reads in steps
+  (`reader.read`): it reads the next segment first; if
   that exists, it reads the current one whole and moves on, else it reads
   the rest of the current one. Each file is read once per step, through one
-  fd, and the inode, tail, events and hash are all taken from that read. A
+  fd, and the inode, tail, events and stat identity are all taken from that
+  read. A
   read is checked against the position (same inode, not shorter, same last
   256 bytes) before the position moves; a git checkout that replaced,
   removed or rewrote a segment fails the check, and so does a next segment
   whose header `journal_id` differs from the one in memory. Either way the
   review is loaded again. A rewrite in place is told from an append by the
-  last 256 bytes read at each sync, and by every byte read at a checkpoint
-  and at a move-on.
+  last 256 bytes read at each sync, and by every byte read (each stretch's
+  hash) at a move-on.
 
-## Checkpoints
+## State
 
-- **Content.**
-  `{"v":3,"state_v":S,"journal_id":…,"seg":N,"offset":O,"lines":L,"state":{comments,trash,removed,rebases},"imports":[…],"refs":[…],"prefix_sha":…,"sealed":[{"size":…,"sha":…},…]}`.
-  `lines` is how many lines of segment N precede O (for warnings' line
-  numbers). `refs` is the set of snapshot hashes referenced by the active
-  segment up to O, so snapshot GC does not need to read the active segment.
-  `prefix_sha` is the sha256 of segment N's bytes [0, O), and `sealed` has
-  one `{size, sha}` per segment 1 .. N-1, each over its whole file: the
-  bytes the state was built from.
 - **Bounded trash.** `trash` and `removed` keep only the newest
   `reduce.TRASH_KEEP` (1000) removals, plus every removal of the newest
   removing event, so undo of the last delete or clear stays whole. The
-  reducer prunes the oldest after each delete, clear and checkpoint event,
-  so checkpoint size is bounded by the live comments plus that tail rather
-  than by every deletion ever made. `TRASH_KEEP` is a module constant, never
-  a user option: replay and checkpoints must agree for every config. Raw
-  events stay forever; only the reduced state is bounded. An id pruned from
-  the trash is no longer known to the reducer, so an `add` or `import` of it
-  is applied rather than ignored as a duplicate, and `:ReviewTrash` /
-  `:ReviewRestore {id}` cannot reach it. Introducing the bound bumped
-  `STATE_VERSION` to 3.
-- **Written:**
-  - on sealing;
-  - after an append that leaves the tail at least `checkpoint_every` events
-    (default 500) or 256 KiB past the newest checkpoint;
-  - on VimLeavePre when the tail is non-empty.
-- **Write procedure.** Encode the state outside the lock. `prefix_sha` is
-  hashed from the active segment read through one fd whose inode must still
-  be the one the state was read from; each `sealed` entry was hashed when
-  that segment's bytes were read into the state. If any hash is unknown, no
-  checkpoint is written. Under the lock,
-  write `checkpoints/<name>.tmp.<pid>`, fsync it, rename it into place,
-  fsync the directory, then run checkpoint GC. Two instances writing the same
-  position produce identical files, and the rename makes that harmless.
-- **Valid when all hold:**
-  1. `v` is 3.
-  2. `state_v` equals the reducer's current `STATE_VERSION`.
-  3. `journal_id` matches the segment headers.
-  4. Segment `seg` exists, and `offset` is not past its end and falls on a
-     line start.
-  5. The content matches: `prefix_sha` is the hash of segment `seg`'s bytes
-     [0, `offset`), and each `sealed` entry the size (checked first) and
-     hash of its segment now. A segment can be replaced with other bytes
-     behind the same header (a git checkout or merge of an in-repo
-     journal), so this is checked on every load, whatever the inode or
-     size. A checkpoint without the hashes (one from before them) is
-     invalid too: it costs one full replay, then is rebuilt. No
-     `STATE_VERSION` bump and no migration.
-- **Load.** Take the newest valid checkpoint and replay from `(seg, offset)`
-  to the end. If none is valid, replay from segment 1. That path is slow but
-  always correct.
-- **An outdated `state_v` is not an error.** It is how state-shape changes
-  ship: bump `STATE_VERSION`, and old checkpoints are skipped and rebuilt.
-  There is never a migration for checkpoints.
-
-### Checkpoint GC
-
-Runs under the lock, right after a checkpoint is written (so at most once per
-checkpoint write, never on a timer):
-
-1. **Delete every `*.tmp.<pid>` file in `checkpoints/`.** Temp files are only
-   written under the lock, and this process holds the lock. So any temp file
-   present belongs to a writer that died. There is no age or pid check.
-2. **Sort the checkpoints by name.**
-   - Keep the newest `checkpoint_keep` valid ones (default 2). The second is
-     a fallback in case the newest is corrupted after its rename, on a
-     filesystem that reorders writes.
-   - Delete older valid ones.
-   - Delete invalid ones. That covers files that fail to parse, have the
-     wrong `journal_id`, a stale `state_v`, or a position past the end of
-     the journal (restored from a backup of a different history).
-3. **Never delete anything in `events/`.** One exception: `qfr.lua adopt` replaces a target journal that never held a comment (only a header and an empty import, from before fgb6), since it holds no history to lose.
+  reducer prunes the oldest after each delete and clear, so the state is
+  bounded by the live comments plus that tail rather than by every deletion
+  ever made. `TRASH_KEEP` is a module constant, never a user option: every
+  replay must agree for every config. Raw events stay forever; only the
+  reduced state is bounded. An id pruned from the trash is no longer known
+  to the reducer, so an `add` or `import` of it is applied rather than
+  ignored as a duplicate, and `:ReviewTrash` / `:ReviewRestore {id}` cannot
+  reach it.
+- **Load.** Replay every segment from segment 1 to the end.
+- **No checkpoints.** Earlier versions wrote checkpoints (the replayed
+  state at a journal position, in `checkpoints/`) to shorten loads. Their
+  checks read the whole journal anyway, so they saved a few milliseconds at
+  most, and were removed (see As implemented). Nothing deletes old
+  `checkpoints/` dirs: they may be deleted by hand.
+- **Never delete anything in `events/`.** One exception: `qfr.lua adopt` replaces a target journal that never held a comment (only a header and an empty import, from before fgb6), since it holds no history to lose.
 
 ## Locking
 
@@ -232,7 +172,7 @@ Neovim on this machine (it returned 0 on 2026-09-29) and needs no library
 beyond libc.
 
 - **Taking the lock.** Retry the non-blocking call with a short sleep, up to
-  the current 1 s budget. Hold it only for appends, sealing, checkpoint write
+  the current 1 s budget. Hold it only for appends, sealing
   and GC, never while rendering. x5ft already moved rendering out.
 - **Release is automatic.** The kernel releases the lock when the process
   exits or crashes. The mkdir lock taken inside it (below) still relies on
@@ -277,9 +217,8 @@ that changes `comments`. The `by_path` index that z2v4 added for
 positions is not a reducer index: it is a view-side index in
 store/view.lua (`view.in_file` / `store.in_file`), built lazily from the
 live comments and cleared by `set_comments`, and it is never serialised
-either. Reducer indexes are never serialised: checkpoints write only `comments`, `trash` and `removed`
-(`reduce.persisted`; the last two bounded, see Checkpoints), and the index is rebuilt (`reduce.reindex`, O(n))
-when a checkpoint is applied. Duplicate checks and
+either. Reducer indexes are never serialised: the index is built as the
+events are replayed (`reduce.reindex` rebuilds it, O(n)). Duplicate checks and
 lookups are O(1), which removes the O(n²) cost of adding many comments;
 update and delete still scan `comments` for the record's position, since
 records are replaced rather than changed in place.
@@ -291,22 +230,20 @@ too, or history can't show its code. GC therefore only removes orphans:
 snapshots that were written but whose event never landed (a crash between
 `snapshots.put` and the append).
 
-- **Live set.** The union of every sealed segment's `.refs` and the newest
-  checkpoint's `refs`, plus the hashes in the tail after that checkpoint. A
+- **Live set.** The union of every sealed segment's `.refs` and the hashes
+  in the whole active segment. A
   `.refs` whose `sha` is not the segment's current hash (the segment was
   replaced), or in the old bare-list format, is treated as missing. A
   sealed segment with no `.refs` (crash) is rebuilt
   under the lock from a 64-hex scan of its bytes (`segment.refs_of`, the same
-  scan as at seal time), and the `.refs` file is written then. A checkpoint
-  whose `refs` are empty past the header line is not trusted (its writer may
-  have failed to read the segment): the whole active segment is scanned.
+  scan as at seal time), and the `.refs` file is written then.
 - **Removal rule.** Delete a snapshot only if it is not in the live set and
   older than 24 h. The 24 h grace covers a put whose event is still being
   written.
 - **When GC runs.** At most once a day per review, gated by the mtime of a
   `gc.stamp` file, under the lock. It no longer runs at every Neovim start.
 - **What is still scanned.** The regex scan over all segments is gone. The
-  active segment's tail after the checkpoint is still scanned.
+  whole active segment is still scanned.
 - **When GC stops.** GC deletes nothing when it finds no segments
   (events/ missing, or its listing failed), or when a file it needs
   can't be read or has a header this version doesn't read.
@@ -318,8 +255,8 @@ snapshots that were written but whose event never landed (a crash between
 - **Events are never rewritten.** A change to an event's shape ships as an
   upcaster in the reducer (keyed by the segment header `v`, or a per-event
   field) that maps old events to the new shape when they are read.
-- **State-shape changes** bump `STATE_VERSION`. Old checkpoints are then
-  invalid and are rebuilt by replay (see Checkpoints).
+- **State-shape changes** need nothing more: the state is only ever built
+  by replaying the events.
 - **Legacy `comments.json` import** (store/migrate.lua) is unchanged: it
   appends an `import` event to the active segment.
 - **Repo-relative filenames (bean fgb6).** A comment record's `filename`
@@ -332,8 +269,8 @@ snapshots that were written but whose event never landed (a crash between
   record, so they keep whichever form it was written in. The reader
   (record.normalize via view.view_of) joins a relative name to `loc.root`,
   never the cwd, and passes an absolute one through, so old segments read
-  exactly as before. **No upcaster and no `STATE_VERSION` bump:** the
-  reducer and checkpoints never interpret `filename` (they key on `id`),
+  exactly as before. **No upcaster:** the
+  reducer never interprets `filename` (it keys on `id`),
   so the state shape is unchanged. Resolution on read is the compatibility
   layer, and existing segments are never rewritten. *Downgrade:* an older
   plugin makes a relative name absolute against the cwd (`:p`), so it
@@ -344,7 +281,7 @@ snapshots that were written but whose event never landed (a crash between
   one, every `events/NNNNNN.jsonl` is copied (read and write, fsync'ed,
   never `link`: the active segment is appended to) into
   `events.adopt-<pid>/`, which is renamed to `events/`. Then `snapshots/`
-  is copied, while `checkpoints/` and `.refs` are skipped (derived and
+  is copied, while `.refs` are skipped (derived and
   rebuilt). It refuses when the current dir already holds a segment or a
   `comments.json` (no merge semantics), when the old dir
   has no journal, and outside the per-project dir. Records logged with
@@ -356,6 +293,8 @@ snapshots that were written but whose event never landed (a crash between
   a deprecation note.
 - `log_retention_days` is removed, because events are permanent. When it is
   set, warn once and ignore it.
+- `checkpoint_every` and `checkpoint_keep` are removed with checkpoints.
+  When either is set, warn once and ignore it.
 
 ## As implemented (bean un0y)
 
@@ -384,45 +323,44 @@ Corrections to the plan above, and where the code differs from it.
   `storage_file` once set to the legacy global file, its review is read from
   `<legacy>.events/` (nothing else is read). When the legacy file changed after that
   review imported it, its records are re-imported only if their ids appear
-  in none of the review's raw events (every event is replayed, so no
-  checkpoint is used), not merely if its pruned state lacks them: a deletion
+  in none of the review's raw events (every event is replayed),
+  not merely if its pruned state lacks them: a deletion
   pruned from the bounded trash is not resurrected. An id-less record is
   matched by file name, line and body against every comment record those
   events carried (and the live comments), so a deleted one stays deleted too.
 - **No save command.** Every change is in the journal as it is made.
-  `VimLeavePre` calls `store.flush()`, which writes a checkpoint only
-  when events were read since the last one.
 - **Code layout.** Segment files (listing, paths, `.refs`, `create`, durable
-  writes) are in `store/segment.lua`; checkpoint encoding, validation,
-  choosing, writing and GC in `store/checkpoint.lua`.
-- **Checkpoints carry `lines`** (the line count at their offset) besides
-  `seg` and `offset`, so warnings about unreadable lines keep their line
-  numbers after a load from a checkpoint.
+  writes) are in `store/segment.lua`.
 - **The tail read checks the inode** of the active segment: a segment
   replaced by another file (e.g. the journal deleted and started again by
   another Neovim) makes the journal reload from the start.
 - **A no-op sync makes 2 stats**: the active segment, and segment N+1 (to
   notice a seal by another Neovim).
-- **No checkpoint on switching projects**; the one on exit is only for the
-  review open then.
+- **No checkpoints (quickfix-review-nvim-njq9).** Checkpoints saved a load
+  a few milliseconds at most, as their checks still read the whole journal,
+  so they were removed: every load replays from segment 1, the save
+  command went (every change is already on disk), and `checkpoint_every` and
+  `checkpoint_keep` are ignored with a warning. Old `checkpoints/` dirs are
+  never read, written or deleted by this version, and may be deleted by
+  hand; an older version beside it still writes and prunes them.
 - **Tests.** Tests of in-place log rewrites are replaced by "a journal
   replaced by another one is loaded from the start": segments are never
   rewritten in place. `test_sealing.lua` covers sealing.
-- **`:ReviewHistory`** reads segments newest first and stops once it has
-  50 events (all events), or, for one comment, at a segment whose checkpoint
-  does not know the comment.
+- **`:ReviewHistory`** reads every segment, and shows the last 50 events, or
+  every event of one comment.
 
 ## Documented unknowns (settle empirically in the beans)
 
 1. **flock on network filesystems** (NFS, 9p, SSHFS). Linux emulates flock
    with fcntl locks on NFS; others may silently succeed. Out of scope.
    Document that the storage dir must be local.
-2. **Checkpoint cadence.** Does 500 events keep the tail replay under 20 ms?
-   Measure after the bean lands and tune the default.
+2. **Load time.** Every load replays the whole journal: 2 to 5 ms on the
+   largest reviews measured (quickfix-review-nvim-njq9), so checkpoints
+   were removed. Measure again if reviews grow much larger.
 
 ## Why not SQLite
 
-WAL-mode SQLite would give the same locking, checkpoint and index behaviour.
+WAL-mode SQLite would give the same locking and index behaviour.
 But it needs `libsqlite3` through FFI:
 
 - It fails to load on NixOS without setting `vim.g.sqlite_clib_path`

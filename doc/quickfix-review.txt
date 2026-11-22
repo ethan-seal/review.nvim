@@ -70,14 +70,10 @@ options are optional; defaults are shown below.
       -- function(root) -> string. See |quickfix-review-storage|.
       storage_dir = nil,
 
-      -- The review journal: seal a segment past this many bytes, write
-      -- a checkpoint every this many events, keep this many checkpoints.
-      -- See |quickfix-review-segments|. (`log_max_bytes` is the
-      -- deprecated name of `segment_max_bytes`; `log_retention_days` is
-      -- ignored.)
+      -- The review journal: seal a segment past this many bytes. See
+      -- |quickfix-review-segments|. (`log_max_bytes` is the deprecated
+      -- name of `segment_max_bytes`; `log_retention_days` is ignored.)
       segment_max_bytes = 4 * 1024 * 1024,
-      checkpoint_every = 500,
-      checkpoint_keep = 2,
 
       -- Default export filename (nil = clipboard only)
       export_file = nil,
@@ -145,7 +141,7 @@ In a git repo the default storage directory is `.quickfix-review/` at the
 repo's toplevel: >
     .quickfix-review/events/      the journal (tracked)
     .quickfix-review/snapshots/   copies of commented files (tracked)
-    .quickfix-review/local/       locks, checkpoints, .refs, temp files
+    .quickfix-review/local/       locks, .refs, temp files
 <
 `local/.gitignore` is `*`, so `local/` ignores itself, and
 `events/.gitattributes` is `*.jsonl merge=union`. Both are created once
@@ -192,12 +188,12 @@ is sealed: the next segment is started and the sealed one is never written
 again. Segments are never renamed, rewritten or deleted, so the whole
 history is kept, and |:ReviewHistory| reads across them.
 
-`checkpoints/` holds the replayed review at a position in the journal,
-written every `checkpoint_every` events (500), when a segment is sealed,
-and on exit when events were read since the last one.
-The newest `checkpoint_keep` (2) are kept. They only make loading faster:
-delete them and the review is rebuilt from the journal. |:ReviewLoad|
-ignores them.
+Every load replays the whole journal: the review keeps no checkpoints.
+Versions before this one wrote `checkpoints/` (in a repo,
+`local/checkpoints/`; with `storage_file`, `<storage_file>.checkpoints/`),
+caches of the replayed review. This version never reads, writes or deletes
+them, and they may be deleted. The `checkpoint_every` and `checkpoint_keep`
+options are ignored, with a warning.
 
                                                   *quickfix-review-v2*
 A review kept in `log.jsonl` (with rotated `log.<unix ms>.jsonl` and
@@ -339,8 +335,8 @@ Neovim is started.
                                                  *quickfix-review-storage_file*
 `storage_file` is deprecated. When set, one review is used for every
 project, as before: no storage directory, no switching on |:cd|, and no
-import from the global file. Its journal and checkpoints sit next to the
-path given: `<storage_file>.events/` and `<storage_file>.checkpoints/` (and
+import from the global file. Its journal sits next to the
+path given: `<storage_file>.events/` (and
 a `<storage_file>.journal.lock` lock file). An existing file at that
 path is migrated to the journal and renamed to `<storage_file>.pre-log.bak`,
 except the global file `stdpath('data')/quickfix-review.json` itself: it is
@@ -689,8 +685,8 @@ press `dd` to delete the comment under cursor.
                         mapped by default; set `keymaps.fix` to map it.
 
                                                              *:ReviewLoad*
-:ReviewLoad             Replay the review's journal from disk, ignoring
-                        checkpoints, and show it in the quickfix list.
+:ReviewLoad             Replay the review's journal from disk and show it
+                        in the quickfix list.
 
                                                           *:ReviewSummary*
 :ReviewSummary          Show a summary of comment counts by type.
@@ -793,8 +789,8 @@ require('quickfix-review').clear_review({opts})     *quickfix-review.clear_revie
     (default No); without it, clear at once.
 
 require('quickfix-review').load_review()             *quickfix-review.load_review()*
-    Replay the review's journal from disk, ignoring checkpoints, and show
-    it in the quickfix list.
+    Replay the review's journal from disk and show it in the quickfix
+    list.
 
 require('quickfix-review').comments()                 *quickfix-review.comments()*
     All review comments, in creation order, as copies. Each is a
@@ -920,7 +916,7 @@ adopt {dir}             Copy the review in the storage directory {dir}
                         renamed or cloned, whose review is left in the old
                         directory: see |quickfix-review-relative-paths|.
                         The event segments and snapshots are copied, never
-                        hard-linked, checkpoints are rebuilt, and {dir} is
+                        hard-linked, and {dir} is
                         only read. Refused when this project already has a
                         review (any segment or `comments.json` in its
                         directory, so also one that was cleared), when

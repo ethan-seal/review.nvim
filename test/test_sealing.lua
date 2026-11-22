@@ -84,11 +84,9 @@ local function inodes()
   return out
 end
 
-assert.run_test('defaults: 4 MiB segments, a checkpoint every 500 events, 2 kept; nothing seals below', function()
+assert.run_test('defaults: 4 MiB segments; nothing seals below', function()
   local config = require('quickfix-review.config')
   assert.equals(config.defaults.segment_max_bytes, 4 * 1024 * 1024, 'segment_max_bytes')
-  assert.equals(config.defaults.checkpoint_every, 500, 'checkpoint_every')
-  assert.equals(config.defaults.checkpoint_keep, 2, 'checkpoint_keep')
   reset()
   for l = 1, 3 do add_at(l) end
   assert.length(segs(), 1, 'one segment')
@@ -104,13 +102,11 @@ assert.run_test('log_max_bytes is an alias of segment_max_bytes; log_retention_d
   assert.length(mentioning(calls, 'log_max_bytes is deprecated'), 1, 'a deprecation note')
   assert.length(mentioning(calls, 'log_retention_days is ignored'), 1, 'retention is ignored')
   calls = capture_notify(function()
-    restart({ segment_max_bytes = -1, checkpoint_every = 'x', checkpoint_keep = 0 })
+    restart({ segment_max_bytes = -1 })
   end)
   config = require('quickfix-review.config')
-  assert.length(calls, 3, 'three warnings: ' .. vim.inspect(calls))
+  assert.length(calls, 1, 'one warning: ' .. vim.inspect(calls))
   assert.equals(config.options.segment_max_bytes, config.defaults.segment_max_bytes, 'bad size: default')
-  assert.equals(config.options.checkpoint_every, 500, 'bad every: default')
-  assert.equals(config.options.checkpoint_keep, 2, 'bad keep: default')
   restart({})
 end)
 
@@ -177,8 +173,7 @@ assert.run_test('two Neovims appending while sealing lose and duplicate nothing'
   local script = vim.fn.tempname() .. '-writer.lua'
   vim.fn.writefile({
     'local who = ...',
-    string.format('require("quickfix-review").setup({ storage_file = %q, segment_max_bytes = 3000,', file),
-    '  checkpoint_every = 7 })',
+    string.format('require("quickfix-review").setup({ storage_file = %q, segment_max_bytes = 3000 })', file),
     'local store = require("quickfix-review.store")',
     'local ok = 0',
     'for i = 1, 50 do',

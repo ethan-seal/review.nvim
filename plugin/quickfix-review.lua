@@ -49,7 +49,7 @@ end, { desc = 'Open the fix commit of the comment on current line' })
 
 vim.api.nvim_create_user_command('ReviewLoad', function()
   require('quickfix-review').load_review()
-end, { desc = 'Reload the review from its journal, ignoring checkpoints' })
+end, { desc = 'Reload the review from its journal' })
 
 vim.api.nvim_create_user_command('ReviewSummary', function()
   require('quickfix-review').summary()
