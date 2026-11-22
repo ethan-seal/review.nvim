@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-bjt8
 title: Stop loading comments from historical import events
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-21T14:32:26Z
-updated_at: 2026-11-21T14:40:44Z
+updated_at: 2026-11-22T14:35:10Z
 parent: quickfix-review-nvim-m7wa
 blocked_by:
     - quickfix-review-nvim-umdp
