@@ -153,7 +153,7 @@ Segment names are zero-padded, so sorting by name sorts by position.
   ever made. `TRASH_KEEP` is a module constant, never a user option: every
   replay must agree for every config. Raw events stay forever; only the
   reduced state is bounded. An id pruned from the trash is no longer known
-  to the reducer, so an `add` or `import` of it is applied rather than
+  to the reducer, so an `add` of it is applied rather than
   ignored as a duplicate, and `:ReviewTrash` / `:ReviewRestore {id}` cannot
   reach it.
 - **Load.** Replay every segment from segment 1 to the end.
@@ -162,7 +162,8 @@ Segment names are zero-padded, so sorting by name sorts by position.
   checks read the whole journal anyway, so they saved a few milliseconds at
   most, and were removed (see As implemented). Nothing deletes old
   `checkpoints/` dirs: they may be deleted by hand.
-- **Never delete anything in `events/`.** One exception: `qfr.lua adopt` replaces a target journal that never held a comment (only a header and an empty import, from before fgb6), since it holds no history to lose.
+- **Never delete anything in `events/`.** One exception: `qfr.lua adopt` replaces a target journal that holds no comment: nothing live, trashed or removed after replay, and only a header and historical imports in its raw history, no other event, since it holds no review to lose.
+- **Historical imports (bean bjt8).** `import` events, written by the one-time import of legacy review files in earlier versions, have no reducer: replay skips them as an unknown op, so their comments never load, nor reach the trash. They stay in `events/` and `:ReviewHistory` shows them. Because a later event on an imported comment (a clear, delete, update, reply, ...) then leaves nothing in the replayed state, adopt's target guard also scans the raw events and refuses any event other than a header or an import.
 
 ## Locking
 
@@ -258,7 +259,7 @@ snapshots that were written but whose event never landed (a crash between
 - **State-shape changes** need nothing more: the state is only ever built
   by replaying the events.
 - **Repo-relative filenames (bean fgb6).** A comment record's `filename`
-  may be relative to the project root. `add` and `import` events write it
+  may be relative to the project root. `add` events (and the historical `import` events) write it
   that way (record.relativize) when the file is under `loc.root` and the
   review is in the default per-project dir (`loc.per_project`: one root per
   dir; never with `storage_file`, a string `storage_dir` or a function
@@ -305,7 +306,7 @@ Corrections to the plan above, and where the code differs from it.
 - **2d. The mkdir lock inside the flock** (`lock.with_lock`). Where the
   mkdir lock is itself the backend, it is taken once.
 - **2h. Segments are created with a temp file and `link(2)`**
-  (`segment.create`): the header (and, for a new review, its import) is
+  (`segment.create`): the header is
   written to `events.tmp.<pid>`, fsynced, and linked to its segment name.
   `link` fails with EEXIST when another Neovim created that segment first,
   so a segment is never created twice, never seen without its header, and

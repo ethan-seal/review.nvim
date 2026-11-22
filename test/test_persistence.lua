@@ -248,23 +248,34 @@ assert.run_test('an existing storage_file JSON is ignored: empty review, no noti
   os.remove(storage_file)
 end)
 
-assert.run_test('a journal with an earlier import and an add loads both, across a restart', function()
+assert.run_test('a historical import is skipped on load; adds load, across a restart', function()
   reset()
   local abs = vim.fn.fnamemodify(test_file, ':p')
+  local function rec(id, lnum, body)
+    return { id = id, filename = abs, lnum = lnum, end_lnum = lnum, kind = 'note', body = body,
+      created_at = 1700000000 }
+  end
   test_helper.seed_journal({
-    string.format('{"op":"import","eid":"seed-1","ts":1,"source_sha256":"%s","comments":[%s]}', ('0'):rep(64),
-      vim.json.encode({ id = '00000000000000a1', filename = abs, lnum = 1, end_lnum = 1, kind = 'issue',
-        body = 'imported', created_at = 1700000000 })),
-    test_helper.add_line({ id = '00000000000000a2', filename = abs, lnum = 3, end_lnum = 3, kind = 'note',
-      body = 'added', created_at = 1700000001 }, 2),
+    test_helper.add_line(rec('00000000000000a1', 1, 'first'), 1),
+    string.format('{"op":"import","eid":"seed-imp","ts":2,"source_sha256":"%s","comments":[%s,%s]}', ('0'):rep(64),
+      vim.json.encode(rec('00000000000000b1', 2, 'imported1')),
+      vim.json.encode(rec('00000000000000b2', 3, 'imported2'))),
+    test_helper.add_line(rec('00000000000000a2', 4, 'second'), 3),
   })
-  qf = restart()
   local function bodies()
     return table.concat(vim.tbl_map(function(c) return c.body end, qf.comments()), ',')
   end
-  assert.equals(bodies(), 'imported,added', 'both loaded')
+  local calls = capture_notify(function() qf = restart() end)
+  assert.equals(bodies(), 'first,second', 'only the ordinary adds')
+  assert.length(calls, 0, 'no notice')
+  local ops = {}
+  for _, r in ipairs(qf.history_rows('')) do ops[#ops + 1] = r.op end
+  assert.truthy(table.concat(ops, ','):find('import', 1, true), ':ReviewHistory shows the import: '
+    .. table.concat(ops, ','))
+  vim.fn.cursor(5, 1)
+  qf.add_comment('NOTE')
   qf = restart()
-  assert.equals(bodies(), 'imported,added', 'both after a restart')
+  assert.length(qf.comments(), 3, 'three after another add and a restart')
 end)
 
 assert.run_test('a failed save leaves the file intact', function()

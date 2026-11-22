@@ -1085,7 +1085,7 @@ storage_test('a review with only relative filenames gets no rebase event', funct
   assert.length(rebases_in(new), 0, 'no rebase event')
 end)
 
-storage_test('a dir whose journal holds only an empty import is accepted by adopt', function()
+storage_test('a dir whose journal holds only an import is accepted by adopt', function()
   local a, file = make_plain('chi')
   cd(a)
   restart()
@@ -1097,15 +1097,17 @@ storage_test('a dir whose journal holds only an empty import is accepted by adop
   local moved = a .. '-moved'
   assert.truthy(vim.uv.fs_rename(a, moved), 'project moved')
   moved = vim.uv.fs_realpath(moved)
-  -- A journal holding only an empty import, as reviews created before empty
-  -- imports were skipped have
+  -- A journal holding only a (non-empty) historical import: replay skips
+  -- it, so the review holds no comment
   local new = stdpath_dir(moved)
   local log = require('quickfix-review.log')
   local jid = log.new_journal_id()
+  local imported = { id = '00000000000000d1', filename = moved .. '/chi.txt', lnum = 1, end_lnum = 1,
+    kind = 'note', body = 'imported', created_at = 1700000000 }
   vim.fn.mkdir(new .. '/events', 'p')
   vim.fn.writefile({
     vim.json.encode(log.segment_header(jid, 1)),
-    vim.json.encode(log.event('import', { comments = {}, source_sha256 = ('0'):rep(64) })),
+    vim.json.encode(log.event('import', { comments = { imported }, source_sha256 = ('0'):rep(64) })),
   }, new .. '/events/000001.jsonl')
   cd(moved)
   restart()
@@ -1134,6 +1136,56 @@ storage_test('a dir whose journal holds only an empty import is accepted by adop
   assert.falsy(ok, 'a cleared review is refused')
   assert.truthy(reason:find('already has a review', 1, true), 'saying why: ' .. tostring(reason))
   assert.equals(read_bytes(store.dir() .. '/events/000001.jsonl'), before, 'unchanged')
+
+  -- So is one whose imported comments were later cleared, though replay
+  -- skips the import and so records no removal
+  local d = vim.uv.fs_realpath((make_plain('omg')))
+  local d_dir = stdpath_dir(d)
+  local rec_d = vim.tbl_extend('force', imported, { filename = d .. '/omg.txt' })
+  vim.fn.mkdir(d_dir .. '/events', 'p')
+  vim.fn.writefile({
+    vim.json.encode(log.segment_header(log.new_journal_id(), 1)),
+    vim.json.encode(log.event('import', { comments = { rec_d }, source_sha256 = ('0'):rep(64) })),
+    vim.json.encode(log.event('clear', { comments = { rec_d } })),
+  }, d_dir .. '/events/000001.jsonl')
+  cd(d)
+  restart()
+  _, store = mods()
+  assert.equals(store.dir(), d_dir, 'the planted dir')
+  assert.length(store.all(), 0, 'nothing live')
+  before = read_bytes(d_dir .. '/events/000001.jsonl')
+  capture_notify(function()
+    ok, reason = adopt_review(old)
+  end)
+  assert.falsy(ok, 'an imported-then-cleared review is refused')
+  assert.truthy(reason:find('already has a review', 1, true), 'saying why: ' .. tostring(reason))
+  assert.equals(read_bytes(d_dir .. '/events/000001.jsonl'), before, 'unchanged')
+
+  -- And one whose imported comment was later deleted or edited
+  local function refused_after(name, later)
+    local p = vim.uv.fs_realpath((make_plain(name)))
+    local p_dir = stdpath_dir(p)
+    local rec_p = vim.tbl_extend('force', imported, { filename = p .. '/' .. name .. '.txt' })
+    vim.fn.mkdir(p_dir .. '/events', 'p')
+    vim.fn.writefile({
+      vim.json.encode(log.segment_header(log.new_journal_id(), 1)),
+      vim.json.encode(log.event('import', { comments = { rec_p }, source_sha256 = ('0'):rep(64) })),
+      vim.json.encode(later(rec_p)),
+    }, p_dir .. '/events/000001.jsonl')
+    cd(p)
+    restart()
+    _, store = mods()
+    assert.equals(store.dir(), p_dir, 'the planted dir')
+    local bytes = read_bytes(p_dir .. '/events/000001.jsonl')
+    capture_notify(function()
+      ok, reason = adopt_review(old)
+    end)
+    assert.falsy(ok, name .. ': refused')
+    assert.truthy(reason:find('already has a review', 1, true), 'saying why: ' .. tostring(reason))
+    assert.equals(read_bytes(p_dir .. '/events/000001.jsonl'), bytes, name .. ': unchanged')
+  end
+  refused_after('del', function(r) return log.event('delete', { id = r.id, comment = r }) end)
+  refused_after('upd', function(r) return log.event('update', { id = r.id, set = { body = 'edited' } }) end)
 end)
 
 storage_test('chained adopts: absolute filenames from the first root follow to the last', function()

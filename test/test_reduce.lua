@@ -142,16 +142,15 @@ assert.run_test('clear trashes only the comments it lists', function()
   assert.equals(ids(restored), 'a', 'a cleared comment can be restored')
 end)
 
-assert.run_test('import adds each comment, skipping live and trashed ids', function()
+assert.run_test('a historical import is skipped: its comments never load', function()
   local state, why = replay({
     { op = 'add', comment = rec('a') },
-    { op = 'add', comment = rec('t') },
-    { op = 'delete', id = 't' },
-    { op = 'import', source_sha256 = 'x', comments = { rec('a', 'dup'), rec('t'), rec('n') } },
+    { op = 'import', source_sha256 = 'x', comments = { rec('n'), rec('m') } },
+    { op = 'add', comment = rec('b') },
   })
-  assert.equals(ids(state), 'a,n', 'only the new one added')
-  assert.equals(reduce.get(state, 'a').body, 'a', 'live comment kept')
-  assert.equals(why[4], 'duplicate', 'duplicates reported')
+  assert.equals(ids(state), 'a,b', 'only the adds')
+  assert.equals(why[2], 'unknown op', 'the import is skipped')
+  assert.equals(next(state.trash), nil, 'nothing trashed')
 end)
 
 local function removed(state)
@@ -297,7 +296,10 @@ assert.run_test('by_id stays equal to a rebuild after every op', function()
     { op = 'header', v = 3, journal_id = 'x', seg = 1 },
     { op = 'add', comment = rec('a') },
     { op = 'add', comment = rec('a', 'dup') },
-    { op = 'import', comments = { rec('b'), rec('c'), rec('b', 'dup in import'), rec('d') } },
+    { op = 'add', comment = rec('b') },
+    { op = 'add', comment = rec('c') },
+    { op = 'add', comment = rec('b', 'dup') },
+    { op = 'add', comment = rec('d') },
     { op = 'update', id = 'b', set = { body = 'B' } },
     { op = 'update', id = 'zz', set = { body = 'nope' } },
     { op = 'delete', id = 'a', eid = 'e1', ts = 1 },

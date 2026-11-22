@@ -173,7 +173,7 @@ flock(2) and hard links.
 The journal is a sequence of segments, `events/000001.jsonl`,
 `events/000002.jsonl`, ..., each one JSON object per line. Each segment
 starts with a header; every later line is an event (`add`, `delete`,
-`clear`, `restore`, `import`, ...) and the review is every segment's events
+`clear`, `restore`, ...) and the review is every segment's events
 replayed in order. Only the highest-numbered segment is written, and only
 appended to, each change in a single write under a lock (on a
 `journal.lock` file next to `events/`), so several Neovims can share a
@@ -310,10 +310,10 @@ every project's comments in one global file,
 its comments imported from them. This version never reads, moves or
 changes those files (nor a `.pre-log.bak` copy left by a migration), so a
 project whose comments are only there opens with an empty review. Comments
-imported into a journal before keep loading. To bring them over, check out
-commit `90bc79c` of this plugin (the last that imports them), open each
-project once, before adding comments with a newer version, and then return
-to the latest version.
+an earlier version imported into a journal (an `import` event) no longer
+load either, nor appear in the trash or in a review opened after an adopt:
+the import is historical, kept in `events/` and shown by |:ReviewHistory|,
+but skipped on replay. Comments saved through ordinary adds load as before.
 
                                                  *quickfix-review-storage_file*
 `storage_file` is deprecated. When set, one review is used for every
@@ -898,7 +898,9 @@ adopt {dir}             Copy the review in the storage directory {dir}
                         hard-linked, and {dir} is
                         only read. Refused when this project already has a
                         review (any segment in its directory, so also one
-                        that was cleared), when {dir} holds no journal
+                        that was cleared; a journal holding only historical
+                        imports, and no other event, counts as
+                        empty and is replaced), when {dir} holds no journal
                         (a `comments.json` alone is not one), and with
                         |quickfix-review-storage_file| or `storage_dir`
                         set. The message is on stderr.

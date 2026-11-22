@@ -22,9 +22,13 @@
 -- changes `comments` keeps it current, and M.reindex rebuilds it.
 --
 -- Rules:
--- - add (and each comment of an import) of an id that is live or still in
---   the trash is ignored, so appending the same event twice changes nothing.
+-- - add of an id that is live or still in the trash is ignored, so
+--   appending the same event twice changes nothing.
 --   An id pruned from the trash is no longer known: an add of it is applied.
+-- - import events (the one-time import of legacy review files) are
+--   historical: they have no handler, so replay skips them as 'unknown op'
+--   and their comments never load. They stay in the journal for
+--   :ReviewHistory.
 -- - update and delete of an unknown or deleted id are ignored: nothing is
 --   ever resurrected by them.
 -- - reply appends one turn (M.valid_turn) to a live comment's `replies`,
@@ -150,15 +154,6 @@ function handlers.header() return nil end
 
 function handlers.add(state, ev)
   return add(state, ev.comment)
-end
-
-function handlers.import(state, ev)
-  if type(ev.comments) ~= 'table' then return 'invalid' end
-  local ignored
-  for _, record in ipairs(ev.comments) do
-    ignored = add(state, record) or ignored
-  end
-  return ignored
 end
 
 -- set is applied before unset; the record is replaced, not changed in place,

@@ -47,15 +47,25 @@ end
 -- structural, so adopting never has to merge two journals
 local has_review = location.has_review
 
--- Whether the review at `loc` is a journal that never held a comment:
--- nothing live, trashed or removed (e.g. a journal holding only the empty
--- import of a review created before empty imports were skipped). A
--- cleared review has removals, so it is not empty.
+-- Whether the review at `loc` is a journal that holds no comment: nothing
+-- live, trashed or removed after a replay, and no event other than
+-- headers and historical imports in its raw history. Replay skips
+-- imports, so a journal holding only a header and imports is empty, but
+-- any later event (a delete, clear, update, reply, ...) makes it a review,
+-- even when the replay records nothing for it.
 local function empty_journal(loc)
   local r = journal.replay(loc.events)
   if not r then return false end
   local st = r.state
-  return #st.comments == 0 and next(st.trash) == nil and #st.removed == 0
+  if #st.comments > 0 or next(st.trash) ~= nil or #st.removed > 0 then return false end
+  for _, n in ipairs(segment.list(loc.events)) do
+    local res = log.read(segment.path(loc.events, n), 0, 0, {})
+    if not res then return false end
+    for _, ev in ipairs(res.events) do
+      if ev.op ~= 'header' and ev.op ~= 'import' then return false end
+    end
+  end
+  return true
 end
 
 -- The project root the storage dir `old_real` was made for, confirmed by
