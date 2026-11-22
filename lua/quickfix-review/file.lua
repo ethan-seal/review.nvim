@@ -25,6 +25,9 @@ end
 --   error and its name (as uv.fs_mkdir), an existing dir being success
 -- - list(dir): the bare names in `dir` (as uv.fs_scandir yields them), or
 --   nil, an error and its name
+-- - flock(fd, op): flock(2) through LuaJIT's FFI (required at each call,
+--   so a test's package.preload'ed ffi is reached); true, or false and the
+--   errno, read right after the call, before any other can overwrite it
 M.disk = {
   stat = function(...) return uv.fs_stat(...) end,
   open = function(...) return uv.fs_open(...) end,
@@ -35,7 +38,16 @@ M.disk = {
   fsync = function(...) return uv.fs_fsync(...) end,
   link = function(...) return uv.fs_link(...) end,
   unlink = function(...) return uv.fs_unlink(...) end,
+  mkdir = function(...) return uv.fs_mkdir(...) end,
+  rmdir = function(...) return uv.fs_rmdir(...) end,
+  rename = function(...) return uv.fs_rename(...) end,
 }
+
+function M.disk.flock(fd, op)
+  local ffi = require('ffi')
+  if ffi.C.flock(fd, op) == 0 then return true end
+  return false, ffi.errno()
+end
 
 function M.disk.mkdirp(path, mode)
   local s = uv.fs_stat(path)

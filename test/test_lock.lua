@@ -513,12 +513,14 @@ local fallback_ok, fallback_err = pcall(function()
     local dir = vim.fn.tempname() .. '-lock'
     local original_open = io.open
     local moved = false
-    io.open = function(path, mode)
-      if not moved and path == dir .. '/pid' and mode == 'w' then
+    local disk = require('quickfix-review.file').disk
+    local fs_open = disk.open
+    disk.open = function(path, flags, mode)
+      if not moved and path == dir .. '/pid' and flags == 'w' then
         moved = true
         uv.fs_rename(dir, dir .. '.stale-test')
       end
-      return original_open(path, mode)
+      return fs_open(path, flags, mode)
     end
     local runs, held = 0, nil
     local ok, a, b = pcall(with_lock, dir, function()
@@ -527,7 +529,7 @@ local fallback_ok, fallback_err = pcall(function()
       held = fh and tonumber(fh:read('*l'))
       if fh then fh:close() end
     end)
-    io.open = original_open
+    disk.open = fs_open
     vim.fn.delete(dir .. '.stale-test', 'rf')
     assert.truthy(ok, 'no error raised: ' .. tostring(a))
     assert.truthy(moved, 'the lock was moved away once')

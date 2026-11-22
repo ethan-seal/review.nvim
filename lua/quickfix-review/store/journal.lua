@@ -75,16 +75,17 @@ function M.clear_refusal() st().bad_notified = nil end
 -- events/.gitattributes: every writer comes through here). Nested calls on
 -- the same review (a sync inside a change) run under the outer lock;
 -- another review's lock is taken as usual.
--- `fs` (default file.disk) is the fs its directories and markers are made
--- through.
+-- `fs` (default file.disk) is the fs its directories, markers and lock
+-- files are reached through.
 -- Returns: true and fn's two results, or false and the lock error
 function M.locked(loc, fn, fs)
   local mk_ok, mk_err = location.mkdir_for(loc.flock, fs)
   if not mk_ok then return false, 'Could not create ' .. vim.fn.fnamemodify(loc.flock, ':h') .. ': ' .. mk_err end
   local seeded, serr = location.seed_markers(loc, fs)
+  if not seeded then return false, tostring(serr) end
   -- Through the module table, so tests can wrap lock.with_lock; taken by
   -- the store working now
-  local ok, got, a, b = pcall(lock.with_lock, loc, fn, state.current())
+  local ok, got, a, b = pcall(lock.with_lock, loc, fn, state.current(), fs)
   if not ok then error(got, 0) end
   return got, a, b
 end

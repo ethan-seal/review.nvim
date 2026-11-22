@@ -782,24 +782,6 @@ local function remapping_fs(from, to)
   return fs
 end
 
--- Every path under `dir`, relative to it, sorted
-local function tree(dir)
-  local out = {}
-  local function walk(rel)
-    local handle = uv.fs_scandir(rel == '' and dir or (dir .. '/' .. rel))
-    while handle do
-      local name, kind = uv.fs_scandir_next(handle)
-      if not name then break end
-      local r = rel == '' and name or (rel .. '/' .. name)
-      table.insert(out, r)
-      if kind == 'directory' then walk(r) end
-    end
-  end
-  walk('')
-  table.sort(out)
-  return out
-end
-
 assert.run_test('adds, seals and restarts through a path-remapping fs land only in the mapped dir', function()
   local gen = dofile(test_helper.root .. '/test/gen_journal.lua')
   local journal = require('quickfix-review.store.journal')
@@ -891,16 +873,13 @@ assert.run_test('adds, seals and restarts through a path-remapping fs land only 
     local plain, mapped, named = base .. '/plain/.quickfix-review', base .. '/mapped', base .. '/named/.quickfix-review'
     vim.fn.mkdir(base .. '/plain', 'p')
     vim.fn.mkdir(mapped, 'p')
-    -- The lock's own files are not reached through the fs yet
-    vim.fn.mkdir(named .. '/local', 'p')
     local want = run(seed, location.repo_location(plain), nil)
     local got = run(seed, location.repo_location(named), remapping_fs(named, mapped))
     assert.equals(vim.inspect(got), vim.inspect(want), 'the same comments')
     assert.truthy(#want > 0, 'comments were added')
     assert.equals(vim.inspect(segments_in(mapped .. '/events')), vim.inspect(segments_in(plain .. '/events')),
       'the same segments')
-    assert.equals(vim.inspect(tree(named)), vim.inspect({ 'local', 'local/journal.lock' }),
-      'only the lock files at the unmapped path')
+    assert.falsy(uv.fs_stat(base .. '/named'), 'nothing at the unmapped path')
     vim.fn.delete(base, 'rf')
   end, { listing = function(seed) return vim.inspect(steps(seed)) end })
   config.options.segment_max_bytes = saved_max
