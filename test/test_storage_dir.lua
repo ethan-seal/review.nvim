@@ -1,6 +1,5 @@
 -- Tests for the per-project storage directory: project roots, :cd switching,
--- the one-time import from the legacy global file, and the deprecated
--- storage_file option
+-- and the deprecated storage_file option
 local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
 
@@ -397,8 +396,7 @@ end)
 -- The legacy global file, with comments in repo a, repo b and a sibling of a
 -- whose path has a as a prefix
 local function seed_legacy(a, b, v1)
-  local config = mods()
-  local legacy = config.legacy_storage_file()
+  local legacy = vim.fn.stdpath('data') .. '/quickfix-review.json'
   vim.fn.mkdir(vim.fn.fnamemodify(legacy, ':h'), 'p')
   local content
   if v1 then
@@ -420,118 +418,34 @@ local function seed_legacy(a, b, v1)
   return legacy
 end
 
-for _, v1 in ipairs({ true, false }) do
-  local label = v1 and 'v1' or 'v2'
-  storage_test('legacy ' .. label .. ' file: each project imports only its own, the file untouched', function()
-    local a = make_repo('iota')
-    local b = make_repo('kappa')
-    vim.fn.mkdir(a .. '2', 'p')
-    local legacy = seed_legacy(a, b, v1)
-    local bytes, before = read_bytes(legacy), stamp(legacy)
-    vim.uv.sleep(10)
-
-    cd(a)
-    local calls = capture_notify(function() restart() end)
+storage_test('a legacy global file is not imported: empty review, no notice, the file untouched', function()
+  local a, file_a = make_repo('iota')
+  local b = make_repo('kappa')
+  local legacy = seed_legacy(a, b, false)
+  local bytes = read_bytes(legacy)
+  cd(a)
+  local calls = capture_notify(function()
+    restart()
     local _, store = mods()
-    local list = store.all()
-    assert.length(list, 1, 'a imports one comment')
-    assert.equals(list[1].body, 'from a', 'its own comment')
-    assert.equals(list[1].kind, 'issue', 'kind kept')
-    local imported = mentioning(calls, 'imported 1 comments from ' .. legacy)
-    assert.length(imported, 1, 'one import notice')
-    local on_disk = saved(store.events_dir())
-    assert.length(on_disk, 1, 'one comment in the log')
-    assert.length(test_helper.log_ops(store.events_dir(), 'import'), 1, 'as one import event')
-    assert.equals(on_disk[1].text, nil, 'no legacy text field written')
-    if not v1 then
-      assert.equals(on_disk[1].id, '0000000000000001', 'id kept')
-      assert.equals(on_disk[1].response, 'ok', 'legacy text response merged')
-      assert.equals(on_disk[1].custom, 'kept', 'unknown field kept')
-    end
-
-    calls = capture_notify(function() cd(b) end)
-    list = store.all()
-    assert.length(list, 1, 'b imports one comment')
-    assert.equals(list[1].body, 'from b', 'b gets its own comment')
-    assert.length(mentioning(calls, 'imported 1 comments'), 1, 'one import notice for b')
-
-    assert.equals(read_bytes(legacy), bytes, 'legacy bytes unchanged')
-    assert.equals(stamp(legacy), before, 'legacy mtime unchanged')
-    assert.equals(vim.fn.filereadable(legacy .. '.pre-log.bak'), 0, 'legacy not moved aside')
+    assert.length(store.all(), 0, 'an empty review')
+    store.all()
   end)
-end
-
-for _, v1 in ipairs({ true, false }) do
-  local label = v1 and 'v1' or 'v2'
-  storage_test('legacy ' .. label .. ' file with a string storage_dir: every comment imported once', function()
-    local a = make_repo('upsilon')
-    local b = make_repo('phi')
-    vim.fn.mkdir(a .. '2', 'p')
-    local legacy = seed_legacy(a, b, v1)
-    local bytes = read_bytes(legacy)
-    local target = vim.fn.tempname() .. '-shared'
-
-    cd(a)
-    local calls = capture_notify(function() restart({ storage_dir = target }) end)
-    local _, store = mods()
-    assert.length(store.all(), 3, 'every comment imported')
-    assert.length(mentioning(calls, 'imported 3 comments from ' .. legacy), 1, 'one import notice')
-    assert.length(test_helper.log_ops(store.events_dir(), 'import'), 1, 'one import event')
-
-    calls = capture_notify(function() cd(b) end)
-    assert.length(store.all(), 3, 'same shared review in b')
-    assert.length(mentioning(calls, 'imported'), 0, 'no second import notice')
-    assert.length(test_helper.log_ops(store.events_dir(), 'import'), 1, 'still one import event')
-    assert.equals(read_bytes(legacy), bytes, 'legacy bytes unchanged')
-  end)
-end
-
-storage_test('a legacy file is not imported into a review rooted at $HOME', function()
-  -- A fake HOME (a temp dir, not a git repo): the real one is never touched
-  local original_home = vim.env.HOME
-  local dir = vim.fn.tempname() .. '-home'
-  vim.fn.mkdir(dir .. '/proj', 'p')
-  local home = vim.uv.fs_realpath(dir)
-  vim.env.HOME = home
-  local ok, err = pcall(function()
-    local config = mods()
-    local legacy = config.legacy_storage_file()
-    vim.fn.mkdir(vim.fn.fnamemodify(legacy, ':h'), 'p')
-    vim.fn.writefile({ vim.json.encode({ version = 2, comments = {
-      { id = '0000000000000001', filename = home .. '/proj/a.txt', lnum = 1, kind = 'issue', body = 'one',
-        created_at = 1 },
-      { id = '0000000000000002', filename = home .. '/b.txt', lnum = 2, kind = 'note', body = 'two',
-        created_at = 2 },
-    } }) }, legacy)
-    local bytes = read_bytes(legacy)
-
-    cd(home)
-    local calls = capture_notify(function()
-      restart()
-      local _, store = mods()
-      assert.equals(store.root(), home, 'the review is rooted at the fake HOME')
-      assert.length(store.all(), 0, 'nothing imported')
-      assert.length(store.all(), 0, 'nothing imported at the next sync')
-    end)
-    assert.length(mentioning(calls, 'imported'), 0, 'no import notice')
-    local warns = {}
-    for _, c in ipairs(calls) do
-      if c.level == vim.log.levels.WARN then table.insert(warns, c) end
-    end
-    assert.length(warns, 1, 'one warning')
-    assert.truthy(warns[1].msg:find(legacy, 1, true), 'the warning names the legacy file: ' .. warns[1].msg)
-    assert.length(vim.fn.glob(stdpath_dir(home) .. '/events/*', false, true), 0, 'no journal started')
-    assert.equals(read_bytes(legacy), bytes, 'legacy bytes unchanged')
-  end)
-  vim.env.HOME = original_home
-  vim.fn.delete(dir, 'rf')
-  if not ok then error(err, 0) end
+  assert.length(calls, 0, 'no notification')
+  local _, store = mods()
+  assert.falsy(vim.uv.fs_stat(store.events_dir()), 'no events/ written')
+  assert.equals(read_bytes(legacy), bytes, 'legacy bytes unchanged')
+  assert.truthy(store.add({ filename = file_a, lnum = 1, kind = 'note', body = 'first' }), 'added')
+  local on_disk = saved(store.events_dir())
+  assert.length(on_disk, 1, 'the journal holds one comment')
+  assert.equals(on_disk[1].body, 'first', 'only the new one')
+  assert.length(test_helper.log_ops(store.events_dir(), 'import'), 0, 'no import event')
+  assert.equals(read_bytes(legacy), bytes, 'legacy bytes still unchanged')
+  assert.equals(vim.fn.filereadable(legacy .. '.pre-log.bak'), 0, 'legacy not moved aside')
 end)
 
 storage_test('a storage_dir that cannot be created: setup and add report an error, never throw', function()
   local a, file_a = make_repo('sigma')
   local b = make_repo('tau')
-  seed_legacy(a, b, false)
   local blocker = vim.fn.tempname() .. '-blocker'
   vim.fn.writefile({ 'a file, not a dir' }, blocker)
   local target = blocker .. '/sub/dir'
@@ -541,7 +455,6 @@ storage_test('a storage_dir that cannot be created: setup and add report an erro
     ok, err = pcall(restart, { storage_dir = target })
   end)
   assert.truthy(ok, 'setup did not throw: ' .. tostring(err))
-  assert.truthy(#mentioning(calls, target) > 0, 'import failure names the dir')
   local _, store = mods()
   local added
   calls = capture_notify(function()
@@ -556,148 +469,6 @@ storage_test('a storage_dir that cannot be created: setup and add report an erro
   assert.equals(named[1].level, vim.log.levels.ERROR, 'at ERROR level')
   assert.length(store.all(), 0, 'nothing added')
   assert.equals(vim.fn.isdirectory(target), 0, 'dir not created')
-end)
-
-storage_test('import happens once: a cleared review is not re-imported', function()
-  local a = make_repo('lambda')
-  local b = make_repo('mu')
-  local c = make_repo('nu')
-  seed_legacy(a, b, false)
-  cd(a)
-  capture_notify(function() restart() end)
-  local _, store = mods()
-  assert.length(store.all(), 1, 'imported')
-  store.clear()
-
-  local calls = capture_notify(function() restart() end)
-  _, store = mods()
-  assert.length(store.all(), 0, 'nothing re-imported after restart')
-  assert.length(mentioning(calls, 'imported'), 0, 'no import notice')
-  assert.length(test_helper.log_ops(store.events_dir(), 'import'), 1, 'one import event in the log')
-
-  calls = capture_notify(function() cd(c) end)
-  assert.length(store.all(), 0, 'no comments for an unrelated project')
-  assert.length(mentioning(calls, 'imported'), 0, 'no notice for 0 imported')
-  -- An empty import starts no journal: the dir stays empty (so qfr.lua adopt
-  -- can fill it)
-  assert.equals(vim.fn.glob(store.events_dir() .. '/*.jsonl'), '', 'no journal for an empty import')
-end)
-
-storage_test('a failed legacy import is retried, not marked done by the next change', function()
-  local a, file_a = make_repo('chi')
-  local b = make_repo('psi')
-  local c = make_repo('omega')
-  seed_legacy(a, b, false)
-  cd(c)
-  capture_notify(function() restart() end)
-  local _, store = mods()
-  local dir_a = repo_dir(a)
-  local segment = require('quickfix-review.store.segment')
-  local original_create = segment.create
-  segment.create = function(dir, ...)
-    if vim.startswith(dir, dir_a .. '/') then return nil, 'ENOSPC' end
-    return original_create(dir, ...)
-  end
-  local ok, err = pcall(function()
-    local calls = capture_notify(function()
-      cd(a)
-      store.all()
-    end)
-    local failed = mentioning(calls, 'import from')
-    assert.truthy(#failed > 0, 'import failure reported')
-    assert.equals(failed[1].level, vim.log.levels.ERROR, 'at ERROR level')
-    assert.falsy(vim.uv.fs_stat(dir_a .. '/events/000001.jsonl'), 'no segment')
-  end)
-  segment.create = original_create
-  if not ok then error(err, 0) end
-
-  capture_notify(function()
-    assert.truthy(store.add({ filename = file_a, lnum = 2, kind = 'note', body = 'after' }), 'added')
-  end)
-  local bodies = {}
-  for _, cm in ipairs(store.all()) do bodies[cm.body] = true end
-  assert.truthy(bodies['from a'], 'legacy comment imported')
-  assert.truthy(bodies['after'], 'the change kept')
-  local records = test_helper.log_records(store.events_dir())
-  assert.equals(records[2] and records[2].op, 'import', 'the import is the first event')
-  assert.length(test_helper.log_ops(store.events_dir(), 'import'), 1, 'one import event')
-
-  capture_notify(function() restart() end)
-  _, store = mods()
-  assert.length(store.all(), 2, 'both after a restart')
-  assert.length(test_helper.log_ops(store.events_dir(), 'import'), 1, 'still one import event')
-end)
-
-storage_test('an import interrupted in this session leaves no journal and is imported again', function()
-  local a = make_repo('gimel')
-  local b = make_repo('dalet')
-  local c = make_repo('he')
-  seed_legacy(a, b, false)
-  cd(c)
-  capture_notify(function() restart() end)
-  local _, store = mods()
-  local dir_a = repo_dir(a)
-  local segment = require('quickfix-review.store.segment')
-  local original_create = segment.create
-  local torn = 0
-  -- A crash after the temp file's partial write, before its link: the
-  -- segment never exists, only a stray temp file
-  segment.create = function(dir, n, events, ...)
-    if dir == dir_a .. '/events' and torn == 0 then
-      torn = 1
-      local fh = io.open(dir .. '.tmp.1', 'wb')
-      fh:write(vim.json.encode(events[1]) .. '\n{"op":"imp')
-      fh:close()
-      return nil, 'short write'
-    end
-    return original_create(dir, n, events, ...)
-  end
-  local ok, err = pcall(function()
-    capture_notify(function()
-      cd(a)
-      store.all()
-    end)
-  end)
-  segment.create = original_create
-  if not ok then error(err, 0) end
-  assert.equals(torn, 1, 'the import was interrupted')
-  capture_notify(function() store.all() end)
-  assert.length(test_helper.segments_of(store.events_dir()), 1, 'one segment')
-  local list = store.all()
-  assert.length(list, 1, 'imported')
-  assert.equals(list[1].body, 'from a', 'the legacy comment')
-  assert.length(test_helper.log_ops(store.events_dir(), 'import'), 1, 'one import event')
-end)
-
-storage_test('a symlinked checkout imports comments saved under the real path', function()
-  local a = make_repo('xi')
-  local b = make_repo('omicron')
-  local link = vim.fn.tempname() .. '-xi-link'
-  assert.truthy(vim.uv.fs_symlink(a, link), 'symlink created')
-  seed_legacy(a, b, true)
-  cd(link)
-  capture_notify(function() restart() end)
-  local _, store = mods()
-  assert.length(store.all(), 1, 'imported through the symlink')
-  os.remove(link)
-end)
-
-storage_test('an invalid legacy file writes nothing and stays untouched', function()
-  local a = make_repo('pi')
-  local config = mods()
-  local legacy = config.legacy_storage_file()
-  vim.fn.mkdir(vim.fn.fnamemodify(legacy, ':h'), 'p')
-  vim.fn.writefile({ '{not json' }, legacy)
-  local bytes = read_bytes(legacy)
-  cd(a)
-  local calls = capture_notify(function() restart() end)
-  local _, store = mods()
-  assert.length(store.all(), 0, 'nothing imported')
-  assert.equals(vim.fn.filereadable(store.path()), 0, 'no comments.json')
-  assert.falsy(vim.uv.fs_stat(store.events_dir()), 'no journal')
-  assert.length(mentioning(calls, 'not importing'), 1, 'warned once')
-  store.all()
-  assert.equals(read_bytes(legacy), bytes, 'legacy untouched')
 end)
 
 storage_test('an explicit storage_file behaves as before: one file, no dirs, no import', function()
@@ -899,361 +670,6 @@ storage_test('a missing git (ENOENT) is "no repo": no warning and no respawn', f
   end)
   vim.system = original
   if not ok then error(err, 0) end
-end)
-
-storage_test('storage_file set to the legacy global file leaves it in place for per-project import', function()
-  local a, file_a = make_repo('upsilon')
-  local b = make_repo('phi')
-  local config = mods()
-  local legacy = seed_legacy(a, b, false)
-  local bytes = read_bytes(legacy)
-  cd(a)
-  local calls = capture_notify(function()
-    restart({ storage_file = config.legacy_storage_file() })
-    local _, store = mods()
-    assert.length(store.all(), 3, 'the explicit review holds every comment')
-  end)
-  assert.equals(read_bytes(legacy), bytes, 'the legacy file is left in place')
-  assert.equals(vim.fn.filereadable(legacy .. '.pre-log.bak'), 0, 'not renamed to .pre-log.bak')
-
-  -- A change and a sync: comments.json next to the log is looked at again
-  calls = capture_notify(function()
-    note(file_a, 'explicit note')
-    vim.api.nvim_exec_autocmds('CursorHold', {})
-    local _, store = mods()
-    store.all()
-  end)
-  assert.equals(read_bytes(legacy), bytes, 'still in place after a sync')
-  assert.length(mentioning(calls, 'reappeared'), 0, 'no "reappeared" warning')
-
-  local legacy_log = legacy .. '.events/000001.jsonl'
-  local log_bytes = read_bytes(legacy_log)
-  assert.truthy(log_bytes, 'the explicit review has a journal')
-  local had_state = vim.fn.filereadable(legacy .. '.state.json') == 1
-  local state_bytes = read_bytes(legacy .. '.state.json')
-
-  capture_notify(function() restart() end)
-  local _, store = mods()
-  local list = store.all()
-  local bodies = vim.tbl_map(function(c) return c.body end, list)
-  table.sort(bodies)
-  assert.equals(table.concat(bodies, '|'), 'explicit note|from a', 'a imports its comments, the explicit-mode one too, once each')
-  cd(b)
-  list = store.all()
-  assert.length(list, 1, 'b imports its comment')
-  assert.equals(list[1].body, 'from b', 'its own comment')
-  assert.equals(read_bytes(legacy_log), log_bytes, 'the legacy log is only read')
-  assert.equals(vim.fn.filereadable(legacy .. '.state.json') == 1, had_state, 'no legacy state.json created')
-  assert.equals(read_bytes(legacy .. '.state.json'), state_bytes, 'the legacy state.json is untouched')
-  assert.equals(read_bytes(legacy), bytes, 'the legacy file is untouched')
-end)
-
-storage_test('id-less legacy records are imported once after the legacy file changes', function()
-  local a = make_repo('rho')
-  local b = make_repo('sigma')
-  local config = mods()
-  local legacy = seed_legacy(a, b, true)
-  cd(a)
-  capture_notify(function()
-    restart({ storage_file = config.legacy_storage_file() })
-    local _, store = mods()
-    assert.length(store.all(), 3, 'the legacy log imports the file')
-  end)
-  -- The file changes after the log imported it (its sha no longer matches)
-  local content = vim.json.encode({
-    { filename = a .. '/a.txt', lnum = 1, col = 1, text = '[ISSUE] from a' },
-    { filename = b .. '/b.txt', lnum = 2, col = 1, text = '[NOTE] from b' },
-    { filename = a .. '2/c.txt', lnum = 3, col = 1, text = '[NOTE] from sibling' },
-    { filename = a .. '/a.txt', lnum = 2, col = 1, text = '[NOTE] added later' },
-  })
-  vim.fn.writefile({ content }, legacy)
-  local bytes = read_bytes(legacy)
-  capture_notify(function() restart() end)
-  local _, store = mods()
-  local bodies = vim.tbl_map(function(c) return c.body end, store.all())
-  table.sort(bodies)
-  assert.equals(table.concat(bodies, '|'), 'added later|from a', 'each comment imported once')
-  assert.equals(read_bytes(legacy), bytes, 'the legacy file is untouched')
-end)
-
-storage_test('a deleted id-less legacy record is not re-imported after the legacy file changes', function()
-  local a = make_repo('tau')
-  local b = make_repo('upsilon')
-  local config = mods()
-  local legacy = seed_legacy(a, b, true)
-  cd(a)
-  capture_notify(function()
-    restart({ storage_file = config.legacy_storage_file() })
-    local _, store = mods()
-    local mine = vim.tbl_filter(function(c) return c.body == 'from a' end, store.all())
-    assert.length(mine, 1, 'the id-less record is imported')
-    assert.equals(store.remove(mine[1].id), 1, 'deleted "from a"')
-  end)
-  -- The file changes after the review imported it (its sha no longer matches)
-  local content = vim.json.encode({
-    { filename = a .. '/a.txt', lnum = 1, col = 1, text = '[ISSUE] from a' },
-    { filename = b .. '/b.txt', lnum = 2, col = 1, text = '[NOTE] from b' },
-    { filename = a .. '2/c.txt', lnum = 3, col = 1, text = '[NOTE] from sibling' },
-    { filename = a .. '/a.txt', lnum = 2, col = 1, text = '[NOTE] added later' },
-  })
-  vim.fn.writefile({ content }, legacy)
-  capture_notify(function() restart() end)
-  local _, store = mods()
-  local bodies = vim.tbl_map(function(c) return c.body end, store.all())
-  assert.equals(table.concat(bodies, '|'), 'added later', 'only the new record is imported; "from a" stays deleted')
-end)
-
-storage_test('a comment deleted while storage_file pointed at the legacy file is not imported', function()
-  local a = make_repo('eta')
-  local b = make_repo('theta')
-  local config = mods()
-  seed_legacy(a, b, false)
-  cd(a)
-  capture_notify(function()
-    restart({ storage_file = config.legacy_storage_file() })
-    local _, store = mods()
-    assert.equals(store.remove('0000000000000001'), 1, 'deleted "from a"')
-  end)
-  capture_notify(function() restart() end)
-  local _, store = mods()
-  assert.length(store.all(), 0, 'the deleted comment stays deleted')
-end)
-
-storage_test('a legacy comment deleted and then pruned from the trash is not re-imported', function()
-  local a = make_repo('kappa')
-  local config = mods()
-  local keep = require('quickfix-review.reduce').TRASH_KEEP
-  local legacy = config.legacy_storage_file()
-  vim.fn.mkdir(vim.fn.fnamemodify(legacy, ':h'), 'p')
-  local comments = { { id = '0000000000000001', filename = a .. '/a.txt', lnum = 1, kind = 'note', body = 'X',
-    created_at = 1 } }
-  for i = 1, keep do
-    comments[#comments + 1] = { id = string.format('1%015d', i), filename = a .. '/a.txt', lnum = i + 1,
-      kind = 'note', body = 'other ' .. i, created_at = i + 1 }
-  end
-  vim.fn.writefile({ vim.json.encode({ version = 2, comments = comments }) }, legacy)
-  cd(a)
-  capture_notify(function()
-    restart({ storage_file = config.legacy_storage_file() })
-    local _, store = mods()
-    assert.length(store.all(), keep + 1, 'the legacy review imports the file')
-    assert.equals(store.remove('0000000000000001'), 1, 'deleted X')
-    -- One clear of TRASH_KEEP comments: the newest removals, kept whole, so
-    -- X's older removal is pruned from the trash
-    store.clear()
-    assert.length(store.all(), 0, 'all cleared')
-  end)
-  -- The file changes after the review imported it
-  comments[#comments + 1] = { id = '2000000000000001', filename = a .. '/a.txt', lnum = 9999, kind = 'note',
-    body = 'added later', created_at = 99999 }
-  vim.fn.writefile({ vim.json.encode({ version = 2, comments = comments }) }, legacy)
-  capture_notify(function() restart() end)
-  local _, store = mods()
-  local bodies = vim.tbl_map(function(c) return c.body end, store.all())
-  assert.equals(table.concat(bodies, '|'), 'added later', 'only the new record is imported; X stays deleted')
-end)
-
-storage_test('a legacy log with no legacy file is imported per project', function()
-  local a, file_a = make_repo('iota')
-  local config = mods()
-  local legacy = config.legacy_storage_file()
-  vim.fn.mkdir(vim.fn.fnamemodify(legacy, ':h'), 'p')
-  cd(a)
-  capture_notify(function()
-    restart({ storage_file = legacy })
-    note(file_a, 'log only')
-  end)
-  assert.equals(vim.fn.filereadable(legacy), 0, 'no legacy JSON file')
-  local calls = capture_notify(function() restart() end)
-  local _, store = mods()
-  local list = store.all()
-  assert.length(list, 1, 'the explicit-mode note is imported')
-  assert.equals(list[1].body, 'log only', 'its body')
-  assert.length(mentioning(calls, 'imported 1 comments from ' .. legacy .. '.events'), 1, 'names the journal')
-end)
-
-storage_test('a legacy file renamed to .pre-log.bak by an older version is still imported', function()
-  local a = make_repo('chi')
-  local b = make_repo('psi')
-  local legacy = seed_legacy(a, b, false)
-  assert.truthy(vim.uv.fs_rename(legacy, legacy .. '.pre-log.bak'), 'renamed as the old code did')
-  cd(a)
-  local calls = capture_notify(function() restart() end)
-  local _, store = mods()
-  local list = store.all()
-  assert.length(list, 1, 'imported from the .pre-log.bak')
-  assert.equals(list[1].body, 'from a', 'its own comment')
-  assert.length(mentioning(calls, 'imported 1 comments from ' .. legacy .. '.pre-log.bak'), 1, 'names the source')
-end)
-
-storage_test('a legacy record with only a bufnr is not imported onto an open buffer', function()
-  local a, file_a = make_repo('omega')
-  local config = mods()
-  local legacy = config.legacy_storage_file()
-  vim.fn.mkdir(vim.fn.fnamemodify(legacy, ':h'), 'p')
-  -- A buffer under repo a, whose number the old record happens to name
-  local buf = vim.fn.bufadd(file_a)
-  vim.fn.bufload(buf)
-  local content = vim.json.encode({ { bufnr = buf, lnum = 1, col = 1, text = '[NOTE] orphan' } })
-  vim.fn.writefile({ content }, legacy)
-  cd(a)
-  local store
-  local calls = capture_notify(function()
-    restart()
-    _, store = mods()
-    assert.length(store.all(), 0, 'not attached to the open buffer\'s file')
-  end)
-  -- It names no file, so no project's: warned about only beside an import
-  assert.length(mentioning(calls, 'not importing'), 0, 'nothing imported, nothing warned')
-  assert.equals(read_bytes(legacy), content .. '\n', 'legacy file unchanged')
-  vim.cmd('bwipeout! ' .. buf)
-end)
-
-storage_test('another project\'s invalid legacy records are not warned about', function()
-  local a = make_repo('omega2')
-  local b = make_repo('omega3')
-  local config = mods()
-  local legacy = config.legacy_storage_file()
-  vim.fn.mkdir(vim.fn.fnamemodify(legacy, ':h'), 'p')
-  vim.fn.writefile({ vim.json.encode({
-    { filename = b .. '/omega3.txt', lnum = 'x', col = 1, text = '[NOTE] bad' },
-    { filename = b .. '/omega3.txt', lnum = 1, col = 1, text = '[NOTE] good' },
-  }) }, legacy)
-  for _ = 1, 2 do
-    local store
-    local calls = capture_notify(function()
-      cd(a) -- a :cd syncs too
-      restart()
-      _, store = mods()
-      assert.length(store.all(), 0, 'nothing for repo a')
-    end)
-    assert.length(mentioning(calls, 'not importing'), 0, 'b\'s record not warned about in a')
-  end
-  local store
-  local calls = capture_notify(function()
-    cd(b) -- a :cd syncs too
-    restart()
-    _, store = mods()
-    assert.length(store.all(), 1, 'b imports its valid record')
-  end)
-  local warns = mentioning(calls, 'not importing 1 comment')
-  assert.length(warns, 1, 'b warned about its dropped record')
-  assert.equals(warns[1].level, vim.log.levels.WARN, 'at WARN level')
-end)
-
-storage_test('an import warns only about its own project\'s invalid records', function()
-  local a, file_a = make_repo('omega4')
-  local b = make_repo('omega5')
-  local config = mods()
-  local legacy = config.legacy_storage_file()
-  vim.fn.mkdir(vim.fn.fnamemodify(legacy, ':h'), 'p')
-  vim.fn.writefile({ vim.json.encode({
-    { filename = file_a, lnum = 1, col = 1, text = '[NOTE] from a' },
-    { filename = b .. '/omega5.txt', lnum = 'x', col = 1, text = '[NOTE] bad' },
-  }) }, legacy)
-  cd(a)
-  local calls = capture_notify(function()
-    restart()
-    local _, store = mods()
-    assert.length(store.all(), 1, 'a imports its record')
-  end)
-  assert.length(mentioning(calls, 'not importing'), 0, 'b\'s record not warned about')
-end)
-
--- log.append failing for every path under `dir` while fn runs
--- Run fn with the review journal under `dir` failing to start
-local function with_failing_append(dir, fn)
-  local segment = require('quickfix-review.store.segment')
-  local original_create = segment.create
-  segment.create = function(path, ...)
-    if vim.startswith(path, dir .. '/') then return nil, 'ENOSPC' end
-    return original_create(path, ...)
-  end
-  local ok, err = pcall(fn)
-  segment.create = original_create
-  if not ok then error(err, 0) end
-end
-
-storage_test('a failing legacy import warns once, not at every sync', function()
-  local a = make_repo('kappa')
-  local c = make_repo('lambda')
-  local config = mods()
-  local legacy = config.legacy_storage_file()
-  vim.fn.mkdir(vim.fn.fnamemodify(legacy, ':h'), 'p')
-  vim.fn.writefile({ vim.json.encode({
-    { filename = a .. '/a.txt', lnum = 1, col = 1, text = '[NOTE] kept' },
-    { lnum = 1, col = 1, text = '[NOTE] no file' },
-  }) }, legacy)
-  cd(c)
-  capture_notify(function() restart() end)
-  local _, store = mods()
-  with_failing_append(repo_dir(a), function()
-    local calls = capture_notify(function()
-      cd(a)
-      for _ = 1, 3 do store.all() end
-    end)
-    assert.length(mentioning(calls, 'not importing 1 comment'), 1, 'the dropped record warned about once')
-    assert.length(mentioning(calls, 'import from'), 1, 'the failure reported once')
-  end)
-end)
-
-storage_test('an unreadable legacy log is warned about once while the import keeps failing', function()
-  local a = make_repo('mu')
-  local b = make_repo('nu')
-  local c = make_repo('xi')
-  local legacy = seed_legacy(a, b, false)
-  vim.fn.mkdir(legacy .. '.events', 'p')
-  vim.fn.writefile({ '{"op":"header","v":99,"journal_id":"00000000000000aa","seg":1}' }, legacy .. '.events/000001.jsonl')
-  cd(c)
-  capture_notify(function() restart() end)
-  local _, store = mods()
-  with_failing_append(repo_dir(a), function()
-    local calls = capture_notify(function()
-      cd(a)
-      for _ = 1, 3 do store.all() end
-    end)
-    assert.length(mentioning(calls, 'not importing from ' .. legacy .. '.events'), 1, 'warned once')
-  end)
-end)
-
-storage_test('a failed import retried by a change does not start the log without it', function()
-  local a, file_a = make_repo('rho2')
-  local b = make_repo('sigma2')
-  local c = make_repo('tau2')
-  seed_legacy(a, b, false)
-  cd(c)
-  capture_notify(function() restart() end)
-  local _, store = mods()
-  local segment = require('quickfix-review.store.segment')
-  local original_create = segment.create
-  segment.create = function(dir, n, events, ...)
-    for _, ev in ipairs(events) do
-      if ev.op == 'import' then return nil, 'ENOSPC' end
-    end
-    return original_create(dir, n, events, ...)
-  end
-  local ok, err = pcall(function()
-    capture_notify(function()
-      cd(a)
-      assert.falsy(store.add({ filename = file_a, lnum = 2, kind = 'note', body = 'first' }), 'the add refused')
-    end)
-    -- (events/ itself may exist: the lock seeds its .gitattributes)
-    assert.equals(vim.fn.glob(store.events_dir() .. '/*.jsonl'), '', 'no journal started without the import')
-  end)
-  segment.create = original_create
-  if not ok then error(err, 0) end
-
-  local bodies = {}
-  capture_notify(function()
-    for _, cm in ipairs(store.all()) do bodies[cm.body] = true end
-  end)
-  assert.truthy(bodies['from a'], 'the legacy comment imported once the import works')
-  capture_notify(function() restart() end)
-  _, store = mods()
-  bodies = {}
-  for _, cm in ipairs(store.all()) do bodies[cm.body] = true end
-  assert.truthy(bodies['from a'], 'still there after a restart')
-  assert.length(test_helper.log_ops(store.events_dir(), 'import'), 1, 'one import event')
 end)
 
 storage_test('a retry window expiring between the snapshot and the add keeps both in one dir', function()
@@ -1506,40 +922,6 @@ storage_test('qfr.lua adopt after moving the project: the comment is at the same
   assert.length(store.all(), 2, 'added to the adopted review')
   assert.equals(read_bytes(old .. '/events/' .. names[#names]), before, 'the old review is unchanged')
   assert.length(saved(old .. '/events'), 1, 'the old review still holds one comment')
-end)
-
-storage_test('qfr.lua adopt after moving the project, with a legacy global file to import from', function()
-  local a, file = make_plain('omi')
-  local x = make_plain('omx')
-  local y = make_plain('omy')
-  -- Comments only outside the project: nothing to import into it
-  local legacy = seed_legacy(x, y, false)
-  cd(a)
-  restart()
-  local _, store = mods()
-  assert.truthy(store.add({ filename = file, lnum = 3, kind = 'note', body = 'legacy moved' }), 'added')
-  local old = stdpath_dir(a)
-  assert.equals(store.dir(), old, 'in the default dir')
-  cd(original_cwd)
-  local moved = a .. '-moved'
-  assert.truthy(vim.uv.fs_rename(a, moved), 'project moved')
-  moved = vim.uv.fs_realpath(moved)
-  cd(moved)
-  restart()
-  _, store = mods()
-  assert.length(store.all(), 0, 'the moved project starts with an empty review')
-  local new = store.dir()
-  assert.not_equals(new, old, 'in another dir')
-  -- The legacy import ran and found nothing: the dir holds no journal
-  assert.length(segment_files(new), 0, 'no journal started by an empty import')
-  local ok, res = adopt_review(old)
-  assert.truthy(ok, 'adopted: ' .. tostring(res))
-  local all = store.all()
-  assert.length(all, 1, 'the comment is adopted')
-  assert.equals(all[1].filename, moved .. '/omi.txt', 'at the same file, in its new place')
-  assert.equals(all[1].lnum, 3, 'at the same line')
-  assert.equals(all[1].body, 'legacy moved', 'the comment')
-  assert.truthy(vim.fn.filereadable(legacy) == 1, 'the legacy file is still there')
 end)
 
 storage_test('qfr.lua adopt refuses when the current project already has a review', function()
@@ -2355,34 +1737,6 @@ storage_test('a review left in stdpath gets one notice and no import; qfr.lua ad
   for _, c in ipairs(list) do ids[c.id] = true end
   assert.length(list, 2, 'export lists the two adopted comments')
   assert.truthy(ids.old1 and ids.old2, 'by id')
-end)
-
-storage_test('with a legacy file too, the moved notice still stops the import, before and after qfr.lua adopt', function()
-  local a, file = make_repo('migl')
-  local b = make_plain('miglb')
-  local legacy = seed_legacy(a, b)
-  local legacy_bytes = read_bytes(legacy)
-  local old = stdpath_dir(a)
-  write_absolute_review(old, { { id = 'old1', filename = file, lnum = 2 }, { id = 'old2', filename = file, lnum = 3 } })
-  cd(a)
-  local calls = capture_notify(function()
-    restart()
-    local _, store = mods()
-    assert.length(store.all(), 0, 'nothing is imported')
-    store.all()
-  end)
-  assert.length(mentioning(calls, 'is now kept in ' .. repo_dir(a)), 1, 'one notice')
-  assert.length(test_helper.segments_of(repo_dir(a) .. '/events'), 0, 'import_legacy did not run')
-  local ok, res = adopt_review(old)
-  assert.truthy(ok, 'adopted: ' .. tostring(res))
-  local again = capture_notify(function()
-    restart()
-    local _, store = mods()
-    assert.length(store.all(), 2, 'the adopted two, and not the legacy file\'s')
-  end)
-  assert.length(mentioning(again, 'is now kept in'), 0, 'no notice once adopted')
-  assert.length(test_helper.log_ops(repo_dir(a) .. '/events', 'import'), 0, 'the legacy file is still not imported')
-  assert.equals(read_bytes(legacy), legacy_bytes, 'the legacy file is untouched')
 end)
 
 storage_test('adding a comment before qfr.lua adopt makes the adopt refuse', function()

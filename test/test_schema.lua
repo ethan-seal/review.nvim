@@ -582,8 +582,8 @@ assert.run_test('a v1 record with only a bufnr is not attached to whatever buffe
 end)
 
 -- Every path that drops records keeps the original bytes: migration renames
--- the file to .pre-log.bak (above), and the legacy global import only reads
--- its file. There is no separate repair rewrite that needs its own backup.
+-- the file to .pre-log.bak (above). There is no separate repair rewrite
+-- that needs its own backup.
 assert.run_test('a non-finite lnum is dropped, not a save failure', function()
   -- Raw JSON: vim.json.encode refuses inf, but a file may hold it
   local json = '{"version":2,"comments":['

@@ -92,13 +92,9 @@ function M.locked(loc, fn)
 end
 
 -- Apply events read from a segment to `state`, noting imports in
--- `imports`; `where` names the file, for the duplicate warning. When
--- `ids` is a table, every comment id the events mention is set in it, and
--- when `records` is a list too, every comment record they carry is appended
--- to it (reduce.event_ids, read before the event is applied and pruned)
-local function apply(state, imports, events, where, ids, records)
+-- `imports`; `where` names the file, for the duplicate warning
+local function apply(state, imports, events, where)
   for _, ev in ipairs(events) do
-    if ids then reduce.event_ids(ev, ids, records) end
     if ev.op == 'import' and type(ev.source_sha256) == 'string' then
       imports[ev.source_sha256] = true
     end
@@ -113,12 +109,12 @@ end
 
 -- Where events read from the journal go: sink(events, path, from, to), the
 -- events of bytes [from, to) of the segment at `path`, applies them to
--- `state` (apply, with `ids` and `records`) and counts them. Returns sink,
--- and a function giving how many events it was handed
-local function sink_into(state, imports, ids, records)
+-- `state` and counts them. Returns sink, and a function giving how many
+-- events it was handed
+local function sink_into(state, imports)
   local count = 0
   local function sink(events, path)
-    apply(state, imports, events, path, ids, records)
+    apply(state, imports, events, path)
     count = count + #events
   end
   return sink, function() return count end
@@ -158,11 +154,9 @@ local TRIES = 3
 
 -- Replay the journal in `events` into a new state, from segment 1,
 -- through a reader (store/reader.lua) that is then where the journal was
--- read to. Only reads. When `ids` is a table, the ids the replayed events
--- mention are collected in it (see apply) and returned as .ids, and with
--- `records` a list the comment records they carry, returned as .records.
+-- read to. Only reads.
 --
--- Property: what is returned (the state, imports, ids and records) is of
+-- Property: what is returned (the state and imports) is of
 -- the complete lines of exactly the bytes the reader says it has read.
 --
 -- A replay is up to TRIES tries, each one: inspect (its checks only),
@@ -174,18 +168,15 @@ local TRIES = 3
 --   segment's stat identity, which reader.read compares later (a git
 --   rewrite of a sealed segment reloads the review).
 -- - Rule B, a try is kept whole or not at all. Each try builds its own
---   state, reader, ids and records, and only a try whose reader.read
---   returned true is returned, its ids and records copied into the
---   caller's: a stale try's lines are of bytes that no longer exist.
--- Returns: { state, imports, reader, journal_id, ids, records }, or nil and
--- an error
-function M.replay(events, ids, records)
+--   state and reader, and only a try whose reader.read returned true is
+--   returned: a stale try's lines are of bytes that no longer exist.
+-- Returns: { state, imports, reader, journal_id }, or nil and an error
+function M.replay(events)
   for _ = 1, TRIES do
     local j, err = M.inspect(events)
     if not j then return nil, err end
     local state, imports = reduce.new(), {}
-    local try_ids, try_records = ids and {} or nil, records and {} or nil
-    local sink = sink_into(state, imports, try_ids, try_records)
+    local sink = sink_into(state, imports)
     local function seen(path) return seen_lines(path, j.journal_id) end
     -- Through the module table, so tests can wrap reader.new and reader.read
     local R, rerr = reader.new(events, j.journal_id, sink, seen)
@@ -194,14 +185,7 @@ function M.replay(events, ids, records)
       local res, perr = reader.read(R, sink)
       if res == nil then return nil, perr end
       if res == true then
-        if ids then
-          for id in pairs(try_ids) do ids[id] = true end
-        end
-        if records then vim.list_extend(records, try_records) end
-        return {
-          state = state, imports = imports, reader = R, journal_id = j.journal_id,
-          ids = ids, records = records,
-        }
+        return { state = state, imports = imports, reader = R, journal_id = j.journal_id }
       end
     end
   end

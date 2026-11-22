@@ -218,26 +218,6 @@ assert.run_test('clear empties the review with one clear event', function()
   assert.length(test_helper.log_ops(events_path(dir, data), 'clear'), 1, 'nothing more logged')
 end)
 
-assert.run_test('legacy import notice goes to stderr; stdout stays JSON; no re-import after clear', function()
-  local dir = make_repo('legacy')
-  local data = fresh_data()
-  local legacy = data .. '/nvim/quickfix-review.json'
-  vim.fn.mkdir(data .. '/nvim', 'p')
-  vim.fn.writefile({ vim.json.encode({
-    { filename = dir .. '/legacy.txt', lnum = 2, col = 1, text = '[ISSUE] from legacy | Response: ok' },
-  }) }, legacy)
-  local list, r = export(dir, data)
-  assert.length(list, 1, 'legacy comment imported')
-  assert.equals(list[1].kind, 'issue', 'kind parsed from the legacy text')
-  assert.equals(list[1].body, 'from legacy', 'body parsed from the legacy text')
-  assert.equals(list[1].response, 'ok', 'response parsed from the legacy text')
-  assert.truthy(r.stderr:find('imported 1 comments', 1, true), 'import notice on stderr')
-  assert.equals(qfr(dir, data, 'clear').code, 0, 'clear exits 0')
-  assert.length(export(dir, data), 0, 'review empty after clear')
-  assert.length(export(dir, data), 0, 'still empty: legacy not re-imported')
-  assert.equals(vim.fn.filereadable(legacy), 1, 'legacy file left in place')
-end)
-
 assert.run_test('export of a review that cannot be read fails with nothing on stdout', function()
   local dir = make_repo('unreadable')
   local data = fresh_data()

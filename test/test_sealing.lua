@@ -605,44 +605,30 @@ local function fixture_journal()
 end
 
 -- What a replay returned, printed: its state's comments, trash and
--- removals, its imports, ids and records
+-- removals, and its imports
 local function replayed(r)
   local function keys(t)
-    if t == nil then return nil end
     local out = vim.tbl_keys(t)
     table.sort(out)
     return out
-  end
-  local records
-  if r.records then
-    records = {}
-    for i, c in ipairs(r.records) do records[i] = c.id .. ':' .. c.body end
   end
   local removed = {}
   for i, x in ipairs(r.state.removed) do removed[i] = x.id .. ':' .. x.op .. ':' .. x.eid end
   return vim.inspect({
     comments = bodies(r.state.comments), trash = keys(r.state.trash), removed = removed,
-    imports = keys(r.imports), ids = keys(r.ids), records = records,
+    imports = keys(r.imports),
   })
 end
 
-assert.run_test('migrate\'s and adopt\'s replays of a journal return the same state, ids and records as a fixture', function()
+assert.run_test('a replay of a journal returns the same state as a fixture', function()
   local journal = require('quickfix-review.store.journal')
   local dir = fixture_journal()
   local ok, err = pcall(function()
-    -- As migrate's legacy_review calls it
-    local r, rerr = journal.replay(dir, {}, {})
+    local r, rerr = journal.replay(dir)
     assert.truthy(r, 'replayed: ' .. tostring(rerr))
     assert.equals(replayed(r), vim.inspect({
       comments = 'ALPHA,gamma,delta', trash = { 'b' }, removed = { 'b:delete:e4' }, imports = { 'sha-c' },
-      ids = { 'a', 'b', 'c', 'd' }, records = { 'a:alpha', 'b:beta', 'c:gamma', 'd:delta' },
-    }), 'with ids and records')
-    -- As adopt and migrate's moved_to_repo call it
-    r, rerr = journal.replay(dir)
-    assert.truthy(r, 'replayed: ' .. tostring(rerr))
-    assert.equals(replayed(r), vim.inspect({
-      comments = 'ALPHA,gamma,delta', trash = { 'b' }, removed = { 'b:delete:e4' }, imports = { 'sha-c' },
-    }), 'without')
+    }), 'replayed')
   end)
   vim.fn.delete(dir, 'rf')
   if not ok then error(err, 0) end
@@ -766,15 +752,10 @@ assert.run_test('sealing after a rewrite more than 256 bytes back warns of nothi
   assert.equals(bodies(list), 'ONE,' .. LONG .. ',three', 'the next sync shows the rewritten comments')
 end)
 
-assert.run_test('a stale try leaves no ids: a replay with ids and records holds each comment once', function()
+assert.run_test('a stale try is dropped: a replay holds each comment once', function()
   local journal = require('quickfix-review.store.journal')
   local reader = require('quickfix-review.store.reader')
   local dir = fixture_journal()
-  local sets = {}
-  local ids = setmetatable({}, { __newindex = function(t, k, v)
-    sets[k] = (sets[k] or 0) + 1
-    rawset(t, k, v)
-  end })
   local original = reader.read
   local reads = 0
   reader.read = function(...)
@@ -783,14 +764,12 @@ assert.run_test('a stale try leaves no ids: a replay with ids and records holds 
     return original(...)
   end
   local ok, err = pcall(function()
-    local r, rerr = journal.replay(dir, ids, {})
+    local r, rerr = journal.replay(dir)
     assert.truthy(r, 'replayed: ' .. tostring(rerr))
     assert.equals(reads, 2, 'a stale try, then one that read')
     assert.equals(replayed(r), vim.inspect({
       comments = 'ALPHA,gamma,delta', trash = { 'b' }, removed = { 'b:delete:e4' }, imports = { 'sha-c' },
-      ids = { 'a', 'b', 'c', 'd' }, records = { 'a:alpha', 'b:beta', 'c:gamma', 'd:delta' },
-    }), 'each record once')
-    assert.equals(vim.inspect(sets), vim.inspect({ a = 1, b = 1, c = 1, d = 1 }), 'each id set once')
+    }), 'each comment once')
   end)
   reader.read = original
   vim.fn.delete(dir, 'rf')

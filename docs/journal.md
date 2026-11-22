@@ -319,15 +319,6 @@ Corrections to the plan above, and where the code differs from it.
   `store/sync.lua` no longer call `journal.reset/reduced/synced/set_readonly/
   unsaved`; they use `switch`, `load`, `load_readonly`,
   `read_tail`, `create`, `append` and the state views.
-- **The legacy import follows the legacy review's journal**: with
-  `storage_file` once set to the legacy global file, its review is read from
-  `<legacy>.events/` (nothing else is read). When the legacy file changed after that
-  review imported it, its records are re-imported only if their ids appear
-  in none of the review's raw events (every event is replayed),
-  not merely if its pruned state lacks them: a deletion
-  pruned from the bounded trash is not resurrected. An id-less record is
-  matched by file name, line and body against every comment record those
-  events carried (and the live comments), so a deleted one stays deleted too.
 - **No save command.** Every change is in the journal as it is made.
 - **Code layout.** Segment files (listing, paths, `.refs`, `create`, durable
   writes) are in `store/segment.lua`.

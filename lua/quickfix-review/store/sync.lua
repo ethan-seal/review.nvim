@@ -138,12 +138,6 @@ function M.mutate_at(loc, build, opts)
     local events, res = build()
     if #events == 0 then return res end
     if journal.mode() == nil then
-      -- The legacy import (retried by the sync above) failed: a journal
-      -- started by this change would mark the project imported without it
-      if migrate.import_failed(loc) then
-        return nil, 'Not changing the review: the import of legacy comments into ' .. loc.events
-          .. ' failed, and the review can\'t be started without it'
-      end
       local created, cerr = journal.create(loc, {})
       if not created then return nil, 'Could not start the review in ' .. loc.events .. ': ' .. tostring(cerr) end
       if not data() or journal.mode() ~= 'v3' then return nil, 'Could not start the review in ' .. loc.events end

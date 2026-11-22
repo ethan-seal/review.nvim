@@ -23,7 +23,7 @@ scripts/test.sh && echo "PASSED" || echo "FAILED"
 
 **Always go through `scripts/test.sh`.** It creates a throwaway directory and exports:
 
-- `XDG_DATA_HOME` pointing into it, so `stdpath('data')` (the default storage dir and the legacy global file) never touches your real reviews;
+- `XDG_DATA_HOME` pointing into it, so `stdpath('data')` (the default storage dir) never touches your real reviews;
 - `QFR_TEST_WORKDIR`, a throwaway working directory that `test/init.lua` changes into, so files the tests write by relative path (`test_file.txt`) never land in the repository;
 - `QFR_TEST_ROOT`, the repository root, which `test/init.lua` prepends to the runtime path so this checkout (not an installed copy) is loaded;
 - `QFR_TEST_HERMETIC=1`. `test/init.lua` refuses to run without it, so running a test file directly with `nvim` fails immediately instead of touching real data.

@@ -466,11 +466,6 @@ assert.run_test('replies survive delete then restore', function()
   assert.equals(reduce.get(state, 'a').replies[1].text, 'kept', 'the turn is back')
 end)
 
-assert.run_test('event_ids notes the id of a reply', function()
-  local into = reduce.event_ids(reply('a', 'e1', 'agent', 'reply', 'x'), {})
-  assert.truthy(into.a, 'noted')
-end)
-
 test_helper.cleanup_test_environment()
 
 return assert

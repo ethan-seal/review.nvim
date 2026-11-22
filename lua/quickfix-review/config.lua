@@ -97,13 +97,6 @@ M.defaults = {
   },
 }
 
--- The old default storage_file, one global file for every project. Read (never
--- written) once per project to import that project's comments. Evaluated on
--- each call so a changed XDG_DATA_HOME is honoured.
-function M.legacy_storage_file()
-  return vim.fn.stdpath('data') .. '/quickfix-review.json'
-end
-
 -- Order of the default comment types, used wherever types are listed
 M.default_type_order = { 'issue', 'suggestion', 'note', 'praise', 'question', 'insight' }
 
