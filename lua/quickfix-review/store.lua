@@ -469,6 +469,7 @@ end
 utils.bind_store({
   range = function(c) return M.range(c) end,
   is_outdated = function(c) return M.is_outdated(c) end,
+  is_approved = function(c) return M.is_approved(c) end,
   hash = function(lines) return snapshots.hash(lines) end,
 })
 

@@ -3,12 +3,13 @@ local M = {}
 local config = require('quickfix-review.config')
 
 -- What utils needs from the layers above it (it is a leaf, so it cannot
--- require them): { range, is_outdated, hash }, set by store.lua when it loads
--- (see bind_store)
+-- require them): { range, is_outdated, is_approved, hash }, set by store.lua
+-- when it loads (see bind_store)
 local hooks = {}
 
--- Set the store functions refresh_buffer_signs and range_in use: range and
--- is_outdated (store.range, store.is_outdated) and hash (snapshots.hash)
+-- Set the store functions refresh_buffer_signs and range_in use: range,
+-- is_outdated and is_approved (store.range, store.is_outdated,
+-- store.is_approved) and hash (snapshots.hash)
 function M.bind_store(h)
   hooks = h
 end
@@ -75,10 +76,14 @@ end
 function M.init_highlights()
   -- The sign highlight of a comment whose code changed since it was made
   vim.api.nvim_set_hl(0, M.OUTDATED_HL, { link = 'DiagnosticWarn', default = true })
+  -- The sign highlight of a line whose comments are all approved
+  vim.api.nvim_set_hl(0, M.APPROVED_HL, { link = 'DiagnosticOk', default = true })
 end
 
 -- Highlight group for the signs of outdated comments
 M.OUTDATED_HL = 'QuickfixReviewOutdated'
+-- Highlight group for the signs of a line whose comments are all approved
+M.APPROVED_HL = 'QuickfixReviewApproved'
 
 -- Resolved (symlink-free) paths; only hits are cached, so a file created
 -- later in the session is still resolved once it exists
@@ -144,13 +149,21 @@ local function make_extmark_opts(text, hl_group, prio)
   }
 end
 
+-- The sign highlight of a line: outdated over approved over the type's own
+local function line_hl(info, type_hl)
+  if info.outdated then return M.OUTDATED_HL end
+  if info.approved then return M.APPROVED_HL end
+  return type_hl
+end
+
 -- Refresh all signs for a buffer, showing count when multiple comments overlap
 -- This clears and re-renders all signs, consolidating overlapping start/end lines.
 -- Positions come from `positions` when given (track.positions(file), read
 -- once for the whole file), else from store.range per comment (the tracking
 -- extmarks, see track.lua); a diff buffer never reads `positions`. Only this
 -- sign namespace is cleared. A line with an outdated comment gets the
--- QuickfixReviewOutdated highlight.
+-- QuickfixReviewOutdated highlight; else a line whose comments are all
+-- approved gets QuickfixReviewApproved.
 function M.refresh_buffer_signs(bufnr, file, comments, positions)
   if bufnr <= 0 or vim.fn.bufexists(bufnr) ~= 1 then return end
 
@@ -158,7 +171,8 @@ function M.refresh_buffer_signs(bufnr, file, comments, positions)
   vim.api.nvim_buf_clear_namespace(bufnr, M.get_ns_id(), 0, -1)
 
   -- Collect all comments for this file
-  -- Track: line -> { count = N, types = {type1, type2, ...}, is_continuation = bool }
+  -- Track: line -> { count = N, types = {type1, type2, ...}, is_continuation = bool,
+  --   outdated = any comment outdated, approved = every comment approved }
   local line_info = {}
   -- Ranges are clamped to the buffer at use (a hand-edited or foreign record
   -- may carry a huge end_lnum): the per-line loop below never runs past it
@@ -183,35 +197,37 @@ function M.refresh_buffer_signs(bufnr, file, comments, positions)
     end
     if start_line and start_line <= buf_line_count then
       local comment_type = item.kind
+      local approved = hooks.is_approved(item)
+
+      -- Count `item` on `line`
+      local function track(line, is_continuation)
+        local info = line_info[line]
+        if not info then
+          info = { count = 0, types = {}, is_continuation = is_continuation, approved = true }
+          line_info[line] = info
+        end
+        info.outdated = info.outdated or outdated
+        info.approved = info.approved and approved
+        table.insert(info.types, comment_type)
+        return info
+      end
 
       -- Track start line
-      if not line_info[start_line] then
-        line_info[start_line] = { count = 0, types = {}, is_continuation = false }
-      end
-      line_info[start_line].count = line_info[start_line].count + 1
-      line_info[start_line].outdated = line_info[start_line].outdated or outdated
-      table.insert(line_info[start_line].types, comment_type)
+      local info = track(start_line, false)
+      info.count = info.count + 1
 
       -- Track end line (if different from start)
       if end_line ~= start_line then
-        if not line_info[end_line] then
-          line_info[end_line] = { count = 0, types = {}, is_continuation = false }
-        end
-        line_info[end_line].count = line_info[end_line].count + 1
-        line_info[end_line].outdated = line_info[end_line].outdated or outdated
-        table.insert(line_info[end_line].types, comment_type)
+        info = track(end_line, false)
+        info.count = info.count + 1
 
         -- Track continuation lines (middle lines)
         for line = math.max(start_line + 1, 1), math.min(end_line - 1, buf_line_count) do
-          if not line_info[line] then
-            line_info[line] = { count = 0, types = {}, is_continuation = true }
-          end
+          info = track(line, true)
           -- Only mark as continuation if not already a start/end line
-          if line_info[line].count == 0 then
-            line_info[line].is_continuation = true
+          if info.count == 0 then
+            info.is_continuation = true
           end
-          line_info[line].outdated = line_info[line].outdated or outdated
-          table.insert(line_info[line].types, comment_type)
         end
       end
     end
@@ -231,7 +247,7 @@ function M.refresh_buffer_signs(bufnr, file, comments, positions)
           if cont_cfg then
             local cont_priority = M.get_sign_priority(type_key .. '_continuation') or 30
             vim.api.nvim_buf_set_extmark(bufnr, M.get_ns_id(), line - 1, 0,
-              make_extmark_opts(cont_cfg.text, info.outdated and M.OUTDATED_HL or cont_cfg.texthl, cont_priority))
+              make_extmark_opts(cont_cfg.text, line_hl(info, cont_cfg.texthl), cont_priority))
           end
         end
       end
@@ -261,7 +277,7 @@ function M.refresh_buffer_signs(bufnr, file, comments, positions)
         end
 
         vim.api.nvim_buf_set_extmark(bufnr, M.get_ns_id(), line - 1, 0,
-          make_extmark_opts(sign_text, info.outdated and M.OUTDATED_HL or sign_cfg.texthl, best_priority))
+          make_extmark_opts(sign_text, line_hl(info, sign_cfg.texthl), best_priority))
       end
     end
     ::continue::

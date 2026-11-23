@@ -1700,6 +1700,32 @@ assert.run_test('approve: a record with only a legacy response can be approved',
   qf.clear_review()
 end)
 
+assert.run_test('approve: a line turns QuickfixReviewApproved once all its comments are approved', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  qf.add_comment('NOTE')
+  local a, b = qf.comments()[1].id, qf.comments()[2].id
+  local _, hl = sign_on(5)
+  assert.equals(hl, 'DiagnosticError', 'the type highlight to begin with')
+
+  assert.equals(store.respond(a, 'done'), 'responded', 'answered a')
+  assert.equals(store.respond(b, 'done'), 'responded', 'answered b')
+  assert.equals(store.set_approve(a, true), 'replied', 'approved a')
+  _, hl = sign_on(5)
+  assert.equals(hl, 'DiagnosticError', 'one open comment keeps the type highlight')
+
+  assert.equals(store.set_approve(b, true), 'replied', 'approved b')
+  _, hl = sign_on(5)
+  assert.equals(hl, utils.APPROVED_HL, 'every comment approved')
+  assert.equals(vim.api.nvim_get_hl(0, { name = utils.APPROVED_HL }).link, 'DiagnosticOk', 'linked to DiagnosticOk')
+
+  assert.equals(store.set_approve(b, false), 'replied', 'unapproved b')
+  _, hl = sign_on(5)
+  assert.equals(hl, 'DiagnosticError', 'back to the type highlight')
+  qf.clear_review()
+end)
+
 -- Run :ReviewApprove with vim.ui.select answering with choose(items) (it
 -- may change the review first, as a slow picker would let happen).
 -- Returns the notifies, and each picker shown as { prompt, rows }

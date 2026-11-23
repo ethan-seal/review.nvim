@@ -21,6 +21,7 @@
 :ReviewSummary	quickfix-review.txt	/*:ReviewSummary*
 :ReviewTrash	quickfix-review.txt	/*:ReviewTrash*
 :ReviewView	quickfix-review.txt	/*:ReviewView*
+QuickfixReviewApproved	quickfix-review.txt	/*QuickfixReviewApproved*
 QuickfixReviewOutdated	quickfix-review.txt	/*QuickfixReviewOutdated*
 quickfix-review-commands	quickfix-review.txt	/*quickfix-review-commands*
 quickfix-review-comment-types	quickfix-review.txt	/*quickfix-review-comment-types*
