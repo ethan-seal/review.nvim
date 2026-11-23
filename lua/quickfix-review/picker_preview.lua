@@ -7,6 +7,7 @@ local M = {}
 local store = require('quickfix-review.store')
 local utils = require('quickfix-review.utils')
 local edit = require('quickfix-review.edit')
+local search = require('quickfix-review.picker_search')
 
 -- Lines of code shown on each side of the comment's lines
 local CONTEXT = 5
@@ -53,9 +54,12 @@ end
 
 -- What the preview of comment `c` (lines lnum..end_lnum) shows above the
 -- code or alone: where it is, whether it is outdated, and its whole thread,
--- wrapped to `width`.
--- Returns: lines, { [row] = highlight group } for whole-line highlights
-local function thread_part(c, lnum, end_lnum, width)
+-- wrapped to `width`, with the words of `prompt` marked in the thread as
+-- the picker's rows mark them.
+-- Returns: lines, { [row] = highlight group } for whole-line highlights,
+-- { { row, start, finish } } for the prompt's words (1-based inclusive
+-- byte columns)
+local function thread_part(c, lnum, end_lnum, width, prompt)
   local where = vim.fn.fnamemodify(c.filename, ':.') .. ':' .. lnum
   if end_lnum > lnum then where = where .. '-' .. end_lnum end
   local lines, hls = { where }, { [0] = 'Directory' }
@@ -64,30 +68,40 @@ local function thread_part(c, lnum, end_lnum, width)
     hls[#lines - 1] = 'WarningMsg'
   end
   table.insert(lines, '')
-  vim.list_extend(lines, edit.thread_lines(c, width))
-  return lines, hls
+  local matches = {}
+  for _, line in ipairs(edit.thread_lines(c, width)) do
+    table.insert(lines, line)
+    for _, s in ipairs(search.spans(prompt, line)) do
+      table.insert(matches, { #lines - 1, s.start, s.finish })
+    end
+  end
+  return lines, hls, matches
 end
 
 -- Replace preview buffer `bufnr`'s text with `lines`, highlighting the
--- whole rows in `hls` ({ [row] = group })
-local function show(bufnr, lines, hls)
+-- whole rows in `hls` ({ [row] = group }) and the prompt's words at
+-- `matches` (see thread_part)
+local function show(bufnr, lines, hls, matches)
   vim.api.nvim_buf_clear_namespace(bufnr, ns, 0, -1)
   vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
   for row, group in pairs(hls) do
     vim.api.nvim_buf_set_extmark(bufnr, ns, row, 0, { line_hl_group = group })
   end
+  for _, m in ipairs(matches) do
+    vim.api.nvim_buf_set_extmark(bufnr, ns, m[1], m[2] - 1, { end_col = m[3], hl_group = 'TelescopeMatching' })
+  end
 end
 
 -- The selected comment's thread alone
-local function thread_view(bufnr, width, entry)
-  show(bufnr, thread_part(entry.value, entry.lnum, entry.lnend, width))
+local function thread_view(bufnr, width, entry, prompt)
+  show(bufnr, thread_part(entry.value, entry.lnum, entry.lnend, width, prompt))
 end
 
 -- The selected comment's thread above the code it covers, with CONTEXT
 -- lines around, numbered and its own lines marked
-local function thread_and_code_view(bufnr, width, entry)
+local function thread_and_code_view(bufnr, width, entry, prompt)
   local c, lnum, end_lnum = entry.value, entry.lnum, entry.lnend
-  local lines, hls = thread_part(c, lnum, end_lnum, width)
+  local lines, hls, matches = thread_part(c, lnum, end_lnum, width, prompt)
   table.insert(lines, '')
   table.insert(lines, string.rep('─', width))
   hls[#lines - 1] = 'NonText'
@@ -95,7 +109,7 @@ local function thread_and_code_view(bufnr, width, entry)
   if not code then
     table.insert(lines, 'Cannot read ' .. c.filename)
     hls[#lines - 1] = 'ErrorMsg'
-    show(bufnr, lines, hls)
+    show(bufnr, lines, hls, matches)
     return
   end
   local code_row = #lines
@@ -103,7 +117,7 @@ local function thread_and_code_view(bufnr, width, entry)
   for i, text in ipairs(code) do
     table.insert(lines, string.format('%' .. digits .. 'd  ', first + i - 1) .. text)
   end
-  show(bufnr, lines, hls)
+  show(bufnr, lines, hls, matches)
   for i = 1, #code do
     local n = first + i - 1
     local mine = n >= lnum and n <= end_lnum
@@ -117,12 +131,13 @@ local function thread_and_code_view(bufnr, width, entry)
 end
 
 -- A previewer titled `title` filling its buffer with view(bufnr, width,
--- entry) for the selected entry
+-- entry, prompt) for the selected entry. Telescope previews again after
+-- every sort, so the marked words follow the prompt.
 local function previewer(previewers, title, view)
   return previewers.new_buffer_previewer({
     title = title,
-    define_preview = function(self, entry)
-      view(self.state.bufnr, vim.api.nvim_win_get_width(self.state.winid), entry)
+    define_preview = function(self, entry, status)
+      view(self.state.bufnr, vim.api.nvim_win_get_width(self.state.winid), entry, status.picker:_get_prompt())
     end,
   })
 end

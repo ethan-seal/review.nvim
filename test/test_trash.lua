@@ -66,7 +66,7 @@ end
 -- first after each sort, then runs the completion callbacks, as Telescope
 -- does. body(state) runs with it loaded; state.picker is the last picker
 -- made and state.made counts them.
-local MODS = { 'telescope', 'telescope.pickers', 'telescope.finders', 'telescope.config',
+local MODS = { 'telescope', 'telescope.pickers', 'telescope.finders', 'telescope.sorters', 'telescope.config',
   'telescope.actions', 'telescope.actions.state' }
 local function with_telescope(body)
   local state = { made = 0 }
@@ -134,6 +134,7 @@ local function with_telescope(body)
       return p
     end },
     ['telescope.finders'] = { new_table = function(t) return t end },
+    ['telescope.sorters'] = {},
     ['telescope.config'] = { values = {
       generic_sorter = function() return {} end,
       grep_previewer = function() return {} end,

@@ -99,6 +99,7 @@ local function telescope()
   return {
     pickers = require('telescope.pickers'),
     finders = require('telescope.finders'),
+    sorters = require('telescope.sorters'),
     conf = require('telescope.config').values,
     actions = require('telescope.actions'),
     action_state = require('telescope.actions.state'),
@@ -197,12 +198,15 @@ end
 -- the whole file, then the thread alone (see picker_preview). In normal
 -- mode, dd and keymaps.delete_comment delete the selected comment and keep
 -- the picker open; keymaps.edit closes it and edits the selected comment.
+-- The prompt matches each comment's whole thread and may hold filters
+-- such as type:bug or is:approved (see picker_search).
 function M.pick()
   local t = telescope()
   if not t then return end
   local pickers, finders, conf = t.pickers, t.finders, t.conf
   local actions, action_state = t.actions, t.action_state
   local view = require('quickfix-review.store.view')
+  local search = require('quickfix-review.picker_search')
   local picker
   -- The row index to select once the next refresh has sorted
   local target
@@ -212,8 +216,13 @@ function M.pick()
   local function finder()
     local results = {}
     for _, c in ipairs(store.all()) do
+      local p = store.pos(c)
       local lnum, end_lnum = store.range(c)
-      table.insert(results, { c = c, text = (view.row_text(c, store.pos(c))), lnum = lnum, end_lnum = end_lnum })
+      local text = view.row_text(c, p)
+      table.insert(results, {
+        c = c, text = text, ordinal = search.ordinal(c, text), facets = search.facets(c, p),
+        lnum = lnum, end_lnum = end_lnum,
+      })
     end
     return finders.new_table({
       results = results,
@@ -221,7 +230,8 @@ function M.pick()
         return {
           value = r.c,
           display = r.text,
-          ordinal = r.text,
+          ordinal = r.ordinal,
+          facets = r.facets,
           filename = r.c.filename,
           lnum = r.lnum,
           lnend = r.end_lnum,
@@ -255,7 +265,8 @@ function M.pick()
   picker = pickers.new({}, {
     prompt_title = 'Review comments',
     finder = finder(),
-    sorter = conf.generic_sorter({}),
+    sorter = search.sorter(t.sorters),
+    tiebreak = search.keep_order,
     previewer = require('quickfix-review.picker_preview').previewers(conf),
     attach_mappings = function(prompt_bufnr, map)
       actions.select_default:replace(function()

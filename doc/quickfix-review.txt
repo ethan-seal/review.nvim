@@ -843,7 +843,20 @@ require('quickfix-review').pick()                         *quickfix-review.pick(
     or reordered. Telescope's split and tab selections keep Telescope's own
     behaviour. In normal mode `dd` and `keymaps.delete_comment` delete the
     selected comment and keep the picker open, and `keymaps.edit` closes it
-    and edits the selected comment. Without Telescope it warns
+    and edits the selected comment. Each prompt word must occur as typed
+    (never as letters spread apart) in the comment's whole thread (every
+    body line and every reply), not only the row text, in any order;
+    case is ignored unless the word has a capital letter. Matching rows
+    keep the list's order, and the words are highlighted in the rows and
+    in the preview's thread. A prompt word `key:value` filters instead,
+    case-insensitively; every filter and word must match
+    (`type:issue file:api rename`):
+      `type:{prefix}`   comments whose type starts with {prefix}
+      `is:{prefix}`     comments in a state starting with {prefix}:
+                      `approved`, `open` (not approved), `outdated`
+      `file:{text}`     comments whose path relative to the current
+                      directory contains {text}
+    Without Telescope it warns
     `quickfix-review: Telescope is not installed`. To map it: >
 
     vim.keymap.set('n', '<leader>rb', function()

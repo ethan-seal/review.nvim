@@ -114,6 +114,125 @@ assert.run_test('a picker row shows only the first line of a multiline body and 
   qf.clear_review()
 end)
 
+assert.run_test('the prompt matches later body lines and every turn, not only the row', function()
+  qf.clear_review()
+  local store = require('quickfix-review.store')
+  local file = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p')
+  store.add({ filename = file, lnum = 2, kind = 'note', body = 'first\nhidden body line' })
+  store.add({ filename = file, lnum = 3, kind = 'note', body = 'other' })
+  local id = ids()[1]
+  assert.equals(store.respond(id, 'older answer'), 'responded', 'answered')
+  assert.equals(store.reply(id, 'user', 'reply', 'my follow-up'), 'replied', 'followed up')
+  assert.equals(store.respond(id, 'newest answer'), 'responded', 'answered again')
+  with_telescope(function(state)
+    qf.pick()
+    local p = state.picker
+    assert.falsy(p.results[1].display:find('older', 1, true), 'older answer not in the row')
+    for _, prompt in ipairs({ 'hidden body line', 'older answer', 'my follow-up', 'newest answer' }) do
+      p:type(prompt)
+      assert.truthy(vim.deep_equal(p:ids(), { id }), prompt .. ' finds the comment: ' .. vim.inspect(p:ids()))
+    end
+  end)
+  qf.clear_review()
+end)
+
+assert.run_test('each prompt word matches as typed, in any order, ignoring case unless it has a capital', function()
+  qf.clear_review()
+  local store = require('quickfix-review.store')
+  local file = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p')
+  store.add({ filename = file, lnum = 1, kind = 'note', body = 'Rename the parser' })
+  store.add({ filename = file, lnum = 2, kind = 'note', body = 'rename later' })
+  store.add({ filename = file, lnum = 3, kind = 'note', body = 'random name' })
+  local cap, low, other = unpack(ids())
+  with_telescope(function(state)
+    qf.pick()
+    local p = state.picker
+    local function shows(prompt, want)
+      p:type(prompt)
+      assert.truthy(vim.deep_equal(p:ids(), want), prompt .. ': ' .. vim.inspect(p:ids()))
+    end
+    shows('rnm', {})
+    shows('rename', { cap, low })
+    shows('Rename', { cap })
+    shows('parser rename', { cap })
+    shows('name', { cap, low, other })
+    local hl = p.spec.sorter:highlighter('type:note name ren', '[NOTE] Rename renamed')
+    assert.truthy(vim.deep_equal(hl, { { start = 10, finish = 13 }, { start = 17, finish = 20 },
+      { start = 8, finish = 10 }, { start = 15, finish = 17 } }), 'every occurrence of each word, not the filter: '
+      .. vim.inspect(hl))
+  end)
+  qf.clear_review()
+end)
+
+assert.run_test('the previews mark the prompt words in the thread, not in the path or the code', function()
+  qf.clear_review()
+  local path = vim.fn.tempname() .. '-rename.txt'
+  vim.fn.writefile({ 'rename here', 'b' }, path)
+  local ok, err = pcall(function()
+    local store = require('quickfix-review.store')
+    store.add({ filename = path, lnum = 1, kind = 'note', body = 'Rename it\nthen rename back' })
+    store.respond(ids()[1], 'renamed')
+    with_telescope(function(state)
+      qf.pick()
+      local p = state.picker
+      p:type('type:note ren')
+      for _, index in ipairs({ 1, 3 }) do
+        local lines, marks = p:preview(index, 60)
+        local marked = vim.tbl_map(function(m) return { lines[m[1] + 1], lines[m[1] + 1]:sub(m[2] + 1, m[3]) } end, marks)
+        assert.truthy(vim.deep_equal(marked, {
+          { '[NOTE] Rename it', 'Ren' }, { 'then rename back', 'ren' }, { 'Agent: renamed', 'ren' },
+        }), 'preview ' .. index .. ' marks: ' .. vim.inspect(marked))
+      end
+      p:type('')
+      local _, marks = p:preview(1, 60)
+      assert.length(marks, 0, 'no marks for an empty prompt')
+    end)
+  end)
+  os.remove(path)
+  qf.clear_review()
+  if not ok then error(err, 0) end
+end)
+
+assert.run_test('type:, is: and file: words filter the rows, case-insensitively, with the rest as text', function()
+  qf.clear_review()
+  local store = require('quickfix-review.store')
+  local file = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p')
+  local other = vim.fn.tempname() .. '-Other.lua'
+  vim.fn.writefile({ 'x', 'y' }, other)
+  local ok, err = pcall(function()
+    store.add({ filename = file, lnum = 1, kind = 'note', body = 'rename http://x' })
+    store.add({ filename = file, lnum = 2, kind = 'issue', body = 'rename too' })
+    store.add({ filename = other, lnum = 1, kind = 'issue', body = 'unrelated' })
+    local note, issue, away = unpack(ids())
+    assert.equals(store.respond(note, 'done'), 'responded', 'answered')
+    assert.equals(store.set_approve(note, true), 'replied', 'approved')
+    with_telescope(function(state)
+      qf.pick()
+      local p = state.picker
+      local function shows(prompt, want)
+        p:type(prompt)
+        assert.truthy(vim.deep_equal(p:ids(), want), prompt .. ': ' .. vim.inspect(p:ids()))
+      end
+      shows('type:iss', { issue, away })
+      shows('Type:ISSUE', { issue, away })
+      shows('type:', { note, issue, away })
+      shows('is:approved', { note })
+      shows('is:open', { issue, away })
+      shows('is:o', { issue, away })
+      shows('file:other.LUA', { away })
+      shows('type:issue file:test_file', { issue })
+      shows('rename type:issue', { issue })
+      shows('type:issue rename', { issue })
+      shows('rename type:bug', {})
+      -- Not a filter key: the word stays text
+      shows('http://x', { note })
+    end)
+  end)
+  os.remove(other)
+  qf.clear_review()
+  if not ok then error(err, 0) end
+end)
+
 assert.run_test('the preview shows the whole wrapped thread, then the numbered code around the comment', function()
   qf.clear_review()
   local path = vim.fn.tempname() .. '-preview.txt'

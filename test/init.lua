@@ -246,23 +246,31 @@ function M.setup_test_environment()
 end
 
 -- A stand-in for Telescope for the review picker. Its picker lists the
--- finder's entries in finder order, filtered by the prompt (a plain
--- substring of the ordinal), selects the first after each sort and then
+-- finder's entries in finder order, keeping those the sorter's
+-- scoring_function, if any, does not score -1, else those whose ordinal
+-- holds the prompt as a plain substring, selects the first after each sort and then
 -- runs the completion callbacks, as Telescope does. It records the maps
 -- attach_mappings makes, per mode, and builds buffer previewers as their
 -- spec. body(state) runs with it loaded; state.picker is the last picker
 -- made and state.made counts them.
-local TELESCOPE_MODS = { 'telescope', 'telescope.pickers', 'telescope.finders', 'telescope.config',
-  'telescope.actions', 'telescope.actions.state', 'telescope.previewers' }
+local TELESCOPE_MODS = { 'telescope', 'telescope.pickers', 'telescope.finders', 'telescope.sorters',
+  'telescope.config', 'telescope.actions', 'telescope.actions.state', 'telescope.previewers' }
 function M.with_telescope(body)
   local state = { made = 0 }
   local Picker = {}
   Picker.__index = Picker
   local function sort(p)
     p.results = {}
+    local sorter = p.spec.sorter
     for _, r in ipairs(p.finder.results) do
       local e = p.finder.entry_maker(r)
-      if e.ordinal:find(p.prompt, 1, true) then table.insert(p.results, e) end
+      local keep
+      if sorter.scoring_function then
+        keep = sorter:scoring_function(p.prompt, e.ordinal, e) ~= -1
+      else
+        keep = e.ordinal:find(p.prompt, 1, true) ~= nil
+      end
+      if keep then table.insert(p.results, e) end
     end
     p.sel = math.min(1, #p.results)
     for _, cb in ipairs(p.callbacks) do cb(p) end
@@ -313,19 +321,26 @@ function M.with_telescope(body)
     fn(self.bufnr)
   end
   -- The lines buffer previewer `index` (of spec.previewer) shows for the
-  -- selected entry in a preview window `width` cells wide
+  -- selected entry in a preview window `width` cells wide, and its
+  -- prompt-word marks, { { row, start_col, end_col } } (0-based, end
+  -- exclusive)
   function Picker:preview(index, width)
     local bufnr = vim.api.nvim_create_buf(false, true)
     local winid = vim.api.nvim_open_win(bufnr, false,
       { relative = 'editor', row = 0, col = 0, width = width, height = 10 })
     local ok, err = pcall(self.spec.previewer[index].define_preview,
-      { state = { bufnr = bufnr, winid = winid } }, self:get_selection())
+      { state = { bufnr = bufnr, winid = winid } }, self:get_selection(), { picker = self })
     local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+    local marks = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(bufnr, -1, 0, -1, { details = true })) do
+      if m[4].hl_group == 'TelescopeMatching' then table.insert(marks, { m[2], m[3], m[4].end_col }) end
+    end
     vim.api.nvim_win_close(winid, true)
     vim.api.nvim_buf_delete(bufnr, { force = true })
     if not ok then error(err, 0) end
-    return lines
+    return lines, marks
   end
+  function Picker:_get_prompt() return self.prompt end
 
   local stubs = {
     telescope = {},
@@ -341,6 +356,7 @@ function M.with_telescope(body)
       return p
     end },
     ['telescope.finders'] = { new_table = function(t) return t end },
+    ['telescope.sorters'] = { Sorter = { new = function(_, opts) return opts end } },
     ['telescope.config'] = { values = {
       generic_sorter = function() return {} end,
       grep_previewer = function() return { grep = true } end,
