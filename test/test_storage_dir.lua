@@ -2027,6 +2027,83 @@ storage_test('adopt from a locked in-repo source times out and adopts nothing', 
     require('review.store.location').resolve()), 'and no review')
 end)
 
+-- Comments added from the editor (add_comment, the prompt stubbed): which
+-- files may be commented on in a repo
+
+-- Comment on `file` from the editor with the prompt answered with `body`;
+-- returns the warnings shown
+local function comment_in_editor(file, body)
+  local original_input = vim.fn.input
+  vim.fn.input = function() return body end
+  local buf
+  local calls
+  local ok, err = pcall(function()
+    vim.cmd('edit ' .. vim.fn.fnameescape(file))
+    buf = vim.api.nvim_get_current_buf()
+    vim.fn.cursor(2, 1)
+    calls = capture_notify(function() qf.add_comment('NOTE') end)
+  end)
+  vim.fn.input = original_input
+  if buf then vim.cmd('bwipeout! ' .. buf) end
+  if not ok then error(err, 0) end
+  return calls
+end
+
+-- The snapshot files in the storage dir `dir`
+local function snapshot_files(dir)
+  return vim.fn.glob(dir .. '/snapshots/*', true, true)
+end
+
+storage_test('a committed file, an untracked one git does not ignore, and one under a symlinked root are commentable', function()
+  local a, file = make_repo('trk')
+  local untracked = a .. '/untracked.txt'
+  vim.fn.writefile({ 'u1', 'u2', 'u3' }, untracked)
+  git(a, 'add', file)
+  git(a, 'commit', '-m', 'init')
+  cd(a)
+  restart()
+  local _, store = mods()
+
+  local calls = comment_in_editor(file, 'on tracked')
+  assert.length(calls, 0, 'no warning for a committed file')
+  assert.length(snapshot_files(repo_dir(a)), 1, 'its snapshot')
+  calls = comment_in_editor(untracked, 'on untracked')
+  assert.length(calls, 0, 'no warning for an untracked file')
+  assert.length(snapshot_files(repo_dir(a)), 2, 'its snapshot too')
+  assert.length(test_helper.log_ops(repo_dir(a) .. '/events', 'add'), 2, 'both are added')
+  assert.length(store.all(), 2, 'both are in the review')
+
+  -- The same repo entered through a symlink
+  local link = vim.fn.tempname() .. '-link'
+  assert.truthy(vim.uv.fs_symlink(a, link), 'symlink made')
+  cd(link)
+  restart()
+  assert.equals(require('review.store').root(), a, 'the root is the real path')
+  calls = comment_in_editor(link .. '/trk.txt', 'through the link')
+  assert.length(calls, 0, 'no warning through a symlinked root')
+  assert.length(test_helper.log_ops(repo_dir(a) .. '/events', 'add'), 3, 'the third is added')
+  vim.uv.fs_unlink(link)
+end)
+
+storage_test('outside git a file is commentable even when a parent .gitignore lists it', function()
+  local data = fresh_data()
+  local parent = vim.fn.tempname() .. '-parent'
+  vim.fn.mkdir(parent .. '/proj', 'p')
+  parent = vim.uv.fs_realpath(parent)
+  vim.fn.writefile({ 'secret.txt', 'proj/' }, parent .. '/.gitignore')
+  local file = parent .. '/proj/secret.txt'
+  vim.fn.writefile({ 'line 1', 'line 2', 'line 3' }, file)
+  cd(parent .. '/proj')
+  restart()
+  local _, store = mods()
+  assert.falsy(require('review.store.location').resolve().in_repo, 'not in a repo')
+  local calls = comment_in_editor(file, 'outside git')
+  assert.length(calls, 0, 'no warning')
+  assert.length(store.all(), 1, 'added')
+  assert.length(snapshot_files(store.dir()), 1, 'with its snapshot')
+  assert.truthy(store.dir():find(data, 1, true), 'in the stdpath dir')
+end)
+
 -- Put the test configuration back for the files that run after this one
 cd(original_cwd)
 vim.env.XDG_DATA_HOME = original_data_home
