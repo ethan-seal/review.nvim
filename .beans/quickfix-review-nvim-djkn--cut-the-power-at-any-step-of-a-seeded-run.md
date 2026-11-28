@@ -99,13 +99,13 @@ scripts/test.sh
 
 **E1.** `test/sim_fs.lua` `fs.fsync` only records the call; every write and directory change is visible to all actors as it happens.
 
-**E2.** `lua/quickfix-review/log.lua` `append` writes its events in one `fs.write`, then fsyncs and closes, and reports success only after both.
+**E2.** `lua/review/log.lua` `append` writes its events in one `fs.write`, then fsyncs and closes, and reports success only after both.
 
-**E3.** `lua/quickfix-review/store/segment.lua` `create_file` writes and fsyncs a temp, links it to its name, unlinks the temp and fsyncs the name's directory; `create` then fsyncs that directory's parent.
+**E3.** `lua/review/store/segment.lua` `create_file` writes and fsyncs a temp, links it to its name, unlinks the temp and fsyncs the name's directory; `create` then fsyncs that directory's parent.
 
-**E4.** `lua/quickfix-review/store/lock.lua` `take` makes the lock directory and writes its pid file with no fsync of either.
+**E4.** `lua/review/store/lock.lua` `take` makes the lock directory and writes its pid file with no fsync of either.
 
-**E5.** `lua/quickfix-review/store/lock.lua` `stale`, in order: no lock directory, not stale; no pid, stale past `STALE_SECONDS` (10) of wall-clock age; the store's own pid, stale; otherwise stale when the pid is dead. Each attempt gives up after `WAIT_MS` (1000) on `hrtime`.
+**E5.** `lua/review/store/lock.lua` `stale`, in order: no lock directory, not stale; no pid, stale past `STALE_SECONDS` (10) of wall-clock age; the store's own pid, stale; otherwise stale when the pid is dead. Each attempt gives up after `WAIT_MS` (1000) on `hrtime`.
 
 **E6.** `test/test_sim_kill.lua` `oracle` copies the segments `segment.list` sees out of the simulator and folds them with `gen.oracle`, which keeps only complete lines that decode to an object with a string op, skipping a segment without a header.
 

@@ -47,11 +47,11 @@ end
 -- Add a comment in another headless Neovim in `dir` (no setup() either),
 -- anchored to its file's lines as the plugin anchors one
 local function add(dir, data, item)
-  local code = string.format("local store = require('quickfix-review.store') "
+  local code = string.format("local store = require('review.store') "
     .. "local item = vim.json.decode(%q) "
     .. "vim.cmd.edit(vim.fn.fnameescape(item.filename)) "
     .. "local ok = store.with_location(function() "
-    .. "  item.anchor = require('quickfix-review.context').anchor(item.lnum, item.end_lnum, 0) "
+    .. "  item.anchor = require('review.context').anchor(item.lnum, item.end_lnum, 0) "
     .. "  return store.add(item) end) "
     .. "if not ok then vim.cmd('cquit 3') end", vim.json.encode(item))
   local r = vim.system({ vim.v.progpath, '--clean', '--headless', '--cmd', 'set rtp^=' .. test_helper.root,
@@ -63,7 +63,7 @@ end
 -- :ReviewApprove does (qfr.lua has no approve command: approving is the
 -- reviewer's)
 local function approve(dir, data, id)
-  local code = string.format("local res = require('quickfix-review.store').set_approve(%q, true) "
+  local code = string.format("local res = require('review.store').set_approve(%q, true) "
     .. "if res ~= 'replied' then vim.cmd('cquit 3') end", id)
   local r = vim.system({ vim.v.progpath, '--clean', '--headless', '--cmd', 'set rtp^=' .. test_helper.root,
     '-c', 'lua ' .. code, '-c', 'qall!' }, { cwd = dir, env = { XDG_DATA_HOME = data }, text = true }):wait()
@@ -74,7 +74,7 @@ end
 -- review of a git repo is not under stdpath('data'))
 local function events_path(dir, data)
   local _ = data
-  return vim.uv.fs_realpath(dir) .. '/.quickfix-review/events'
+  return vim.uv.fs_realpath(dir) .. '/.review/events'
 end
 
 assert.run_test('export of an empty project prints []', function()
@@ -255,7 +255,7 @@ assert.run_test('clear <id>... removes only those comments, in one clear event',
   -- :ReviewRestore with no id restores the last removal: both
   local out = vim.fn.tempname()
   local lr = headless(dir, data, string.format("vim.fn.writefile({ table.concat("
-    .. "require('quickfix-review.store').last_removal().ids, ' ') }, %q)", out))
+    .. "require('review.store').last_removal().ids, ' ') }, %q)", out))
   assert.equals(lr.code, 0, 'last_removal exits 0: ' .. tostring(lr.stderr))
   local got = vim.split(vim.fn.readfile(out)[1] or '', ' ')
   table.sort(got)
@@ -265,7 +265,7 @@ end)
 assert.run_test('clear <id>... with an unknown or trashed id clears nothing', function()
   local dir, data, ids = three('clear-bad')
   local rm = headless(dir, data, string.format(
-    "if not require('quickfix-review.store').remove(%q) then vim.cmd('cquit 3') end", ids[2]))
+    "if not require('review.store').remove(%q) then vim.cmd('cquit 3') end", ids[2]))
   assert.equals(rm.code, 0, 'remove exits 0: ' .. tostring(rm.stderr))
   local unknown = 'ffffffffffffffff'
   local r = qfr(dir, data, 'clear', ids[1], unknown, ids[2])
@@ -276,7 +276,7 @@ assert.run_test('clear <id>... with an unknown or trashed id clears nothing', fu
   assert.truthy(live[ids[1]], 'the live one is still there')
   local lines = vim.split(vim.trim(r.stderr), '\n')
   assert.length(lines, 1, 'one line on stderr: ' .. r.stderr)
-  assert.equals(lines[1], 'quickfix-review: not clearing: no live comment with id ' .. unknown .. ', ' .. ids[2],
+  assert.equals(lines[1], 'review: not clearing: no live comment with id ' .. unknown .. ', ' .. ids[2],
     'stderr names the other two')
 
   local r2 = qfr(dir, data, 'clear', unknown, 'eeeeeeeeeeeeeeee')
@@ -320,12 +320,12 @@ assert.run_test('each project sees its own review', function()
   assert.length(export(a, data), 1, 'a untouched by clear in b')
 end)
 
-assert.run_test('in a git repo the review is <repo>/.quickfix-review/events, which export reads', function()
+assert.run_test('in a git repo the review is <repo>/.review/events, which export reads', function()
   local dir, file = make_repo('inrepo')
   local data = fresh_data()
   add(dir, data, { filename = file, lnum = 1, end_lnum = 1, kind = 'note', body = 'in the repo' })
   assert.length(test_helper.log_ops(events_path(dir, data), 'add'), 1, 'the add is in the repo')
-  assert.equals(vim.fn.isdirectory(data .. '/nvim/quickfix-review'), 0, 'nothing under stdpath(data)')
+  assert.equals(vim.fn.isdirectory(data .. '/nvim/review'), 0, 'nothing under stdpath(data)')
   local list = export(dir, data)
   assert.length(list, 1, 'export reads it')
   assert.equals(list[1].body, 'in the repo', 'the comment')
@@ -378,7 +378,7 @@ assert.run_test('fixes of an unknown id fails on stderr', function()
   local r = qfr(dir, data, 'fixes', 'ffffffffffffffff')
   assert.equals(r.code, 1, 'exit 1')
   assert.equals(r.stdout, '', 'nothing on stdout')
-  assert.truthy(r.stderr:find('quickfix-review: no comment with id ffffffffffffffff', 1, true),
+  assert.truthy(r.stderr:find('review: no comment with id ffffffffffffffff', 1, true),
     'stderr names the id: ' .. tostring(r.stderr))
 end)
 
@@ -395,7 +395,7 @@ assert.run_test('fixes outside a git repo fails on stderr', function()
   local r = qfr(dir, data, 'fixes', export(dir, data)[1].id)
   assert.equals(r.code, 1, 'exit 1: ' .. tostring(r.stderr))
   assert.equals(r.stdout, '', 'nothing on stdout')
-  assert.truthy(r.stderr:find('quickfix-review: could not look up fixes: git log failed', 1, true),
+  assert.truthy(r.stderr:find('review: could not look up fixes: git log failed', 1, true),
     'the lookup error on stderr: ' .. tostring(r.stderr))
 end)
 
@@ -409,7 +409,7 @@ local function make_plain_review(name, data)
   local file = dir .. '/' .. name .. '.txt'
   vim.fn.writefile({ 'line 1', 'line 2', 'line 3' }, file)
   add(dir, data, { filename = file, lnum = 2, end_lnum = 2, kind = 'issue', body = 'from ' .. name })
-  local review = data .. '/nvim/quickfix-review/' .. vim.fn.fnamemodify(dir, ':t') .. '-' .. vim.fn.sha256(dir):sub(1, 12)
+  local review = data .. '/nvim/review/' .. vim.fn.fnamemodify(dir, ':t') .. '-' .. vim.fn.sha256(dir):sub(1, 12)
   assert.truthy(vim.fn.isdirectory(review .. '/events') == 1, 'the review is in ' .. review)
   return dir, review
 end
@@ -451,7 +451,7 @@ assert.run_test('adopt refuses a project that already has a review; both dirs un
   local _, old = make_plain_review('adoptxi', data)
   local dir, file = make_repo('adoptnu')
   add(dir, data, { filename = file, lnum = 1, end_lnum = 1, kind = 'note', body = 'its own' })
-  local cur = dir .. '/.quickfix-review'
+  local cur = dir .. '/.review'
   local old_before, cur_before = tree(old), tree(cur)
   local r = qfr(dir, data, 'adopt', old)
   assert.equals(r.code, 1, 'exit 1: ' .. tostring(r.stderr))

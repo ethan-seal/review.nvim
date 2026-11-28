@@ -14,16 +14,16 @@ blocked_by:
 
 ## Review
 
-**Symptom**: `qfr.lua adopt` into a repo copies a comment on `.env`, its lines and the file, into the committed `.quickfix-review/`.
+**Symptom**: `qfr.lua adopt` into a repo copies a comment on `.env`, its lines and the file, into the committed `.review/`.
 
 **Decision: adopt into a review stored in the repo refuses a review with any comment on a file git ignores or outside the repo.**
 - A secret leaking into version control. Skipping only the snapshot would still commit the commented lines, which the review saves with each comment [E1][E2].
-- No comment's lines or snapshot reach `.quickfix-review/`. Deleted comments count: their lines are copied too [E1].
+- No comment's lines or snapshot reach `.review/`. Deleted comments count: their lines are copied too [E1].
 - Nothing else changes; `scripts/adopt-stdpath.lua` reports a failed adopt [E5][E6].
 
 | Situation | What you'll see |
 |---|---|
-| a comment, live or deleted, on such a file | exit 1; `Not adopting <dir>: it has comments on <rel path>: git ignores it, and its snapshot would be committed in .quickfix-review/snapshots (and <n> more files)`; outside the repo or git failing: worded as when adding such a comment |
+| a comment, live or deleted, on such a file | exit 1; `Not adopting <dir>: it has comments on <rel path>: git ignores it, and its snapshot would be committed in .review/snapshots (and <n> more files)`; outside the repo or git failing: worded as when adding such a comment |
 | a damaged line in the old review | exit 1; `Not adopting <dir>: <segment> has a damaged event, whose file can't be checked` |
 | no such comment | adopted as today |
 
@@ -38,7 +38,7 @@ blocked_by:
 **Reproduction**:
 1. Outside git, comment on `.env`: `SECRET_TOKEN=hunter2`.
 2. In a repo ignoring `.env`, `qfr.lua adopt <that dir>` → exit 0.
-3. `grep -rl hunter2 .quickfix-review` → 2 files, segment and snapshot, both in `git add -A -n`.
+3. `grep -rl hunter2 .review` → 2 files, segment and snapshot, both in `git add -A -n`.
 
 **Expected**: exit 1, the table's message, no segment or snapshot kept.
 
@@ -50,7 +50,7 @@ Tests only, in `test/test_storage_dir.lua`, passing before and after commit 3: s
 
 ### Commit 2: Delete the staging dir in one place when adopt fails
 
-In `M.adopt` (`lua/quickfix-review/store/adopt.lua`), everything from creating `staging` up to the rename moves into one local function returning `ok, reason`; on false the caller deletes `staging` once and returns the reason. The marker-restoring part of `abandon` stays where it is. No behaviour changes; the existing adopt tests pass unchanged.
+In `M.adopt` (`lua/review/store/adopt.lua`), everything from creating `staging` up to the rename moves into one local function returning `ok, reason`; on false the caller deletes `staging` once and returns the reason. The marker-restoring part of `abandon` stays where it is. No behaviour changes; the existing adopt tests pass unchanged.
 
 ### Commit 3: Refuse adopting into the repo a review with comments on Git-ignored files
 
@@ -91,7 +91,7 @@ scripts/test.sh
 Repos are built with `git_in`; old reviews in stdpath, as `make_plain` builds them.
 
 - [ ] (commit 1) committable files: an old review with a relative comment on an untracked file and an absolute one under the old root (planted as the remap test plants it), adopted into a repo → both comments adopted, at the new root.
-- [ ] (commit 3) ignored: a comment on `.env`, the repo's `.gitignore` lists it → adopt returns false with the table's reason; the old dir's bytes unchanged, and no segment or snapshot under the repo's `.quickfix-review/`.
+- [ ] (commit 3) ignored: a comment on `.env`, the repo's `.gitignore` lists it → adopt returns false with the table's reason; the old dir's bytes unchanged, and no segment or snapshot under the repo's `.review/`.
 - [ ] (commit 3) deleted and pruned: the `.env` comment deleted, then more than `TRASH_KEEP` other comments deleted after it → still refused.
 - [ ] (commit 3) outside, and git failing: a comment on an absolute file outside the old root → refused with the outside reason; `check-ignore` stubbed to exit 128 → refused with git's error.
 - [ ] (commit 3) damaged: a torn `add` on `.env` left mid-segment by a later append, and separately a `delete` whose `add` was removed from the segment → each refused with the damaged-event message.
@@ -108,7 +108,7 @@ Repos are built with `git_in`; old reviews in stdpath, as `make_plain` builds th
 ## Other steps
 
 - [ ] (commit 3) A comment by the check with the property and the three rules.
-- [ ] (commit 3) `doc/quickfix-review.txt` under `quickfix-review-qfr-adopt`: adopt into a repo refuses a review with comments on files git ignores or outside the repo.
+- [ ] (commit 3) `doc/review.txt` under `review-qfr-adopt`: adopt into a repo refuses a review with comments on files git ignores or outside the repo.
 
 ## Do not
 
@@ -121,7 +121,7 @@ Repos are built with `git_in`; old reviews in stdpath, as `make_plain` builds th
 
 ### Code
 
-**E1.** `lua/quickfix-review/store/adopt.lua` `M.adopt`, under both locks, in order:
+**E1.** `lua/review/store/adopt.lua` `M.adopt`, under both locks, in order:
 1. `refusal(loc, old)`, which checks only the target's review and `journal.inspect`;
 2. `journal.replay(old.events, nil)`, used for `old_root`;
 3. copies each segment of `info.segs` with `copy_file` into a staging dir;
@@ -130,20 +130,20 @@ Repos are built with `git_in`; old reviews in stdpath, as `make_plain` builds th
 6. `copy_snapshots`, which copies every hex-named file the target lacks.
 
 **E2.** The commented lines are logged:
-1. `lua/quickfix-review/context.lua` `anchor` returns the commented lines and up to two either side; given no `pre`, it puts the whole buffer through `snapshots.put`;
-2. `lua/quickfix-review/store.lua` `add` logs the whole record, anchor included, as the `add` event's `comment`.
+1. `lua/review/context.lua` `anchor` returns the commented lines and up to two either side; given no `pre`, it puts the whole buffer through `snapshots.put`;
+2. `lua/review/store.lua` `add` logs the whole record, anchor included, as the `add` event's `comment`.
 
-**E3.** `lua/quickfix-review/reduce.lua` `event_ids` appends to `records` only the records `add`, `restore` and `import` events carry; `lua/quickfix-review/store/migrate.lua` reads the `records` a replay returns.
+**E3.** `lua/review/reduce.lua` `event_ids` appends to `records` only the records `add`, `restore` and `import` events carry; `lua/review/store/migrate.lua` reads the `records` a replay returns.
 
-**E4.** `lua/quickfix-review/store/record.lua` `resolve_filename` joins a relative name to `root`, moves an absolute one under a rebase root to under `root`, and leaves any other absolute one as it is.
+**E4.** `lua/review/store/record.lua` `resolve_filename` joins a relative name to `root`, moves an absolute one under a rebase root to under `root`, and leaves any other absolute one as it is.
 
-**E5.** `lua/quickfix-review/cli.lua` `adopt` prints `Not adopting <dir>: <reason>` to stderr and returns 1 when `store/adopt.lua` refuses.
+**E5.** `lua/review/cli.lua` `adopt` prints `Not adopting <dir>: <reason>` to stderr and returns 1 when `store/adopt.lua` refuses.
 
 **E6.** `scripts/adopt-stdpath.lua` prints `adopt FAILED: <message>` for an adopt that exits non-zero and exits 1.
 
-**E7.** `lua/quickfix-review/store.lua` `remove_if` logs `delete` events with the whole record as `comment`, and `clear` logs every live record as `comments`.
+**E7.** `lua/review/store.lua` `remove_if` logs `delete` events with the whole record as `comment`, and `clear` logs every live record as `comments`.
 
-**E8.** `lua/quickfix-review/log.lua` `parse`, per line after the header:
+**E8.** `lua/review/log.lua` `parse`, per line after the header:
 1. a line that decodes to an event is returned in `events`;
 2. an empty line is skipped silently;
 3. any other line is skipped with a warning, once per line number in the caller's `seen`;

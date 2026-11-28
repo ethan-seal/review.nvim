@@ -19,8 +19,8 @@ updated_at: 2026-11-28T03:48:21Z
 
 | Situation | What you'll see |
 |---|---|
-| you haven't opened it since Neovim started | `quickfix-review: open the comment (:ReviewView) to read it before approving` |
-| its thread or code changed since you opened it, including while the picker was open | `quickfix-review: the comment changed since you opened it; open it again to approve` |
+| you haven't opened it since Neovim started | `review: open the comment (:ReviewView) to read it before approving` |
+| its thread or code changed since you opened it, including while the picker was open | `review: the comment changed since you opened it; open it again to approve` |
 | unchanged since you opened it | `approved`, as today |
 
 **Breaks or can't be undone:** nothing is saved. After a restart, comments must be reopened. Lua approvers (`set_approve`, `store.reply`) must pass a fingerprint.
@@ -101,7 +101,7 @@ scripts/test.sh
 ## Other steps
 
 - [ ] (commit 2) Put the property and the three rules in a comment above the check in `append_turn`.
-- [ ] (commit 2) README.md "Replies and approval" and the `*:ReviewApprove*` entry in `doc/quickfix-review.txt`: approving needs the comment opened since its thread or code last changed.
+- [ ] (commit 2) README.md "Replies and approval" and the `*:ReviewApprove*` entry in `doc/review.txt`: approving needs the comment opened since its thread or code last changed.
 
 ## Do not
 
@@ -115,21 +115,21 @@ scripts/test.sh
 
 ### Code
 
-**E1.** `lua/quickfix-review/store.lua`, in order:
+**E1.** `lua/review/store.lua`, in order:
 1. `append_turn` runs `mutate`, which syncs under the lock.
 2. It calls `guard(c)` on `view.view_of(journal.get(id), …)`.
 3. It appends the `reply` event in the same lock.
 `set_approve`'s guard refuses an approve only when the comment is already approved or the agent has not answered. `M.reply` calls `append_turn` with no guard.
 
-**E2.** `lua/quickfix-review/edit.lua` `M.approve` decides `on` from `approval_state(comment)` of the copy `pick_at_cursor` hands it, then calls `store.set_approve(comment.id, on)` and notifies the result.
+**E2.** `lua/review/edit.lua` `M.approve` decides `on` from `approval_state(comment)` of the copy `pick_at_cursor` hands it, then calls `store.set_approve(comment.id, on)` and notifies the result.
 
-**E3.** `lua/quickfix-review/edit.lua` `pick_at_cursor` syncs through `comments_on_line`, deep-copies each match, and calls `on_pick` at once for one match or from `vim.ui.select` for several.
+**E3.** `lua/review/edit.lua` `pick_at_cursor` syncs through `comments_on_line`, deep-copies each match, and calls `on_pick` at once for one match or from `vim.ui.select` for several.
 
-**E4.** `lua/quickfix-review/edit.lua` `M.thread_lines(c, width)` draws the headline and each turn of `store.turns(c)`. `view_comment` and `lua/quickfix-review/picker_preview.lua` `thread_part` call it. Nothing records what was drawn.
+**E4.** `lua/review/edit.lua` `M.thread_lines(c, width)` draws the headline and each turn of `store.turns(c)`. `view_comment` and `lua/review/picker_preview.lua` `thread_part` call it. Nothing records what was drawn.
 
-**E5.** `lua/quickfix-review/store/record.lua` `M.turns(c)` returns `{ author, kind, text }` per turn: a legacy `response` first, then `replies`.
+**E5.** `lua/review/store/record.lua` `M.turns(c)` returns `{ author, kind, text }` per turn: a legacy `response` first, then `replies`.
 
-**E6.** `lua/quickfix-review/track.lua` `M.pos(c)` computes the position on `source_of(c)`: the loaded buffer holding the file (its tracking extmark's), else the file on disk.
+**E6.** `lua/review/track.lua` `M.pos(c)` computes the position on `source_of(c)`: the loaded buffer holding the file (its tracking extmark's), else the file on disk.
 
 ### Lists
 
@@ -138,8 +138,8 @@ scripts/test.sh
 rg -c --sort path "set_approve\(" lua test
 ```
 ```expect
-lua/quickfix-review/edit.lua:1
-lua/quickfix-review/store.lua:1
+lua/review/edit.lua:1
+lua/review/store.lua:1
 test/test_cli.lua:1
 test/test_comments.lua:17
 test/test_picker.lua:3
@@ -151,6 +151,6 @@ test/test_relocate.lua:1
 rg -c --sort path "thread_lines\(" lua
 ```
 ```expect
-lua/quickfix-review/edit.lua:2
-lua/quickfix-review/picker_preview.lua:1
+lua/review/edit.lua:2
+lua/review/picker_preview.lua:1
 ```

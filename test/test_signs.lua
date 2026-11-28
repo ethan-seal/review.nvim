@@ -1,7 +1,7 @@
 -- Tests for sign placement
 local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
-local utils = require('quickfix-review.utils')
+local utils = require('review.utils')
 
 print('\nRunning sign tests...')
 
@@ -282,7 +282,7 @@ assert.run_test('a comment type with a 3-letter sign adds and redraws without er
     vim.fn.cursor(4, 1)
     local added, add_err = pcall(qf.add_comment, 'NIT')
     assert.truthy(added, 'add does not error: ' .. tostring(add_err))
-    local refreshed, refresh_err = pcall(require('quickfix-review.store').refresh)
+    local refreshed, refresh_err = pcall(require('review.store').refresh)
     assert.truthy(refreshed, 'redraw does not error: ' .. tostring(refresh_err))
     local text = get_sign_text_on_line(bufnr, 4)
     assert.truthy(text and vim.fn.strdisplaywidth(text) <= 2, 'sign fits 2 cells: ' .. tostring(text))
@@ -457,7 +457,7 @@ assert.run_test('a fugitive buffer holding the snapshot shows the sign at the an
 
   -- The working buffer moves on: the tracked position becomes line 7
   vim.api.nvim_buf_set_lines(bufnr, 0, 0, false, { 'new a', 'new b' })
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   assert.equals((store.range(qf.comments()[1])), 7, 'tracked at line 7 in the working buffer')
 
   local fugbuf = vim.api.nvim_create_buf(true, true)
@@ -561,7 +561,7 @@ assert.run_test('a comment added in a fugitive buffer holding the snapshot keeps
 
   -- The working buffer moves on: the tracked position becomes line 7
   vim.api.nvim_buf_set_lines(bufnr, 0, 0, false, { 'new a', 'new b' })
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local working = added == 1 and (store.range(qf.comments()[1])) or nil
   vim.api.nvim_exec_autocmds('BufEnter', { buffer = fugbuf })
   local on5, on7 = has_sign_on_line(fugbuf, 5), has_sign_on_line(fugbuf, 7)
@@ -608,7 +608,7 @@ end)
 
 assert.run_test('a comment on a file not yet created, through a symlinked dir, shows once it exists', function()
   qf.clear_review()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local orig_buf = vim.fn.bufnr()
 
   local root = vim.fn.tempname()
@@ -685,8 +685,8 @@ end)
 
 assert.run_test('a huge end_lnum is clamped to the buffer: refresh_all returns fast', function()
   qf.clear_review()
-  local store = require('quickfix-review.store')
-  local signs = require('quickfix-review.signs')
+  local store = require('review.store')
+  local signs = require('review.signs')
   local orig_buf = vim.fn.bufnr()
   local path = vim.fn.tempname() .. '_huge_end.txt'
   vim.fn.writefile({ 'one', 'two', 'three' }, path)

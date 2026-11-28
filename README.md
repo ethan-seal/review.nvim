@@ -1,4 +1,4 @@
-# quickfix-review.nvim
+# review.nvim
 
 A lightweight code review system for Neovim using signs and a Telescope picker. You can use it to annotate files or git diffs in neovim with comments of varying type and export them for an AI agent (see screencast below). Review commands never touch your quickfix or location lists.
 
@@ -33,9 +33,9 @@ Requires Neovim 0.10 or later.
 
 ```lua
 {
-  'your-username/quickfix-review.nvim',
+  'ethan-seal/review.nvim',
   config = function()
-    require('quickfix-review').setup()
+    require('review').setup()
   end,
 }
 ```
@@ -44,9 +44,9 @@ Requires Neovim 0.10 or later.
 
 ```lua
 use {
-  'your-username/quickfix-review.nvim',
+  'ethan-seal/review.nvim',
   config = function()
-    require('quickfix-review').setup()
+    require('review').setup()
   end,
 }
 ```
@@ -91,7 +91,7 @@ The tests will:
 All options are optional. Here's the full configuration with defaults:
 
 ```lua
-require('quickfix-review').setup({
+require('review').setup({
   -- Per-project storage directory: nil (the default below), a string, or
   -- function(root) -> string. See "Where reviews are stored".
   storage_dir = nil,
@@ -160,10 +160,10 @@ require('quickfix-review').setup({
 
 ### Where reviews are stored
 
-Each project has its own review, kept as an append-only event journal, `events/`, inside a per-project storage directory. By default, in a git repo, that is `.quickfix-review/` at the repo's toplevel:
+Each project has its own review, kept as an append-only event journal, `events/`, inside a per-project storage directory. By default, in a git repo, that is `.review/` at the repo's toplevel:
 
 ```
-.quickfix-review/
+.review/
   events/       the journal (tracked), with .gitattributes: *.jsonl merge=union
   snapshots/    copies of the commented files (tracked)
   local/        everything else (locks, temp files);
@@ -183,12 +183,14 @@ The plugin never writes the repo's own `.gitignore` or `.gitattributes`; the two
 Outside a git repo the storage directory is:
 
 ```
-stdpath('data')/quickfix-review/<basename(root)>-<first 12 hex chars of sha256(root)>/
+stdpath('data')/review/<basename(root)>-<first 12 hex chars of sha256(root)>/
 ```
 
-e.g. `~/.local/share/nvim/quickfix-review/my-app-3f9a1c0b7d2e/events/000001.jsonl`, readable in a file browser, with `snapshots/` and the lock next to `events/`.
+e.g. `~/.local/share/nvim/review/my-app-3f9a1c0b7d2e/events/000001.jsonl`, readable in a file browser, with `snapshots/` and the lock next to `events/`.
 
 **Reviews from before the move into the repo.** Earlier versions kept a git repo's review in that stdpath directory too. It is not moved, copied or deleted: the first time you open the project you get one warning naming it and its comment count, with the command that brings it over: `nvim --clean -l <plugin>/scripts/qfr.lua adopt <that dir>` (both paths shell-quoted), to paste into a shell at the project root. Run it before adding a comment in the project (once the in-repo review has a comment, adopt refuses). A directory there that only has a `comments.json` (from before the journal) holds no review: you get no warning, and adopt and `adopt-stdpath.lua` skip it. To adopt every git project's old review at once, run `nvim --clean -l scripts/adopt-stdpath.lua [--dry-run] [search dir ...]` from the plugin checkout: it finds each old dir's project under the search dirs (default `$HOME`, six levels deep) and runs the adopt in it, skipping projects outside git and repos that already have a review. The storage directory must be on a local filesystem: the journal relies on `flock(2)` and hard links. After updating the plugin, restart every running Neovim, so that no older version keeps writing next to it. On a filesystem that refuses `flock`, the plugin warns once and falls back to a lock directory.
+
+**Reviews from before the rename.** The plugin was called quickfix-review.nvim, and kept reviews in `.quickfix-review/` and `stdpath('data')/quickfix-review/`. It never reads those names. Close every Neovim, then run `nvim --clean -l scripts/rename-storage.lua [--dry-run] [search dir ...]` from the plugin checkout: it moves `stdpath('data')/quickfix-review/` to `stdpath('data')/review/` and every `.quickfix-review/` under the search dirs (default `$HOME`, six levels deep) to `.review/`, with `git mv` (staged, not committed) when the old directory has tracked files. It lists the lines of each repo's `.gitignore` and `.gitattributes` that still name `.quickfix-review`, for you to update.
 
 - **The journal**: `events/000001.jsonl`, `events/000002.jsonl`, ... (segments), one JSON object per line. Each segment starts with a header; every later line is an event (`add`, `delete`, `clear`, `restore`, `import`, ...), and the review is every segment's events replayed in order. Only the highest-numbered segment is written, and only appended to, in a single write under a lock, so several Neovims can share a review and no change can overwrite another. Once it grows past `segment_max_bytes` (4 MiB by default) it is sealed: the next segment is started, and the sealed one is never written again. Segments are never renamed, rewritten or deleted, so the whole history is kept: `:ReviewHistory` reads across them. A line that can't be read is skipped with a warning naming its line number. A segment written by a newer version of the plugin is refused with an ERROR and left unmodified, rather than shown empty.
 - **No checkpoints.** Every load replays the whole journal. Versions before this one also wrote `checkpoints/` (in a repo, `local/checkpoints/`; with `storage_file`, `<storage_file>.checkpoints/`), caches of the replayed review. This version never reads, writes or deletes them; you may delete them. The `checkpoint_every` and `checkpoint_keep` options are ignored, with a warning.
@@ -198,7 +200,7 @@ e.g. `~/.local/share/nvim/quickfix-review/my-app-3f9a1c0b7d2e/events/000001.json
 - **Switching projects**: after `:cd` into another project (or when `'autochdir'` changes directory), the review is re-read from that project's directory and the signs and any open picker follow. If that project's review can't be read, its comments are hidden and it is not modified until the file is fixed. `:lcd` and `:tcd` don't switch projects. The root is looked up once per directory per session, so running `git init` in an open directory takes effect after a restart. Only a definite answer from git is kept: if `git rev-parse` fails or times out, you get a warning, the last root git gave for that directory (else the directory itself) is used meanwhile, and git is asked again a few seconds later.
 - **`storage_dir`**: a function receives the resolved root and returns the directory to use; a string is used as-is, so every project shares it.
 - **Repo-relative paths**: in the default per-project directory (in the repo or in stdpath), a comment on a file inside the project root is logged with its path relative to the root (`src/app.lua`), and read back against the current root, never the working directory; a file outside the root keeps its absolute path. Comments logged by earlier versions keep their absolute paths and load as before. `comments()` always returns absolute paths. With `storage_file` or `storage_dir` set, paths stay absolute, since one directory can hold several projects. An older version of the plugin reads a relative path against the working directory, so after a downgrade those comments only show up when Neovim is started at the project root.
-- **Moved, renamed or cloned projects (`qfr.lua adopt`)**: a git repo's review is in the repo and moves with it. Outside git, the storage directory is named after the root's real path, so after `mv ~/src/app ~/work/app` (or in a clone or another worktree) the project starts with an empty review, and the old one is still in the old directory. Run `nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua adopt <old storage dir>` from the project root, e.g. `... adopt ~/.local/share/nvim/quickfix-review/app-3f9a1c0b7d2e`, to copy it over: the event segments and snapshots are copied (never hard-linked), and the old directory is only read. The current project must not have a review of its own yet. That means no segment in its directory, even for a review that was cleared; a review whose journal holds only historical imports (from the one-time import of legacy review files) and no later comment changes counts as empty and is replaced; one whose imported comments were later cleared or deleted is refused. A comment logged before relative paths existed names the old absolute path. Adopting remaps such paths under the old root to the same place under the current root, when the old root can be confirmed from the old directory's name (its `<name>-<hash>`). That fails for a directory made with a custom `storage_dir`, and for comments logged through a symlinked path. Those comments keep showing at the old location. The logged records are never rewritten, so an older version of the plugin shows them at the old location too.
+- **Moved, renamed or cloned projects (`qfr.lua adopt`)**: a git repo's review is in the repo and moves with it. Outside git, the storage directory is named after the root's real path, so after `mv ~/src/app ~/work/app` (or in a clone or another worktree) the project starts with an empty review, and the old one is still in the old directory. Run `nvim --clean -l /path/to/review.nvim/scripts/qfr.lua adopt <old storage dir>` from the project root, e.g. `... adopt ~/.local/share/nvim/review/app-3f9a1c0b7d2e`, to copy it over: the event segments and snapshots are copied (never hard-linked), and the old directory is only read. The current project must not have a review of its own yet. That means no segment in its directory, even for a review that was cleared; a review whose journal holds only historical imports (from the one-time import of legacy review files) and no later comment changes counts as empty and is replaced; one whose imported comments were later cleared or deleted is refused. A comment logged before relative paths existed names the old absolute path. Adopting remaps such paths under the old root to the same place under the current root, when the old root can be confirmed from the old directory's name (its `<name>-<hash>`). That fails for a directory made with a custom `storage_dir`, and for comments logged through a symlinked path. Those comments keep showing at the old location. The logged records are never rewritten, so an older version of the plugin shows them at the old location too.
 
 **Older review files are no longer imported.** Earlier versions kept the review in `comments.json` in the storage directory, and older ones kept every project's comments in one file, `stdpath('data')/quickfix-review.json`; a project with no journal yet had its comments imported from those files into a new journal. This version never reads, moves or changes them (nor a `comments.json.pre-log.bak` or `quickfix-review.json.pre-log.bak` left by a migration), so a project whose comments are only there opens with an empty review. Comments that an earlier version imported into a journal (an `import` event) no longer load either, nor appear in the trash or in a review opened after `qfr.lua adopt`: the import is historical, kept in `events/` and shown by `:ReviewHistory`, but skipped when the journal is replayed. Comments saved through ordinary adds load as before.
 
@@ -206,16 +208,16 @@ e.g. `~/.local/share/nvim/quickfix-review/my-app-3f9a1c0b7d2e/events/000001.json
 
 ### Using a review from outside Neovim
 
-Tools outside Neovim (a review exporter, an agent answering the comments) should not read or write the journal themselves. They run the plugin headless instead, from inside the project (in a git repo, the review it reads is `.quickfix-review/events/` there, the same one Neovim uses):
+Tools outside Neovim (a review exporter, an agent answering the comments) should not read or write the journal themselves. They run the plugin headless instead, from inside the project (in a git repo, the review it reads is `.review/events/` there, the same one Neovim uses):
 
 ```bash
-nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua export
-nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua approved
-nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua respond <id> '<text>'
-nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua fixes <id>
-nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear
-nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua clear <id>...
-nvim --clean -l /path/to/quickfix-review-nvim/scripts/qfr.lua adopt <dir>
+nvim --clean -l /path/to/review.nvim/scripts/qfr.lua export
+nvim --clean -l /path/to/review.nvim/scripts/qfr.lua approved
+nvim --clean -l /path/to/review.nvim/scripts/qfr.lua respond <id> '<text>'
+nvim --clean -l /path/to/review.nvim/scripts/qfr.lua fixes <id>
+nvim --clean -l /path/to/review.nvim/scripts/qfr.lua clear
+nvim --clean -l /path/to/review.nvim/scripts/qfr.lua clear <id>...
+nvim --clean -l /path/to/review.nvim/scripts/qfr.lua adopt <dir>
 ```
 
 - `export` prints the review's comments to stdout as one JSON array: `id`, `filename` (absolute), `kind`, `body`, `response` (the agent's newest answer, absent until there is one), `replies`, `approved` (`true` or `false`) and the lines it is displayed at now, `lnum` and `end_lnum` (followed through edits to the file, as in the picker). `replies` is the comment's turns, oldest first (`[]` when it has none), each `{ author, kind, text, ts }`: `author` is `agent` or `user`, `kind` is `reply`, `approve` or `unapprove`, and `ts` is the time in milliseconds. `text` is absent for an approve or unapprove without text, and `ts` for an answer stored before turns were kept.
@@ -264,7 +266,7 @@ The last two end `: <text>` when the turn has text. The picker row shows only th
 
 `:ReviewApprove` (`<leader>cA`) approves the agent's last answer to the comment at the cursor, or takes the approval back when the comment is approved. A comment is approved exactly while its last turn is your approval, so a new answer ends it. There is nothing to approve until the agent has answered; once it has, you can take the approval back and approve again without a new answer. An approved comment gets:
 
-- the `QuickfixReviewApproved` sign highlight (linked to `DiagnosticOk` unless you define it) on lines where every comment is approved; `QuickfixReviewOutdated` takes precedence
+- the `ReviewApproved` sign highlight (linked to `DiagnosticOk` unless you define it) on lines where every comment is approved; `ReviewOutdated` takes precedence
 - `[approved] ` in front of its picker row (after `[outdated] `, if it is outdated too)
 - ` (approved)` after its location in the export (after ` (outdated)`)
 
@@ -276,7 +278,7 @@ Each comment remembers the version of the file it was written against (a snapsho
 
 A comment is **outdated** when one of its lines was changed or deleted, a line was inserted inside its range, or its file or snapshot is missing. It stays where its code was (a deleted range collapses to the line before it). Outdated comments get:
 
-- the `QuickfixReviewOutdated` sign highlight (linked to `DiagnosticWarn` unless you define it)
+- the `ReviewOutdated` sign highlight (linked to `DiagnosticWarn` unless you define it)
 - `[outdated] ` in front of their picker row
 - "outdated — code changed since comment" at the top of the comment float
 - ` (outdated)` after their location in the export
@@ -298,7 +300,7 @@ vim.opt.signcolumn = "yes:2"  -- Reserve 2 columns for signs
 To **add** types while keeping defaults, use `additional_comment_types`:
 
 ```lua
-require('quickfix-review').setup({
+require('review').setup({
   additional_comment_types = {
     security = { sign = '🔒', highlight = 'DiagnosticError', description = 'Security concern' },
     perf = { sign = '⚡', highlight = 'DiagnosticWarn', description = 'Performance issue' },
@@ -313,7 +315,7 @@ require('quickfix-review').setup({
 To **replace** defaults entirely, use `comment_types`:
 
 ```lua
-require('quickfix-review').setup({
+require('review').setup({
   comment_types = {
     bug = { sign = '🐛', highlight = 'DiagnosticError', description = 'Bug' },
     idea = { sign = '💡', highlight = 'DiagnosticInfo', description = 'Idea' },
@@ -336,7 +338,7 @@ A keymap value must be a key sequence (a non-empty string) or `false`; any other
 `export.item_format` is a `string.format` pattern applied to each comment with four values: the index, the TYPE, the location (`file:line` or `file:start-end`) and the comment text. For example:
 
 ```lua
-require('quickfix-review').setup({
+require('review').setup({
   export = { item_format = '- [%d] %s at %s: %s' },
 })
 ```
@@ -374,17 +376,17 @@ With a range (`:3,5ReviewAddNote`, or `:'<,'>` from visual mode) a comment cover
 
 ### Telescope picker
 
-`:ReviewList`, `<leader>co` and `require('quickfix-review').pick()` list the review comments in [Telescope](https://github.com/nvim-telescope/telescope.nvim), each with its review-list text. The preview shows where the comment is, its whole thread (body and every reply, wrapped to the preview width) and, under it, the code it covers with five lines either side, numbered and syntax-highlighted. `keymaps.cycle_preview` (`<C-s>`, in insert and normal mode) cycles the preview through three views: comment and code, the whole file at the comment's lines (Telescope's "Grep Preview"), and the comment alone. The selection and prompt stay as they are. `<CR>` opens the comment where it is now, as `]r` would, in the real file; no quickfix list is created, switched or reordered. Telescope's split and tab selections keep Telescope's own behaviour. In normal mode, `dd` and `keymaps.delete_comment` (`<leader>cd`) delete the selected comment and keep the picker open on the next row; `keymaps.edit` (`<leader>cm`) closes the picker and edits the selected comment. A comment another Neovim already removed reports `Comment no longer exists`. Without Telescope it warns once and opens nothing.
+`:ReviewList`, `<leader>co` and `require('review').pick()` list the review comments in [Telescope](https://github.com/nvim-telescope/telescope.nvim), each with its review-list text. The preview shows where the comment is, its whole thread (body and every reply, wrapped to the preview width) and, under it, the code it covers with five lines either side, numbered and syntax-highlighted. `keymaps.cycle_preview` (`<C-s>`, in insert and normal mode) cycles the preview through three views: comment and code, the whole file at the comment's lines (Telescope's "Grep Preview"), and the comment alone. The selection and prompt stay as they are. `<CR>` opens the comment where it is now, as `]r` would, in the real file; no quickfix list is created, switched or reordered. Telescope's split and tab selections keep Telescope's own behaviour. In normal mode, `dd` and `keymaps.delete_comment` (`<leader>cd`) delete the selected comment and keep the picker open on the next row; `keymaps.edit` (`<leader>cm`) closes the picker and edits the selected comment. A comment another Neovim already removed reports `Comment no longer exists`. Without Telescope it warns once and opens nothing.
 
 Each word in the prompt must appear exactly as typed (never as letters spread apart), anywhere in the comment's whole thread: every body line and every reply, yours and the agent's, not only the row text. Words can come in any order, and case is ignored unless the word has a capital letter. Matching rows keep the list's order. The words are highlighted in the rows and in the thread the preview shows. A prompt word `key:value` filters instead, case-insensitively: `type:bug` keeps comments whose type starts with `bug`, `is:approved`, `is:open` (not approved) and `is:outdated` keep comments in that state (also by prefix), and `file:src/foo` keeps those whose path relative to the current directory contains `src/foo`. Every filter and every word must match: `type:issue file:api rename`.
 
 ```lua
-vim.keymap.set('n', '<leader>rb', function() require('quickfix-review').pick() end)
+vim.keymap.set('n', '<leader>rb', function() require('review').pick() end)
 ```
 
 ## Documentation
 
-See `:help quickfix-review` for full documentation.
+See `:help review` for full documentation.
 
 ## License
 

@@ -56,6 +56,6 @@ New tests in `test_snapshots.lua`, on two stores from `state.new` on one review:
 
 ### Lists
 
-**E1.** `snapshots.lua` keeps its cache and warned set in module locals: `rg -c '^local (cache|warned) = ' lua/quickfix-review/snapshots.lua` → prints `2`, after exit 1
+**E1.** `snapshots.lua` keeps its cache and warned set in module locals: `rg -c '^local (cache|warned) = ' lua/review/snapshots.lua` → prints `2`, after exit 1
 
 **E4.** No code under `lua/` makes a store with `state.new`: `rg -l 'state\.new\(' lua` → exit 1

@@ -3,7 +3,7 @@
 --
 --   nvim --clean -l scripts/adopt-stdpath.lua [--dry-run] [search dir ...]
 --
--- Each dir under stdpath('data')/quickfix-review is named <name>-<hash> after
+-- Each dir under stdpath('data')/review is named <name>-<hash> after
 -- its project root. The root is found by looking for a dir called <name>
 -- under the search dirs (default: $HOME, 6 levels deep) whose storage dir is
 -- that one. A root that is not a git toplevel keeps its review in stdpath, as
@@ -14,7 +14,7 @@
 local source = debug.getinfo(1, 'S').source:gsub('^@', '')
 local plugin = vim.fn.fnamemodify(vim.fn.resolve(vim.fn.fnamemodify(source, ':p')), ':h:h')
 vim.opt.rtp:prepend(plugin)
-local location = require('quickfix-review.store.location')
+local location = require('review.store.location')
 local uv = vim.uv or vim.loop
 
 local dry_run = false
@@ -78,7 +78,7 @@ local function exported(root)
   return ok and #list or 'export printed no JSON list'
 end
 
-local store = vim.fn.stdpath('data') .. '/quickfix-review'
+local store = vim.fn.stdpath('data') .. '/review'
 local failed = false
 for name, kind in vim.fs.dir(store) do
   local old = store .. '/' .. name
@@ -95,7 +95,7 @@ for name, kind in vim.fs.dir(store) do
       say('skipped: project root not found under ' .. table.concat(search, ', '))
     elseif top ~= root then
       say('skipped: ' .. root .. ' is not a git toplevel, so its review stays here')
-    elseif location.has_review(location.repo_location(root .. '/.quickfix-review')) then
+    elseif location.has_review(location.repo_location(root .. '/.review')) then
       say('skipped: ' .. root .. ' already has a review in the repo')
     elseif dry_run then
       say('would adopt into ' .. root)

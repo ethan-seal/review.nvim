@@ -17,13 +17,13 @@ blocked_by:
 **Decision: type a new comment in a float, as `:ReviewEdit` does, instead of on the command line.**
 - The float is the edit float: `<CR>` or `:w` adds, `q`/`<Esc>` cancels, the cycle keys change the type. You can leave it with `<C-w>p`, read or change the code, and come back. A comment can have several lines.
 - The comment points at the lines as they were when you started it; code changed meanwhile moves it or marks it outdated, as for any comment [E3].
-- `require('quickfix-review').add_comment(type, range, text)` adds `text` at once, with no float. Nothing else changes.
+- `require('review').add_comment(type, range, text)` adds `text` at once, with no float. Nothing else changes.
 
 | Situation | What you'll see |
 |---|---|
 | `<CR>` or `:w` with text | the float closes; `ISSUE added to <file>:<line>`, as today |
-| you close the float with text in it | `quickfix-review: ISSUE comment was not added (cancelled); the text is in register "` (WARN); the next comment on those lines starts with it |
-| the comment can't be saved (for example the review file is locked) | the float stays open; `quickfix-review: ISSUE comment was not added (<why>); the text is in register "` (WARN) |
+| you close the float with text in it | `review: ISSUE comment was not added (cancelled); the text is in register "` (WARN); the next comment on those lines starts with it |
+| the comment can't be saved (for example the review file is locked) | the float stays open; `review: ISSUE comment was not added (<why>); the text is in register "` (WARN) |
 | `<CR>` on an empty or all-blank float | it stays open; `Comment text is empty (q to cancel)` (today an empty prompt adds nothing, silently) |
 
 **Breaks or can't be undone:** nothing.
@@ -42,7 +42,7 @@ blocked_by:
 
 ### Commit 2: Keep new-comment drafts in compose.lua
 
-`compose.lua` holds drafts by buffer name: get, keep, clear. `add_comment` uses the name `quickfix-review://new/<utils.path_key(file)>:<start>-<end>` in place of `draft_key`, which goes with the `drafts` table in `edit.lua` [E6]. The prompt, its starting text and its messages are unchanged.
+`compose.lua` holds drafts by buffer name: get, keep, clear. `add_comment` uses the name `review://new/<utils.path_key(file)>:<start>-<end>` in place of `draft_key`, which goes with the `drafts` table in `edit.lua` [E6]. The prompt, its starting text and its messages are unchanged.
 
 ### Commit 3: Write a new comment in the composer float
 
@@ -80,8 +80,8 @@ scripts/test.sh
 
 ## Other steps
 
-- [ ] (commit 1) `*quickfix-review.add_comment()*` in `doc/quickfix-review.txt` documents `{text}`.
-- [ ] (commit 3) README.md "Enter your comment text" step and `doc/quickfix-review.txt` usage step 3 describe the float.
+- [ ] (commit 1) `*review.add_comment()*` in `doc/review.txt` documents `{text}`.
+- [ ] (commit 3) README.md "Enter your comment text" step and `doc/review.txt` usage step 3 describe the float.
 
 ---
 

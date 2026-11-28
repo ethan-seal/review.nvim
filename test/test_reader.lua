@@ -1,4 +1,4 @@
--- Tests for the journal's reader (lua/quickfix-review/store/reader.lua): a
+-- Tests for the journal's reader (lua/review/store/reader.lua): a
 -- cursor over the segments that checks each file against what it read of it
 local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
@@ -19,11 +19,11 @@ local uv = vim.uv or vim.loop
 -- Simulate quitting (with no checkpoint) and reopening Neovim
 local function restart()
   for name, _ in pairs(package.loaded) do
-    if name:match('^quickfix%-review') then package.loaded[name] = nil end
+    if name:match('^review') then package.loaded[name] = nil end
   end
-  qf = require('quickfix-review')
+  qf = require('review')
   qf.setup({ storage_file = storage_file })
-  return require('quickfix-review.store')
+  return require('review.store')
 end
 
 -- A fresh instance with no review on disk
@@ -77,7 +77,7 @@ local function ids_of(list)
   return table.concat(out, ',')
 end
 
-local function sync_data(opts) return require('quickfix-review.store.sync').sync_data(opts) end
+local function sync_data(opts) return require('review.store.sync').sync_data(opts) end
 
 -- Run fn with mod[name] replaced by wrap(original, ...)
 local function wrapping(mod, name, wrap, fn)
@@ -99,8 +99,8 @@ local function bodies_into(into)
 end
 
 assert.run_test('reader.new at segment 1: stale when it is missing or of another journal', function()
-  local reader = require('quickfix-review.store.reader')
-  local log = require('quickfix-review.log')
+  local reader = require('review.store.reader')
+  local log = require('review.log')
   local dir = vim.fn.tempname()
   vim.fn.mkdir(dir, 'p')
   local ok, err = pcall(function()
@@ -129,8 +129,8 @@ assert.run_test('a load the journal keeps changing under fails with kept changin
   function()
   local store = fresh_review()
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added')
-  local journal = require('quickfix-review.store.journal')
-  local reader = require('quickfix-review.store.reader')
+  local journal = require('review.store.journal')
+  local reader = require('review.store.reader')
   local before, comments = journal.position(), ids_of(journal.comments())
   assert.equals(before.mode, 'v3', 'loaded')
   local seg1 = test_helper.segment_path(1)
@@ -169,7 +169,7 @@ local NEOVIM_ONLY = { kinds = gen.KINDS.neovim }
 -- One sync of this instance, with no Lua error: ok, err, and how many times
 -- it loaded the review again (migrate.open: only when what it read is stale)
 local function sync_once()
-  local migrate = require('quickfix-review.store.migrate')
+  local migrate = require('review.store.migrate')
   local original = migrate.open
   local reloads = 0
   migrate.open = function(...)
@@ -198,7 +198,7 @@ end
 
 -- Run fn with file.read replaced by wrap(original, ...)
 local function wrapping_read(wrap, fn)
-  local file = require('quickfix-review.file')
+  local file = require('review.file')
   local original = file.read
   file.read = function(...) return wrap(original, ...) end
   local ok, a, b = pcall(fn)
@@ -225,13 +225,13 @@ assert.run_test('property: same as today: without git steps, reader.read sinks w
   local compared = 0
   gen.check('same as today', function(seed)
     run_history(seed, NEOVIM_ONLY, function()
-      local journal = require('quickfix-review.store.journal')
-      local reader = require('quickfix-review.store.reader')
+      local journal = require('review.store.journal')
+      local reader = require('review.store.reader')
       local R = journal._reader()
       local sunk, ret = {}, nil
       if R then ret = reader.read(R, collect(sunk)) end
       -- The sync, the events it applies recorded
-      local reduce = require('quickfix-review.reduce')
+      local reduce = require('review.reduce')
       local original = reduce.apply
       local applied = {}
       reduce.apply = function(state, ev)
@@ -268,8 +268,8 @@ assert.run_test('property: whole or nothing: a failed read leaves the reader whe
   local failed = 0
   gen.check('whole or nothing', function(seed)
     run_history(seed, NEOVIM_ONLY, function(rng)
-      local journal = require('quickfix-review.store.journal')
-      local reader = require('quickfix-review.store.reader')
+      local journal = require('review.store.journal')
+      local reader = require('review.store.reader')
       local R0 = journal._reader()
       if R0 then
         -- A clean read, its file.read calls counted
@@ -316,12 +316,12 @@ end)
 
 assert.run_test('the next segment missing reads the rest; one that cannot be read is an error before any move', function()
   fresh_review()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   capture_notify(function()
     assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'first' }), 'a comment')
   end)
-  local journal = require('quickfix-review.store.journal')
-  local reader = require('quickfix-review.store.reader')
+  local journal = require('review.store.journal')
+  local reader = require('review.store.reader')
   local R0 = vim.deepcopy(journal._reader())
   capture_notify(function()
     assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = 'second' }), 'another')
@@ -352,10 +352,10 @@ assert.run_test('the next segment missing reads the rest; one that cannot be rea
 end)
 
 assert.run_test('a reader bound to an fs reads through it, a move-on included', function()
-  local reader = require('quickfix-review.store.reader')
-  local file = require('quickfix-review.file')
-  local log = require('quickfix-review.log')
-  local segment = require('quickfix-review.store.segment')
+  local reader = require('review.store.reader')
+  local file = require('review.file')
+  local log = require('review.log')
+  local segment = require('review.store.segment')
   -- A generated history of at least two segments
   local seed = 0
   repeat
@@ -397,16 +397,16 @@ end)
 assert.run_test('Reproduction: the next segment away between two of a sync\'s reads: no error, and it is read', function()
   fresh_review()
   capture_notify(function()
-    assert.truthy(require('quickfix-review.store').add({ filename = abs, lnum = 1, kind = 'note', body = 'first' }),
+    assert.truthy(require('review.store').add({ filename = abs, lnum = 1, kind = 'note', body = 'first' }),
       'a comment')
   end)
-  local journal = require('quickfix-review.store.journal')
-  local log = require('quickfix-review.log')
+  local journal = require('review.store.journal')
+  local log = require('review.log')
   local jid = journal.position().journal_id
   local seg2 = test_helper.segment_path(2)
   write_bytes(seg2, vim.json.encode(log.segment_header(jid, 2)) .. '\n' .. add_line('second'))
   local aside = seg2 .. '.aside'
-  local file = require('quickfix-review.file')
+  local file = require('review.file')
   local original = file.read
   local away, moved = false, false
   file.read = function(path, ...)

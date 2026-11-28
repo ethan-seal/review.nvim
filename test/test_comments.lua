@@ -40,7 +40,7 @@ assert.run_test('add multiline ISSUE comment', function()
   assert.equals(list[1].end_lnum, 7, 'comment end line')
   assert.equals(list[1].kind, 'issue', 'comment kind')
   assert.equals(list[1].body, 'Test comment', 'body has no prefix')
-  assert.equals(require('quickfix-review.store').headline(list[1]), '[ISSUE:L3-7] Test comment', 'shown with its range')
+  assert.equals(require('review.store').headline(list[1]), '[ISSUE:L3-7] Test comment', 'shown with its range')
 end)
 
 assert.run_test('add SUGGESTION comment', function()
@@ -167,9 +167,9 @@ assert.run_test('summary counts comment types', function()
   assert.length(qf.comments(), 4, 'comments still exist after summary')
 end)
 
-local store = require('quickfix-review.store')
-local snapshots = require('quickfix-review.snapshots')
-local utils = require('quickfix-review.utils')
+local store = require('review.store')
+local snapshots = require('review.snapshots')
+local utils = require('review.utils')
 local abs = vim.fn.fnamemodify(test_file, ':p')
 local file_buf = vim.api.nvim_get_current_buf()
 
@@ -541,8 +541,8 @@ local function review_clear(cmd, answer)
   return asked
 end
 
-vim.g.loaded_quickfix_review = nil
-vim.cmd('runtime plugin/quickfix-review.lua')
+vim.g.loaded_review = nil
+vim.cmd('runtime plugin/review.lua')
 
 assert.run_test(':ReviewClear asks first and keeps comments on No', function()
   qf.clear_review()
@@ -637,8 +637,8 @@ assert.run_test('restoring a clear is one append under one lock', function()
   qf.add_comment('NOTE', { 3, 3 })
   qf.add_comment('PRAISE', { 5, 5 })
   qf.clear_review()
-  local log = require('quickfix-review.log')
-  local lock = require('quickfix-review.store.lock')
+  local log = require('review.log')
+  local lock = require('review.store.lock')
   local append, with_lock = log.append, lock.with_lock
   local appends, locks, sizes = 0, 0, {}
   log.append = function(path, events, mode)
@@ -662,10 +662,10 @@ end)
 
 assert.run_test('a change renders after the lock is released', function()
   qf.clear_review()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local held = {}
   store.set_on_change(function()
-    table.insert(held, require('quickfix-review.store.lock').held(test_helper.flock_path()) and 1 or 0)
+    table.insert(held, require('review.store.lock').held(test_helper.flock_path()) and 1 or 0)
   end)
   local ok, err = pcall(qf.add_comment, 'ISSUE', { 2, 2 })
   -- Restores the real on_change handler
@@ -966,13 +966,13 @@ assert.run_test('a snapshot that cannot be saved warns and still adds the commen
   qf.clear_review()
 end)
 
-local edit_mod = require('quickfix-review.edit')
+local edit_mod = require('review.edit')
 
 -- The editor float (edit.lua's open_editor), when it is the current window:
 -- its window and buffer
 local function editor()
   local buf = vim.api.nvim_get_current_buf()
-  if vim.api.nvim_buf_get_name(buf):match('^quickfix%-review://edit/') then
+  if vim.api.nvim_buf_get_name(buf):match('^review://edit/') then
     return vim.api.nvim_get_current_win(), buf
   end
 end
@@ -982,7 +982,7 @@ local function editor_wins()
   local wins = {}
   for _, win in ipairs(vim.api.nvim_list_wins()) do
     local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
-    if name:match('^quickfix%-review://edit/') then table.insert(wins, win) end
+    if name:match('^review://edit/') then table.insert(wins, win) end
   end
   return wins
 end
@@ -1039,7 +1039,7 @@ local function edit_body_test(save)
     qf.edit_comment()
     local win, buf = editor()
     assert.truthy(win, 'editor float entered')
-    assert.equals(vim.api.nvim_buf_get_name(buf), 'quickfix-review://edit/' .. before.id, 'named for the comment')
+    assert.equals(vim.api.nvim_buf_get_name(buf), 'review://edit/' .. before.id, 'named for the comment')
     same(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { 'Test comment' }, 'holds the body')
     assert.equals(vim.api.nvim_win_get_config(win).title[1][1], ' ISSUE ', 'titled with the type')
     set_lines({ 'New body' })
@@ -1281,8 +1281,8 @@ assert.run_test('editing while the view float is open replaces it with the edito
     assert.length(floats, 1, 'only one float')
     local win, buf = editor()
     assert.equals(floats[1], win, 'it is the editor, and current')
-    assert.equals(vim.api.nvim_buf_get_name(buf), 'quickfix-review://edit/' .. id, 'for the comment')
-    same(vim.api.nvim_get_autocmds({ group = 'QuickfixReviewFloat' }), {}, 'view float handler removed')
+    assert.equals(vim.api.nvim_buf_get_name(buf), 'review://edit/' .. id, 'for the comment')
+    same(vim.api.nvim_get_autocmds({ group = 'ReviewFloat' }), {}, 'view float handler removed')
 
     -- Editing it again while it is open goes back to it
     vim.api.nvim_set_current_win(file_win)
@@ -1316,7 +1316,7 @@ assert.run_test('a failed save keeps the float open and the text in register "',
 end)
 
 assert.run_test('the type keys follow the cycle keymaps; one set to false is not mapped', function()
-  local config = require('quickfix-review.config')
+  local config = require('review.config')
   local keymaps = config.options.keymaps
   local saved_next = keymaps.cycle_next
   local ok, err = pcall(function()
@@ -1700,7 +1700,7 @@ assert.run_test('approve: a record with only a legacy response can be approved',
   qf.clear_review()
 end)
 
-assert.run_test('approve: a line turns QuickfixReviewApproved once all its comments are approved', function()
+assert.run_test('approve: a line turns ReviewApproved once all its comments are approved', function()
   qf.clear_review()
   vim.fn.cursor(5, 1)
   qf.add_comment('ISSUE')
@@ -1742,7 +1742,7 @@ local function review_approve(choose)
   return calls, pickers
 end
 
-local APPROVAL_UNCHANGED = 'quickfix-review: the approval was not changed'
+local APPROVAL_UNCHANGED = 'review: the approval was not changed'
 
 assert.run_test(':ReviewApprove approves the agent\'s last reply, then takes it back', function()
   qf.clear_review()

@@ -24,7 +24,7 @@ updated_at: 2026-11-28T21:14:41Z
 
 ## Background
 
-`lua/quickfix-review/file.lua` `M.disk` holds the fs calls the journal and lock make (`stat`, `open`, `fstat`, `read`, `close`, `write`, `fsync`, `link`, `unlink`, `mkdir`, `rmdir`, `rename`, `mkdirp`, `list`, `flock`), and `test/sim_fs.lua` implements the same names. A store's fs is its `fs` service (`store/state.lua`).
+`lua/review/file.lua` `M.disk` holds the fs calls the journal and lock make (`stat`, `open`, `fstat`, `read`, `close`, `write`, `fsync`, `link`, `unlink`, `mkdir`, `rmdir`, `rename`, `mkdirp`, `list`, `flock`), and `test/sim_fs.lua` implements the same names. A store's fs is its `fs` service (`store/state.lua`).
 
 Direct calls left on review storage, by module:
 
@@ -59,5 +59,5 @@ Direct calls left on review storage, by module:
 
 ## Acceptance for the whole arc
 
-- `rg -n "uv\.fs_|io\.open|os\.remove|os\.rename|vim\.fn\.(mkdir|delete|isdirectory)" lua/quickfix-review/storage.lua lua/quickfix-review/snapshots.lua lua/quickfix-review/history_view.lua lua/quickfix-review/store -g '!record.lua' -g '!view.lua'` prints nothing (those two resolve the user's source paths).
+- `rg -n "uv\.fs_|io\.open|os\.remove|os\.rename|vim\.fn\.(mkdir|delete|isdirectory)" lua/review/storage.lua lua/review/snapshots.lua lua/review/history_view.lua lua/review/store -g '!record.lua' -g '!view.lua'` prints nothing (those two resolve the user's source paths).
 - `scripts/test.sh` → exit 0.

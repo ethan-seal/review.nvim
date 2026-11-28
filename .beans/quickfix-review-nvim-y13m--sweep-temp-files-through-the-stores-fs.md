@@ -62,7 +62,7 @@ scripts/test.sh
 
 ### Code review
 
-- `rg -n "uv\.fs_|os\.remove|vim\.fn\.delete" lua/quickfix-review/store/maintenance.lua` prints nothing.
+- `rg -n "uv\.fs_|os\.remove|vim\.fn\.delete" lua/review/store/maintenance.lua` prints nothing.
 - The existing sweep test passes unchanged.
 
 ## Do not
@@ -76,21 +76,21 @@ scripts/test.sh
 
 ### Code
 
-**E1.** `lua/quickfix-review/store/maintenance.lua` `sweep_tmp`, per folder swept:
+**E1.** `lua/review/store/maintenance.lua` `sweep_tmp`, per folder swept:
 1. lists it with `uv.fs_scandir`, reading only each entry's name;
 2. for a name of the folder's pattern, stats the path with `uv.fs_lstat` when staging folders may match (`local/tmp`), else `uv.fs_stat`;
 3. keeps only a file, or a directory where staging folders may match, older than `TMP_MAX_AGE` whose pid `log.pid_alive` says is dead;
 4. removes a directory with `vim.fn.delete(path, 'rf')`, else `os.remove(path)`.
 
-**E2.** `lua/quickfix-review/file.lua` `M.disk` holds stat, open, fstat, read, close, write, fsync, link, unlink, mkdir, rmdir, rename, flock, mkdirp and list; each backed by vim.uv calls `uv.fs_*` inside its body, so a swapped `vim.uv` field is used.
+**E2.** `lua/review/file.lua` `M.disk` holds stat, open, fstat, read, close, write, fsync, link, unlink, mkdir, rmdir, rename, flock, mkdirp and list; each backed by vim.uv calls `uv.fs_*` inside its body, so a swapped `vim.uv` field is used.
 
-**E3.** `lua/quickfix-review/store/state.lua` gives each store a `pid_alive` service, read with `state.pid_alive`.
+**E3.** `lua/review/store/state.lua` gives each store a `pid_alive` service, read with `state.pid_alive`.
 
 ### Lists
 
-**E4.** `lua/quickfix-review/file.lua` names neither lstat nor rmtree.
+**E4.** `lua/review/file.lua` names neither lstat nor rmtree.
 ```sh
-grep -cE "lstat|rmtree" lua/quickfix-review/file.lua
+grep -cE "lstat|rmtree" lua/review/file.lua
 ```
 → prints `0`
 

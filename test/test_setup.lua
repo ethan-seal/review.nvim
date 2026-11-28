@@ -16,12 +16,12 @@ end
 local qf = test_helper.setup_test_environment()
 test_helper.create_test_file('line 1\nline 2\nline 3\n')
 
-assert.run_test('setup() twice keeps the same QuickfixReview autocmds', function()
-  local once = #vim.api.nvim_get_autocmds({ group = 'QuickfixReview' })
-  assert.truthy(once > 0, 'setup registers autocmds in QuickfixReview')
+assert.run_test('setup() twice keeps the same Review autocmds', function()
+  local once = #vim.api.nvim_get_autocmds({ group = 'Review' })
+  assert.truthy(once > 0, 'setup registers autocmds in Review')
 
   test_helper.setup_test_environment()
-  local twice = #vim.api.nvim_get_autocmds({ group = 'QuickfixReview' })
+  local twice = #vim.api.nvim_get_autocmds({ group = 'Review' })
   assert.equals(twice, once, 'autocmd count after second setup')
 end)
 
@@ -33,7 +33,7 @@ end)
 
 assert.run_test('DirChanged follows :cd and autochdir, not :lcd or :tcd', function()
   local patterns = {}
-  for _, au in ipairs(vim.api.nvim_get_autocmds({ group = 'QuickfixReview', event = 'DirChanged' })) do
+  for _, au in ipairs(vim.api.nvim_get_autocmds({ group = 'Review', event = 'DirChanged' })) do
     patterns[au.pattern] = true
   end
   assert.truthy(patterns.global, 'global pattern')
@@ -48,12 +48,12 @@ assert.run_test('view_comment float close autocmd is grouped and removed on clos
   qf.add_comment('NOTE')
   qf.view_comment()
 
-  local float = #vim.api.nvim_get_autocmds({ group = 'QuickfixReviewFloat' })
+  local float = #vim.api.nvim_get_autocmds({ group = 'ReviewFloat' })
   assert.equals(float, 2, 'CursorMoved and BufLeave close handlers')
   assert.length(ungrouped('CursorMoved'), 0, 'ungrouped CursorMoved handlers')
 
   vim.api.nvim_exec_autocmds('CursorMoved', {})
-  assert.equals(#vim.api.nvim_get_autocmds({ group = 'QuickfixReviewFloat' }), 0,
+  assert.equals(#vim.api.nvim_get_autocmds({ group = 'ReviewFloat' }), 0,
     'float handlers removed after close')
   for _, win in ipairs(vim.api.nvim_list_wins()) do
     assert.equals(vim.api.nvim_win_get_config(win).relative, '', 'no floating window left open')
@@ -102,13 +102,13 @@ assert.run_test('three consecutive views leave no buffers, floats or handlers be
 
   for _ = 1, 3 do qf.view_comment() end
   assert.length(floats(), 1, 'one float open after three views')
-  assert.equals(#vim.api.nvim_get_autocmds({ group = 'QuickfixReviewFloat' }), 2,
+  assert.equals(#vim.api.nvim_get_autocmds({ group = 'ReviewFloat' }), 2,
     'one float close handler (two events)')
 
   vim.api.nvim_exec_autocmds('CursorMoved', {})
   assert.length(floats(), 0, 'no float left after closing')
   assert.equals(#vim.api.nvim_list_bufs(), bufs, 'buffer count back to baseline')
-  assert.equals(#vim.api.nvim_get_autocmds({ group = 'QuickfixReviewFloat' }), 0,
+  assert.equals(#vim.api.nvim_get_autocmds({ group = 'ReviewFloat' }), 0,
     'float handlers removed after close')
   qf.clear_review()
 end)
@@ -138,7 +138,7 @@ assert.run_test('overlapping comments are shown together in one float, in line o
 end)
 
 assert.run_test('view_comment wraps long bodies at the float width', function()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local file = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p')
   local width = math.min(80, vim.o.columns - 4)
   local function view_lines(text)
@@ -186,7 +186,7 @@ assert.run_test('view_comment wraps long bodies at the float width', function()
 end)
 
 assert.run_test('view_comment shows a body and response containing newlines', function()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local file = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p')
   local ok, err = pcall(function()
     qf.clear_review()
@@ -208,7 +208,7 @@ assert.run_test('view_comment shows a body and response containing newlines', fu
 end)
 
 assert.run_test('view_comment wraps multibyte bodies by display width', function()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local file = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p')
   local width = math.min(80, vim.o.columns - 4)
   local function view_lines(text)
@@ -288,7 +288,7 @@ assert.run_test('FileChangedShellPost relocates the changed buffer and never off
     assert.equals(asked, 0, 'never asked to clear comments')
     local list = qf.comments()
     assert.length(list, 1, 'the comment is kept')
-    local lnum = require('quickfix-review.store').range(list[1])
+    local lnum = require('review.store').range(list[1])
     assert.equals(lnum, 4, 'the comment followed its line')
   end)
   vim.notify = original_notify
@@ -305,7 +305,7 @@ end)
 assert.run_test('commands work before setup()', function()
   local saved_modules = {}
   for name, mod in pairs(package.loaded) do
-    if name:match('^quickfix%-review') then
+    if name:match('^review') then
       saved_modules[name] = mod
       package.loaded[name] = nil
     end
@@ -315,13 +315,13 @@ assert.run_test('commands work before setup()', function()
   local clipboard
   local ok, err = pcall(function()
     -- Never touch the real review in stdpath('data')
-    require('quickfix-review.config').options.storage_file = storage_file
-    require('quickfix-review.store').add({
+    require('review.config').options.storage_file = storage_file
+    require('review.store').add({
       filename = vim.fn.fnamemodify('test_file.txt', ':p'), lnum = 1, kind = 'question', body = 'before setup',
     })
     vim.fn.setreg = function(_, value) clipboard = value end
-    vim.g.loaded_quickfix_review = nil
-    vim.cmd('runtime plugin/quickfix-review.lua')
+    vim.g.loaded_review = nil
+    vim.cmd('runtime plugin/review.lua')
 
     local sok, serr = pcall(vim.cmd, 'ReviewSummary')
     assert.truthy(sok, ':ReviewSummary does not error: ' .. tostring(serr))
@@ -339,7 +339,7 @@ assert.run_test('commands work before setup()', function()
       -- commands after it run in the file
       for _, win in ipairs(vim.api.nvim_list_wins()) do
         local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
-        if name:match('^quickfix%-review://edit/') then pcall(vim.api.nvim_win_close, win, true) end
+        if name:match('^review://edit/') then pcall(vim.api.nvim_win_close, win, true) end
       end
       assert.truthy(cok, ':' .. cmd .. ' does not error: ' .. tostring(cerr))
     end
@@ -349,7 +349,7 @@ assert.run_test('commands work before setup()', function()
   vim.fn.setreg = original_setreg
   os.remove(storage_file)
   for name, _ in pairs(package.loaded) do
-    if name:match('^quickfix%-review') then package.loaded[name] = nil end
+    if name:match('^review') then package.loaded[name] = nil end
   end
   for name, mod in pairs(saved_modules) do package.loaded[name] = mod end
   if not ok then error(err, 0) end
@@ -446,7 +446,7 @@ end)
 
 -- Global maps (in mode) that setup() made: their desc ends in the marker
 local function plugin_maps(mode)
-  local marker = require('quickfix-review.commands').MARKER
+  local marker = require('review.commands').MARKER
   local found = {}
   for _, map in ipairs(vim.api.nvim_get_keymap(mode)) do
     if type(map.desc) == 'string' and vim.endswith(map.desc, marker) then table.insert(found, map.lhs) end
@@ -509,7 +509,7 @@ assert.run_test('keymaps = false: setup completes with no plugin maps', function
       additional_comment_types = { nit = nit }, keymaps = false })
     assert.truthy(done, 'setup does not throw: ' .. tostring(setup_err))
     assert.truthy(vim.api.nvim_get_commands({}).ReviewAddIssue, 'commands made')
-    assert.truthy(#vim.api.nvim_get_autocmds({ group = 'QuickfixReview' }) > 0, 'autocmds made')
+    assert.truthy(#vim.api.nvim_get_autocmds({ group = 'Review' }) > 0, 'autocmds made')
     assert.length(plugin_maps('n'), 0, 'no normal plugin maps')
     assert.length(plugin_maps('v'), 0, 'no visual plugin maps')
   end)
@@ -526,8 +526,8 @@ assert.run_test(':ReviewSave, its map and save_review() are gone', function()
 end)
 
 assert.run_test('keymaps.save warns once and maps nothing; keymaps = false warns nothing', function()
-  local message = 'quickfix-review: keymaps.save is ignored: :ReviewSave was removed'
-  local notify = require('quickfix-review.notify')
+  local message = 'review: keymaps.save is ignored: :ReviewSave was removed'
+  local notify = require('review.notify')
   local function count(warns)
     local n = 0
     for _, w in ipairs(warns) do
@@ -564,7 +564,7 @@ assert.run_test('keymaps.save warns once and maps nothing; keymaps = false warns
 end)
 
 assert.run_test('export = false warns and keeps the default export format', function()
-  local config = require('quickfix-review.config')
+  local config = require('review.config')
   local ok, err, warns = capture_warnings(function()
     qf.setup({ storage_file = test_helper.storage_file, export = false })
   end)
@@ -579,7 +579,7 @@ assert.run_test('export = false warns and keeps the default export format', func
 end)
 
 assert.run_test('an uppercase type key is stored lowercase and usable', function()
-  local config = require('quickfix-review.config')
+  local config = require('review.config')
   local ok, err, warns = capture_warnings(function()
     qf.setup({ storage_file = test_helper.storage_file, additional_comment_types = { Bug = nit } })
   end)
@@ -604,7 +604,7 @@ assert.run_test('an uppercase type key is stored lowercase and usable', function
 end)
 
 assert.run_test('an uppercase type key colliding with a lowercase one warns', function()
-  local config = require('quickfix-review.config')
+  local config = require('review.config')
   local other = { sign = 'b', highlight = 'DiagnosticHint', description = 'Other' }
   local ok, err, warns = capture_warnings(function()
     qf.setup({ storage_file = test_helper.storage_file, additional_comment_types = { Bug = other, bug = nit } })
@@ -651,7 +651,7 @@ assert.run_test('bad keymap values warn, are skipped, and leave the plugin worki
       for _, w in ipairs(warns) do named = named or w:find('keymaps.' .. key, 1, true) ~= nil end
       assert.truthy(named, 'warning names keymaps.' .. key)
     end
-    assert.truthy(#vim.api.nvim_get_autocmds({ group = 'QuickfixReview' }) > 0, 'autocmds made')
+    assert.truthy(#vim.api.nvim_get_autocmds({ group = 'Review' }) > 0, 'autocmds made')
     assert.truthy(vim.api.nvim_get_commands({}).ReviewAddIssue, 'commands made')
     assert.truthy(vim.fn.maparg('<leader>ci', 'n') ~= '', 'good keymaps still mapped')
     assert.equals(vim.fn.maparg('<leader>cd', 'n'), '', 'bad delete_comment left unmapped')
@@ -677,18 +677,18 @@ end)
 
 assert.run_test('a bad keymap on re-run does not tear down the earlier setup', function()
   local ok, err = pcall(function()
-    local before = #vim.api.nvim_get_autocmds({ group = 'QuickfixReview' })
+    local before = #vim.api.nvim_get_autocmds({ group = 'Review' })
     capture_warnings(function()
       qf.setup({ storage_file = test_helper.storage_file, keymaps = { reanchor = true } })
     end)
-    assert.equals(#vim.api.nvim_get_autocmds({ group = 'QuickfixReview' }), before, 'autocmds kept')
+    assert.equals(#vim.api.nvim_get_autocmds({ group = 'Review' }), before, 'autocmds kept')
   end)
   test_helper.setup_test_environment()
   if not ok then error(err, 0) end
 end)
 
 assert.run_test('list-form comment_types makes working types', function()
-  local config = require('quickfix-review.config')
+  local config = require('review.config')
   local ok, err, warns = capture_warnings(function()
     qf.setup({ storage_file = test_helper.storage_file, comment_types = { 'bug', 'issue' } })
   end)
@@ -709,7 +709,7 @@ assert.run_test('list-form comment_types makes working types', function()
 end)
 
 assert.run_test('additional_comment_types entry = false removes the type without throwing', function()
-  local config = require('quickfix-review.config')
+  local config = require('review.config')
   local ok, err, warns = capture_warnings(function()
     qf.setup({ storage_file = test_helper.storage_file,
       additional_comment_types = { praise = false, Insight = false, nit = nit } })
@@ -729,7 +729,7 @@ assert.run_test('additional_comment_types entry = false removes the type without
 end)
 
 assert.run_test('a non-table comment type entry warns and is skipped', function()
-  local config = require('quickfix-review.config')
+  local config = require('review.config')
   local ok, err, warns = capture_warnings(function()
     qf.setup({ storage_file = test_helper.storage_file, additional_comment_types = { nit = 'x' } })
   end)
@@ -756,8 +756,8 @@ local function guarded_run(env)
     '-c', 'qall!',
   }, { env = full_env, clear_env = true, cwd = test_helper.root }):wait(30000)
   -- The plugin checkout is a git repo: its review would be in it
-  local created = vim.fn.isdirectory(full_env.XDG_DATA_HOME .. '/nvim/quickfix-review') == 1
-    or vim.uv.fs_stat(test_helper.root .. '/.quickfix-review') ~= nil
+  local created = vim.fn.isdirectory(full_env.XDG_DATA_HOME .. '/nvim/review') == 1
+    or vim.uv.fs_stat(test_helper.root .. '/.review') ~= nil
   vim.fn.delete(home, 'rf')
   return result, created
 end

@@ -5,9 +5,9 @@ local assert = dofile(test_helper.root .. '/test/assertions.lua')
 print('\nRunning snapshot store tests...')
 
 test_helper.setup_test_environment()
-local config = require('quickfix-review.config')
-local snapshots = require('quickfix-review.snapshots')
-local store = require('quickfix-review.store')
+local config = require('review.config')
+local snapshots = require('review.snapshots')
+local store = require('review.store')
 
 local original_file = config.options.storage_file
 local original_dir = config.options.storage_dir
@@ -225,7 +225,7 @@ assert.run_test('sweep: stale tmp files of dead pids are removed; live-pid and r
   local dir = use_dir()
   assert.truthy(store.add({ filename = vim.fn.tempname(), lnum = 1, kind = 'note', body = 'x' }), 'added')
   vim.fn.mkdir(store.snapshots_dir(), 'p')
-  local log = require('quickfix-review.log')
+  local log = require('review.log')
   local dead = 4194303
   while log.pid_alive(dead) and dead > 1 do dead = dead - 1 end
   assert.falsy(log.pid_alive(dead), 'found a dead pid')

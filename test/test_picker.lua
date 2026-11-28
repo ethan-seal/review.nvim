@@ -8,7 +8,7 @@ print('\nRunning review picker tests...')
 local qf = test_helper.setup_test_environment()
 test_helper.create_test_file('line 1\nline 2\nline 3\nline 4\n')
 local with_telescope = test_helper.with_telescope
-local log = require('quickfix-review.log')
+local log = require('review.log')
 
 -- Comments on the given lines (default 1 and 3), with the file window current
 local function add_comments(lines)
@@ -64,7 +64,7 @@ end
 local function close_editors()
   for _, win in ipairs(vim.api.nvim_list_wins()) do
     local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
-    if name:match('^quickfix%-review://edit/') then pcall(vim.api.nvim_win_close, win, true) end
+    if name:match('^review://edit/') then pcall(vim.api.nvim_win_close, win, true) end
   end
 end
 
@@ -95,15 +95,15 @@ assert.run_test('picker rows carry the comment id; export keeps the context', fu
       assert.equals(comments[i].context.id, nil, 'id not written into the stored context')
     end
   end)
-  local config = require('quickfix-review.config')
-  local md = require('quickfix-review.export').to_markdown(comments, config.options)
+  local config = require('review.config')
+  local md = require('review.export').to_markdown(comments, config.options)
   assert.truthy(md and md:find('   ```', 1, true), 'export still emits the snippet')
   qf.clear_review()
 end)
 
 assert.run_test('a picker row shows only the first line of a multiline body and response', function()
   qf.clear_review()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local file = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p')
   store.add({ filename = file, lnum = 2, kind = 'note', body = 'first\nsecond', response = 'r1\nr2' })
   local text = test_helper.picker_rows()[1].text
@@ -116,7 +116,7 @@ end)
 
 assert.run_test('the prompt matches later body lines and every turn, not only the row', function()
   qf.clear_review()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local file = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p')
   store.add({ filename = file, lnum = 2, kind = 'note', body = 'first\nhidden body line' })
   store.add({ filename = file, lnum = 3, kind = 'note', body = 'other' })
@@ -138,7 +138,7 @@ end)
 
 assert.run_test('each prompt word matches as typed, in any order, ignoring case unless it has a capital', function()
   qf.clear_review()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local file = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p')
   store.add({ filename = file, lnum = 1, kind = 'note', body = 'Rename the parser' })
   store.add({ filename = file, lnum = 2, kind = 'note', body = 'rename later' })
@@ -169,7 +169,7 @@ assert.run_test('the previews mark the prompt words in the thread, not in the pa
   local path = vim.fn.tempname() .. '-rename.txt'
   vim.fn.writefile({ 'rename here', 'b' }, path)
   local ok, err = pcall(function()
-    local store = require('quickfix-review.store')
+    local store = require('review.store')
     store.add({ filename = path, lnum = 1, kind = 'note', body = 'Rename it\nthen rename back' })
     store.respond(ids()[1], 'renamed')
     with_telescope(function(state)
@@ -195,7 +195,7 @@ end)
 
 assert.run_test('type:, is: and file: words filter the rows, case-insensitively, with the rest as text', function()
   qf.clear_review()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local file = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p')
   local other = vim.fn.tempname() .. '-Other.lua'
   vim.fn.writefile({ 'x', 'y' }, other)
@@ -240,7 +240,7 @@ assert.run_test('the preview shows the whole wrapped thread, then the numbered c
   for i = 1, 20 do file_lines[i] = 'line ' .. i end
   vim.fn.writefile(file_lines, path)
   local ok, err = pcall(function()
-    local store = require('quickfix-review.store')
+    local store = require('review.store')
     local long = string.rep('word ', 20)
     store.add({ filename = path, lnum = 8, end_lnum = 9, kind = 'issue', body = 'first\n' .. long,
       response = 'r1\nr2' })
@@ -328,9 +328,9 @@ end)
 
 assert.run_test('an approved comment is marked in the picker row and the markdown line reference', function()
   add_comments()
-  local store = require('quickfix-review.store')
-  local config = require('quickfix-review.config')
-  local export = require('quickfix-review.export')
+  local store = require('review.store')
+  local config = require('review.config')
+  local export = require('review.export')
   local id = qf.comments()[1].id
   assert.equals(store.respond(id, 'renamed it'), 'responded', 'answered')
 
@@ -421,7 +421,7 @@ assert.run_test('<leader>co and :ReviewList without Telescope warn once and open
       package.preload.telescope = nil
       assert.truthy(ok, 'no error: ' .. tostring(_))
       assert.length(notified, 1, 'one warning: ' .. vim.inspect(notified))
-      assert.equals(notified[1].msg, 'quickfix-review: Telescope is not installed', 'the warning')
+      assert.equals(notified[1].msg, 'review: Telescope is not installed', 'the warning')
       assert.equals(notified[1].level, vim.log.levels.WARN, 'at WARN')
       assert.equals(#vim.api.nvim_list_wins(), wins, 'no window opened')
     end
@@ -476,7 +476,7 @@ assert.run_test('edit closes the picker and edits the selected id after a reorde
       other_moves_to_end(c1)
       p:press('<leader>cm')
       assert.falsy(p:is_open(), 'picker closed')
-      assert.equals(vim.api.nvim_buf_get_name(0), 'quickfix-review://edit/' .. c1, 'editor for the selected comment')
+      assert.equals(vim.api.nvim_buf_get_name(0), 'review://edit/' .. c1, 'editor for the selected comment')
     end)
   end)
   qf.clear_review()

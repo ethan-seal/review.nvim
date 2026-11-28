@@ -22,9 +22,9 @@ blocked_by:
 | Situation | What you'll see |
 |---|---|
 | you save the float with text, or run `:ReviewReply <text>` | `replied`; the thread ends `You: <text>` |
-| you close the float with text in it | nothing is written; `quickfix-review: the reply was not saved (cancelled); the text is in register "` (WARN) |
-| the comment was deleted before you saved | the float closes; `quickfix-review: the reply was not saved (the comment no longer exists); the text is in register "` (WARN) |
-| the review can't be written | the float stays open; `quickfix-review: the reply was not saved (<why>); the text is in register "` (WARN), `<why>` being `the review could not be changed` when no reason is known |
+| you close the float with text in it | nothing is written; `review: the reply was not saved (cancelled); the text is in register "` (WARN) |
+| the comment was deleted before you saved | the float closes; `review: the reply was not saved (the comment no longer exists); the text is in register "` (WARN) |
+| the review can't be written | the float stays open; `review: the reply was not saved (<why>); the text is in register "` (WARN), `<why>` being `the review could not be changed` when no reason is known |
 
 **Breaks or can't be undone:** nothing. The reply is the same kind of reply the review already saves, reloads and exports [E1] [E3].
 
@@ -36,10 +36,10 @@ blocked_by:
 
 ### Commit 1: Add :ReviewReply to reply to the comment at the cursor
 
-`edit.reply(text)` is the cursor command for a user reply, written through the composer of quickfix-review-nvim-9cgd: exported as `require('quickfix-review').reply`, registered as `ReviewReply` (`nargs = '?'`), mapped from `keymaps.reply` [E5].
+`edit.reply(text)` is the cursor command for a user reply, written through the composer of quickfix-review-nvim-9cgd: exported as `require('review').reply`, registered as `ReviewReply` (`nargs = '?'`), mapped from `keymaps.reply` [E5].
 
 - It chooses with `pick_at_cursor({ prompt = 'Reply to which comment?' }, …)` and keeps only `comment.id` [E4].
-- The reply target, in the target contract of quickfix-review-nvim-9cgd: buffer name `quickfix-review://reply/<id>`, empty start, title ` Reply `, no kind, subject `the reply`, verb `saved`. Its write calls `store.reply(id, 'user', 'reply', text)` [E1]: `'replied'` is saved with the message `replied`, `'missing'` is gone, `nil, err` is refused. `<CR>` on an empty float says `Comment text is empty (q to cancel)`, as the composer does for every target.
+- The reply target, in the target contract of quickfix-review-nvim-9cgd: buffer name `review://reply/<id>`, empty start, title ` Reply `, no kind, subject `the reply`, verb `saved`. Its write calls `store.reply(id, 'user', 'reply', text)` [E1]: `'replied'` is saved with the message `replied`, `'missing'` is gone, `nil, err` is refused. `<CR>` on an empty float says `Comment text is empty (q to cancel)`, as the composer does for every target.
 - A non-blank `text` argument goes to `compose.submit` with that target and opens nothing; otherwise `compose.open` opens the float.
 
 ## Verify
@@ -58,13 +58,13 @@ scripts/test.sh
 
 Tests in `test/test_comments.lua`, after the `:ReviewApprove` tests, with `capture_notify`, a stubbed `vim.ui.select` and the composer helpers [E6]:
 
-- [ ] (commit 1) The only comment on the line, with an agent reply, approved: the float is current, named `quickfix-review://reply/<id>`; `looks good` then `<CR>` prints `replied`, `turn_list` ends `agent:reply:… user:approve:nil user:reply:looks good`, the turn line is `You: looks good`, and it is no longer approved; `<CR>` on an empty float first keeps it open with the empty message.
+- [ ] (commit 1) The only comment on the line, with an agent reply, approved: the float is current, named `review://reply/<id>`; `looks good` then `<CR>` prints `replied`, `turn_list` ends `agent:reply:… user:approve:nil user:reply:looks good`, the turn line is `You: looks good`, and it is no longer approved; `<CR>` on an empty float first keeps it open with the empty message.
 - [ ] (commit 1) Two lines saved with `:w`: one turn whose text holds both, and `:ReviewView` shows both lines.
 - [ ] (commit 1) `:ReviewReply looks good` writes `looks good` and opens no float.
 - [ ] (commit 1) Two comments on the line: the picker is titled `Reply to which comment?` and only the chosen comment gains the turn; a stub answering after the command returns still opens the float for it; a cancelled picker opens nothing and says nothing.
 - [ ] (commit 1) `q` after typing `hi`: nothing written, `hi` in register `"`, the cancel warning; `q` on an empty float: silent.
 - [ ] (commit 1) The comment removed while the float is open, then `<CR>`: the float closes, the deleted-comment warning, no reply event, the text in register `"`.
-- [ ] (commit 1) `store.reply` stubbed to return `nil, 'boom'`: the float stays open with `quickfix-review: the reply was not saved (boom); the text is in register "` at WARN; through `:ReviewReply x` the same warning and no float.
+- [ ] (commit 1) `store.reply` stubbed to return `nil, 'boom'`: the float stays open with `review: the reply was not saved (boom); the text is in register "` at WARN; through `:ReviewReply x` the same warning and no float.
 
 ### Manual
 
@@ -77,7 +77,7 @@ Tests in `test/test_comments.lua`, after the `:ReviewApprove` tests, with `captu
 
 ## Other steps
 
-- [ ] (commit 1) Document `:ReviewReply` and `keymaps.reply`: in README.md under "Replies and approval" and the keymap list, and in `doc/quickfix-review.txt` next to `*:ReviewApprove*`, in the keymap defaults and under `*quickfix-review-replies*`.
+- [ ] (commit 1) Document `:ReviewReply` and `keymaps.reply`: in README.md under "Replies and approval" and the keymap list, and in `doc/review.txt` next to `*:ReviewApprove*`, in the keymap defaults and under `*review-replies*`.
 
 ## Do not
 
@@ -90,20 +90,20 @@ Tests in `test/test_comments.lua`, after the `:ReviewApprove` tests, with `captu
 
 ### Code
 
-**E1.** `lua/quickfix-review/store.lua` `M.reply(id, author, kind, text)` appends one `reply` event. It returns `'replied'`, `'missing'` when no live comment has the id, or `nil` (with a reason when one is known) when the turn is malformed or the write refused. `M.respond(id, text)` calls `M.reply(id, 'agent', 'reply', text)`. `lua/quickfix-review/reduce.lua` `valid_turn`, for a turn with a valid eid, ts and author, rejects a `reply` only when its text is not a string or is `''`; `handlers.reply` replays each valid turn on a live comment once per eid.
+**E1.** `lua/review/store.lua` `M.reply(id, author, kind, text)` appends one `reply` event. It returns `'replied'`, `'missing'` when no live comment has the id, or `nil` (with a reason when one is known) when the turn is malformed or the write refused. `M.respond(id, text)` calls `M.reply(id, 'agent', 'reply', text)`. `lua/review/reduce.lua` `valid_turn`, for a turn with a valid eid, ts and author, rejects a `reply` only when its text is not a string or is `''`; `handlers.reply` replays each valid turn on a live comment once per eid.
 
-**E2.** `lua/quickfix-review/store/record.lua` `M.is_approved(c)` is true only when the last turn has author `user` and kind `approve`.
+**E2.** `lua/review/store/record.lua` `M.is_approved(c)` is true only when the last turn has author `user` and kind `approve`.
 
-**E3.** `lua/quickfix-review/store/record.lua` `M.turn_line(t)` renders a user `reply` turn as `You: <text>` and an agent one as `Agent: <text>`. `:ReviewView` and the picker preview show it through `edit.thread_lines` in `lua/quickfix-review/edit.lua`, which splits each turn at newlines before wrapping; `lua/quickfix-review/export.lua` calls `store.turn_line` and indents the continuation lines of a multi-line item.
+**E3.** `lua/review/store/record.lua` `M.turn_line(t)` renders a user `reply` turn as `You: <text>` and an agent one as `Agent: <text>`. `:ReviewView` and the picker preview show it through `edit.thread_lines` in `lua/review/edit.lua`, which splits each turn at newlines before wrapping; `lua/review/export.lua` calls `store.turn_line` and indents the continuation lines of a multi-line item.
 
-**E4.** `lua/quickfix-review/edit.lua` `pick_at_cursor(opts, on_pick)`, in order:
+**E4.** `lua/review/edit.lua` `pick_at_cursor(opts, on_pick)`, in order:
 1. copies each comment on the cursor line, with its headline, before any picker opens;
 2. with none, prints `opts.none` or `no_comment_message()`: `No comment on this line`, or a diff-buffer variant when the diff buffer hides a comment on the file;
 3. with one, calls `on_pick` at once;
 4. with several, opens `vim.ui.select` titled `opts.prompt`, and a cancel calls nothing.
 It says to act on `comment.id` only.
 
-**E5.** `plugin/quickfix-review.lua` registers `ReviewApprove` calling `require('quickfix-review').approve()`. `lua/quickfix-review/init.lua` sets `M.approve = edit.approve` and maps `keymaps.approve` when set. `lua/quickfix-review/config.lua` defaults: `approve = '<leader>cA'`, `reanchor = false`, `fix = false`.
+**E5.** `plugin/review.lua` registers `ReviewApprove` calling `require('review').approve()`. `lua/review/init.lua` sets `M.approve = edit.approve` and maps `keymaps.approve` when set. `lua/review/config.lua` defaults: `approve = '<leader>cA'`, `reanchor = false`, `fix = false`.
 
 **E6.** `test/test_comments.lua` `review_approve` stubs `vim.ui.select` and collects messages via `capture_notify`.
 

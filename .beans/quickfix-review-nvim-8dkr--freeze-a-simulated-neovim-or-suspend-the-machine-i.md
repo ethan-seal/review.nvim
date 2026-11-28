@@ -92,11 +92,11 @@ scripts/test.sh
 
 ### Code
 
-**E1.** `lua/quickfix-review/store/lock.lua` `with_lock` takes the mkdir lock inside `with_flock` on the flock backend (LuaJIT on Linux), falling back only when flock fails with anything but contention, which `test/sim_fs.lua` `fs.flock` never does; `stale` never judges a lock naming another live pid stale, and judges one with no pid by the wall clock against its directory's mtime, stale past `STALE_SECONDS` (10).
+**E1.** `lua/review/store/lock.lua` `with_lock` takes the mkdir lock inside `with_flock` on the flock backend (LuaJIT on Linux), falling back only when flock fails with anything but contention, which `test/sim_fs.lua` `fs.flock` never does; `stale` never judges a lock naming another live pid stale, and judges one with no pid by the wall clock against its directory's mtime, stale past `STALE_SECONDS` (10).
 
-**E2.** `lua/quickfix-review/store/lock.lua` `with_flock` and `with_mkdir` wait for the lock until a deadline `WAIT_MS` (1000) ahead on the store's `hrtime`, then return `Timed out waiting for the lock <path>`.
+**E2.** `lua/review/store/lock.lua` `with_flock` and `with_mkdir` wait for the lock until a deadline `WAIT_MS` (1000) ahead on the store's `hrtime`, then return `Timed out waiting for the lock <path>`.
 
-**E3.** `lua/quickfix-review/store/state.lua`: the default store's `hrtime` is `uv.hrtime()`, its `time` `os.time()`.
+**E3.** `lua/review/store/state.lua`: the default store's `hrtime` is `uv.hrtime()`, its `time` `os.time()`.
 
 **E4.** `test/gen_journal.lua` `oracle` reads a directory on the real disk and folds only complete lines that decode to an object with a string op.
 

@@ -12,9 +12,9 @@ print('\nRunning simulated lock tests...')
 
 test_helper.setup_test_environment()
 
-local file = require('quickfix-review.file')
+local file = require('review.file')
 -- Declares flock for LuaJIT's FFI, which file.disk.flock calls
-require('quickfix-review.store.lock')
+require('review.store.lock')
 
 local LOCK_EX_NB, LOCK_UN = 6, 8
 local SLOTS, LENGTH = 3, 40

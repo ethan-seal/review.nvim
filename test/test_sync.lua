@@ -4,7 +4,7 @@
 -- review changed
 local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
-local utils = require('quickfix-review.utils')
+local utils = require('review.utils')
 
 print('\nRunning multi-instance sync tests...')
 
@@ -32,8 +32,8 @@ local function other(code)
   local result = vim.system({
     vim.v.progpath, '--headless', '--clean',
     '--cmd', 'set rtp^=' .. test_helper.root,
-    '-c', string.format('lua require("quickfix-review").setup({ storage_file = %q }); '
-      .. 'local store = require("quickfix-review.store"); %s', test_helper.storage_file, code),
+    '-c', string.format('lua require("review").setup({ storage_file = %q }); '
+      .. 'local store = require("review.store"); %s', test_helper.storage_file, code),
     '-c', 'qall!',
   }):wait(30000)
   assert.equals(result.code, 0, 'other Neovim exits cleanly: ' .. tostring(result.stderr))
@@ -128,7 +128,7 @@ assert.run_test(':ReviewEdit on a comment another Neovim deleted says so and log
   local id = qf.comments()[1].id
   qf.edit_comment()
   local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
-  local is_editor = vim.api.nvim_buf_get_name(buf) == 'quickfix-review://edit/' .. id
+  local is_editor = vim.api.nvim_buf_get_name(buf) == 'review://edit/' .. id
   -- Deleted elsewhere while the editor float is open
   local ok, printed, notified = pcall(capture, function()
     assert.truthy(is_editor, 'editor float opened')
@@ -187,7 +187,7 @@ assert.run_test('a sync that finds nothing new does not re-render', function()
   vim.fn.cursor(1, 1)
   qf.add_comment('NOTE')
   local renders = 0
-  local unsubscribe = require('quickfix-review.store').subscribe(function() renders = renders + 1 end)
+  local unsubscribe = require('review.store').subscribe(function() renders = renders + 1 end)
   local ok, err = pcall(function()
     for _, event in ipairs({ 'FocusGained', 'CursorHold', 'BufEnter' }) do
       vim.api.nvim_exec_autocmds(event, { buffer = event == 'BufEnter' and file_buf or nil })
@@ -209,7 +209,7 @@ assert.run_test('sealing by another Neovim leaves comments, signs and trash as t
   vim.fn.cursor(5, 1)
   qf.add_comment('NOTE')
   qf.delete_comment({ 3, 3 })
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local before = vim.tbl_map(function(c) return c.id end, qf.comments())
   local trashed = vim.tbl_keys(store.trash())
   local ino = vim.uv.fs_stat(log_file).ino
@@ -217,7 +217,7 @@ assert.run_test('sealing by another Neovim leaves comments, signs and trash as t
   -- The other one seals with its tiny limit, on a change that changes
   -- nothing here (an edit to the same body is not logged, so edit to
   -- another and back): each change seals the segment it lands in
-  local seal = 'require("quickfix-review.config").options.segment_max_bytes = 1; '
+  local seal = 'require("review.config").options.segment_max_bytes = 1; '
   other(seal .. string.format('assert(store.edit(%q, "tmp") == "edited")', before[1]))
   other(seal .. string.format('assert(store.edit(%q, "Test comment") == "edited")', before[1]))
   assert.truthy(vim.uv.fs_stat(test_helper.segment_path(3)) ~= nil, 'sealed twice')
@@ -237,7 +237,7 @@ end)
 
 assert.run_test('moving on after a rewrite more than 256 bytes back loads the review again, with the new comments', function()
   reset()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local long = string.rep('x', 300)
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
   assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = long }), 'added a long one')
@@ -254,11 +254,11 @@ assert.run_test('moving on after a rewrite more than 256 bytes back loads the re
   vim.uv.fs_close(fd)
 
   -- Another Neovim adds a comment and seals: 000002.jsonl appears
-  local seal = 'require("quickfix-review.config").options.segment_max_bytes = 1; '
+  local seal = 'require("review.config").options.segment_max_bytes = 1; '
   other(seal .. string.format('assert(store.add({ filename = %q, lnum = 3, kind = "note", body = "three" }))', abs))
   assert.truthy(vim.uv.fs_stat(test_helper.segment_path(2)) ~= nil, '000002.jsonl written')
 
-  local migrate = require('quickfix-review.store.migrate')
+  local migrate = require('review.store.migrate')
   local original = migrate.open
   local reloads = 0
   migrate.open = function(...)
@@ -283,7 +283,7 @@ assert.run_test('a journal replaced by another one (a new segment 1) is loaded f
 
   -- Another journal (as if the review's files were restored from elsewhere):
   -- a new file, so a new inode
-  local log = require('quickfix-review.log')
+  local log = require('review.log')
   local lines = { vim.json.encode(log.segment_header(log.new_journal_id(), 1)) }
   for i = 1, 3 do
     table.insert(lines, vim.json.encode(log.event('add', { comment = {
@@ -317,7 +317,7 @@ end
 -- The other Neovim opens the test file and re-anchors the comment on line 2
 local function other_reanchor()
   other(string.format('vim.cmd("edit " .. vim.fn.fnameescape(%q)); vim.fn.cursor(2, 1); '
-    .. 'require("quickfix-review").reanchor(); '
+    .. 'require("review").reanchor(); '
     .. 'assert(store.pos(store.all()[1]).state == "current", "re-anchored there")', abs))
 end
 
@@ -330,14 +330,14 @@ assert.run_test('an anchor update from another Neovim clears the outdated state 
   local ok, err = pcall(function()
     vim.fn.writefile(lines, abs)
     vim.cmd('silent edit!')
-    assert.equals(require('quickfix-review.store').pos(qf.comments()[1]).state, 'outdated', 'outdated first')
+    assert.equals(require('review.store').pos(qf.comments()[1]).state, 'outdated', 'outdated first')
     assert.truthy(outdated_sign_on_line(2), 'outdated sign first')
 
     other_reanchor()
     vim.api.nvim_exec_autocmds('CursorHold', {})
     local c = qf.comments()[1]
     assert.equals(c.anchor.lnum, 2, 'synced anchor')
-    assert.equals(require('quickfix-review.store').pos(c).state, 'current', 'current after the sync')
+    assert.equals(require('review.store').pos(c).state, 'current', 'current after the sync')
     assert.truthy(has_sign_on_line(2), 'sign on line 2')
     assert.falsy(outdated_sign_on_line(2), 'sign no longer outdated')
   end)
@@ -352,7 +352,7 @@ assert.run_test('an anchor update from another Neovim clears the outdated state 
   reset()
   vim.fn.cursor(2, 1)
   qf.add_comment('ISSUE')
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local lines = vim.deepcopy(FIVE)
   lines[2] = 'line 2 rewritten'
   -- Named, so :edit below doesn't reuse it for the file
@@ -510,7 +510,7 @@ local function assert_refused(notified, step, why)
   assert.equals(events_logged(), 0, 'no event logged')
   assert.length(notified, 1, 'one message')
   assert.equals(notified[1].level, vim.log.levels.ERROR, 'an ERROR')
-  assert.equals(notified[1].msg, 'quickfix-review: ISSUE comment was not added (' .. step .. ': ' .. why
+  assert.equals(notified[1].msg, 'review: ISSUE comment was not added (' .. step .. ': ' .. why
     .. '); the text is in register "', 'naming the git step and why')
   assert.equals(vim.fn.getreg('"'), 'Test comment', 'the text is in register "')
 end
@@ -521,10 +521,10 @@ assert.run_test('a comment added just before Neovim quits keeps its commit and d
   local result = vim.system({
     vim.v.progpath, '--headless', '--clean',
     '--cmd', 'set rtp^=' .. test_helper.root,
-    '-c', string.format('lua require("quickfix-review").setup({ storage_file = %q }); '
+    '-c', string.format('lua require("review").setup({ storage_file = %q }); '
       .. 'vim.fn.input = function() return "at once" end; '
       .. 'vim.cmd("edit " .. vim.fn.fnameescape(%q)); vim.fn.cursor(2, 1); '
-      .. 'require("quickfix-review").add_comment("ISSUE")', test_helper.storage_file, file),
+      .. 'require("review").add_comment("ISSUE")', test_helper.storage_file, file),
     '-c', 'qall!',
   }):wait(30000)
   assert.equals(result.code, 0, 'the other Neovim exits cleanly: ' .. tostring(result.stderr))
@@ -677,10 +677,10 @@ end
 assert.run_test('two stores alternating adds and syncs: each advances only when it runs, with its own event ids, '
   .. 'and lists what the default store lists', function()
   reset()
-  local state = require('quickfix-review.store.state')
-  local store = require('quickfix-review.store')
-  local journal = require('quickfix-review.store.journal')
-  local loc = require('quickfix-review.store.location').resolve()
+  local state = require('review.store.state')
+  local store = require('review.store')
+  local journal = require('review.store.journal')
+  local loc = require('review.store.location').resolve()
   local function review() return loc end
   local stores = {
     state.new({ review = review, random = seeded_entropy(1) }),

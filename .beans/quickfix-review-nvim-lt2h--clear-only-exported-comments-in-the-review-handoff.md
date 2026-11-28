@@ -56,6 +56,6 @@ Exporting comments without a location comes from quickfix-review-nvim-jdu0. Clea
 
 **E1.** `~/.claude/commands/rv-done.sh` has `set -euo pipefail` and exports to `${BASENAME}.json` in one `qfr.lua` process and clears in another.
 
-**E2.** `lua/quickfix-review/reduce.lua` `handlers.clear` trashes the reducer's current record for each listed ID.
+**E2.** `lua/review/reduce.lua` `handlers.clear` trashes the reducer's current record for each listed ID.
 
-**E3.** `lua/quickfix-review/store.lua` `M.clear` gets all live records under `mutate` when invoked without IDs.
+**E3.** `lua/review/store.lua` `M.clear` gets all live records under `mutate` when invoked without IDs.

@@ -16,7 +16,7 @@ updated_at: 2026-11-28T21:14:41Z
 - Text you typed is never lost: a closed float or a failed save keeps it in register `"` with a warning.
 - Switched over one command at a time. `:ReviewEdit` first, then new comments, then `:ReviewReply`, which is new. Nothing else changes.
 
-**Breaks or can't be undone:** nothing. The command-line prompt for a new comment goes away once its float lands; `require('quickfix-review').add_comment` gets an optional text argument that adds the comment at once, with no float; mappings that call it without text open the float instead of the prompt.
+**Breaks or can't be undone:** nothing. The command-line prompt for a new comment goes away once its float lands; `require('review').add_comment` gets an optional text argument that adds the comment at once, with no float; mappings that call it without text open the float instead of the prompt.
 
 **Not in this epic:** refusing comments on git-ignored files (quickfix-review-nvim-tsfm, in quickfix-review-nvim-jto9); approving only a comment you have read (quickfix-review-nvim-gpja), `:ReviewReply` touches that only because a reply withdraws your approval of the comment.
 

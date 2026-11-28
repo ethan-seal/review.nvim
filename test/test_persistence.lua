@@ -38,9 +38,9 @@ end
 -- Simulate quitting and reopening Neovim: drop every module and set up again
 local function restart(path)
   for name, _ in pairs(package.loaded) do
-    if name:match('^quickfix%-review') then package.loaded[name] = nil end
+    if name:match('^review') then package.loaded[name] = nil end
   end
-  local fresh = require('quickfix-review')
+  local fresh = require('review')
   fresh.setup({ storage_file = path or storage_file })
   return fresh
 end
@@ -101,7 +101,7 @@ assert.run_test('every change is written through to disk', function()
   assert.length(test_helper.log_ops(log_file, 'delete'), 1, 'as a delete event')
   assert.equals(vim.fn.filereadable(storage_file), 0, 'no comments.json written')
   assert.equals(vim.fn.glob(storage_file .. '*.tmp.*'), '', 'no temp files left behind')
-  assert.falsy(require('quickfix-review.store.lock').held(test_helper.flock_path()), 'no lock left behind')
+  assert.falsy(require('review.store.lock').held(test_helper.flock_path()), 'no lock left behind')
 end)
 
 assert.run_test('storage_file mode writes absolute filenames (one file may hold several projects)', function()
@@ -197,7 +197,7 @@ assert.run_test('changes made on disk are picked up', function()
   qf.add_comment('ISSUE')
 
   -- Another Neovim appends to the log
-  local log = require('quickfix-review.log')
+  local log = require('review.log')
   assert.truthy(log.append(log_file, { log.event('add', { comment = {
     id = '00000000000000e1', filename = vim.fn.fnamemodify(test_file, ':p'), lnum = 4, end_lnum = 4,
     kind = 'note', body = 'from elsewhere', created_at = 1700000000,
@@ -219,7 +219,7 @@ assert.run_test('clearing persists', function()
   assert.length(test_helper.log_ops(log_file, 'clear'), 1, 'as a clear event')
   qf = restart()
   assert.length(qf.comments(), 0, 'still cleared after restart')
-  local trash = vim.tbl_values(require('quickfix-review.store').trash())
+  local trash = vim.tbl_values(require('review.store').trash())
   assert.length(trash, 1, 'the cleared comment is in the trash')
   assert.equals(trash[1].kind, 'issue', 'with its content')
 end)
@@ -305,7 +305,7 @@ assert.run_test('a failed save leaves the file intact', function()
 
   local ok, err = pcall(function()
     qf = restart(path)
-    assert.truthy(require('quickfix-review.store').add({ id = '0123456789abcdef',
+    assert.truthy(require('review.store').add({ id = '0123456789abcdef',
       filename = vim.fn.fnamemodify(test_file, ':p'), lnum = 2, end_lnum = 2, kind = 'note', body = 'seeded' }),
       'seeded')
     local logged = read_bytes(log_path)
@@ -384,7 +384,7 @@ assert.run_test('an add into a read-only storage dir is not reported as added', 
     -- longer fails the change: the log is made read-only too
     vim.fn.setfperm(test_helper.segment_path(1, path), 'r--r--r--')
 
-    local store = require('quickfix-review.store')
+    local store = require('review.store')
     local added, printed
     vim.fn.setreg('"', '')
     local calls = capture_notify(function()
@@ -432,15 +432,15 @@ assert.run_test('a comments.json in an unwritable storage dir: an empty review, 
   local ok, err = pcall(function()
     local loaded = capture_notify(function()
       for name, _ in pairs(package.loaded) do
-        if name:match('^quickfix%-review') then package.loaded[name] = nil end
+        if name:match('^review') then package.loaded[name] = nil end
       end
-      qf = require('quickfix-review')
+      qf = require('review')
       qf.setup({ storage_dir = dir })
       assert.length(qf.comments(), 0, 'an empty review')
     end)
     assert.length(loaded, 0, 'no notification: ' .. vim.inspect(loaded))
 
-    local store = require('quickfix-review.store')
+    local store = require('review.store')
     local added
     local calls = capture_notify(function()
       added = store.add({ filename = abs, kind = 'note', body = 'direct', lnum = 2, end_lnum = 2 })
@@ -463,8 +463,8 @@ assert.run_test('a change written to the log whose fsync failed is reported as m
   qf.add_comment('ISSUE')
   assert.length(qf.comments(), 1, 'seeded')
 
-  local store = require('quickfix-review.store')
-  local log = require('quickfix-review.log')
+  local store = require('review.store')
+  local log = require('review.log')
   local original_append = log.append
   log.append = function(...)
     local _, _, landed = original_append(...)
@@ -511,7 +511,7 @@ local function editor_wins()
   local wins = {}
   for _, win in ipairs(vim.api.nvim_list_wins()) do
     local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
-    if name:match('^quickfix%-review://edit/') then table.insert(wins, win) end
+    if name:match('^review://edit/') then table.insert(wins, win) end
   end
   return wins
 end
@@ -524,9 +524,9 @@ end
 -- with <CR>. Returns the float's window and buffer (still open if the save
 -- failed).
 local function edit_in_float(lines)
-  require('quickfix-review').edit_comment()
+  require('review').edit_comment()
   local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
-  assert.truthy(vim.api.nvim_buf_get_name(buf):match('^quickfix%-review://edit/'), 'editor float opened')
+  assert.truthy(vim.api.nvim_buf_get_name(buf):match('^review://edit/'), 'editor float opened')
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.api.nvim_feedkeys(vim.keycode('<CR>'), 'x', false)
   return win, buf
@@ -538,8 +538,8 @@ assert.run_test('a failed log append is reported as a failure by every change', 
   qf.add_comment('ISSUE')
   assert.length(qf.comments(), 1, 'seeded')
 
-  local store = require('quickfix-review.store')
-  local log = require('quickfix-review.log')
+  local store = require('review.store')
+  local log = require('review.log')
   local original_append = log.append
   log.append = function() return false, 'short write (0 of 10 bytes)' end
 
@@ -591,7 +591,7 @@ end)
 assert.run_test('a failed add keeps the typed body in the unnamed register and names the reason', function()
   reset()
   vim.fn.cursor(2, 1)
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local original_add, original_input = store.add, vim.fn.input
   store.add = function() return false, 'Timed out waiting for the lock /x' end
   vim.fn.input = function() return 'a body worth keeping' end
@@ -620,7 +620,7 @@ assert.run_test('a failed edit keeps the typed body in the unnamed register and 
   qf.add_comment('ISSUE')
   assert.length(qf.comments(), 1, 'seeded')
 
-  local log = require('quickfix-review.log')
+  local log = require('review.log')
   local original_append = log.append
   log.append = function() return false, 'short write (0 of 10 bytes)' end
   vim.fn.setreg('"', '')
@@ -650,7 +650,7 @@ assert.run_test('a failed save of a multi-line edit keeps real line breaks in th
   reset()
   vim.fn.cursor(2, 1)
   qf.add_comment('ISSUE')
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local id = qf.comments()[1].id
   assert.equals(store.edit(id, 'line one\nline two'), 'edited', 'made multi-line')
 
@@ -684,7 +684,7 @@ assert.run_test('a delete only partly written does not claim nothing was deleted
   qf.add_comment('NOTE')
   assert.length(qf.comments(), 2, 'seeded')
 
-  local log = require('quickfix-review.log')
+  local log = require('review.log')
   local original_append = log.append
   log.append = function(path, evs, mode)
     original_append(path, { evs[1] }, mode)
@@ -720,8 +720,8 @@ local function seed_logged(...)
 end
 
 local function export_markdown()
-  local config = require('quickfix-review.config')
-  local content, err = require('quickfix-review.export').to_markdown(qf.comments(), config.options)
+  local config = require('review.config')
+  local content, err = require('review.export').to_markdown(qf.comments(), config.options)
   assert.truthy(content, 'export succeeds: ' .. tostring(err))
   return content
 end
@@ -773,7 +773,7 @@ assert.run_test('adding a comment gives it a 16 hex char id', function()
   local id = saved()[1].id
   assert.truthy(is_id(id), 'saved id is 16 hex chars: ' .. tostring(id))
   assert.equals(qf.comments()[1].id, id, 'memory has the same id')
-  assert.equals(require('quickfix-review.store').get(id).id, id, 'store.get finds it')
+  assert.equals(require('review.store').get(id).id, id, 'store.get finds it')
 end)
 
 assert.run_test('two Neovim processes give their comments different ids', function()
@@ -785,8 +785,8 @@ assert.run_test('two Neovim processes give their comments different ids', functi
       vim.v.progpath, '--headless', '--clean',
       '--cmd', 'set rtp^=' .. test_helper.root,
       '-c', string.format(
-        'lua require("quickfix-review").setup({storage_file=%q}); '
-          .. 'require("quickfix-review.store").add({filename=%q,lnum=1,kind="note",body="x"})', file, abs),
+        'lua require("review").setup({storage_file=%q}); '
+          .. 'require("review.store").add({filename=%q,lnum=1,kind="note",body="x"})', file, abs),
       '-c', 'qall!',
     }):wait()
     assert.equals(result.code, 0, 'child nvim exits cleanly: ' .. tostring(result.stderr))
@@ -807,8 +807,8 @@ assert.run_test('two Neovims appending at once lose nothing and tear nothing', f
   -- larger than any stdio buffer or pipe atomicity guarantee
   vim.fn.writefile({
     'local who = ...',
-    string.format('require("quickfix-review").setup({ storage_file = %q })', file),
-    'local store = require("quickfix-review.store")',
+    string.format('require("review").setup({ storage_file = %q })', file),
+    'local store = require("review.store")',
     'local ok = 0',
     'for i = 1, 50 do',
     string.format('  if store.add({ filename = %q, lnum = 1, kind = "note",', abs),
@@ -853,7 +853,7 @@ assert.run_test('two Neovims appending at once lose nothing and tear nothing', f
     assert.equals(per_writer.one, 50, 'all of writer one')
     assert.equals(per_writer.two, 50, 'all of writer two')
     assert.length(saved(file), 100, '100 live comments')
-    assert.falsy(require('quickfix-review.store.lock').held(test_helper.flock_path(file)), 'no lock left behind')
+    assert.falsy(require('review.store.lock').held(test_helper.flock_path(file)), 'no lock left behind')
   end)
   test_helper.remove_storage(file)
   os.remove(script)
@@ -883,7 +883,7 @@ end)
 
 assert.run_test('a segment whose header is torn, with events after it, is refused and left alone', function()
   reset()
-  local log = require('quickfix-review.log')
+  local log = require('review.log')
   local bytes = vim.json.encode(log.segment_header(log.new_journal_id(), 1)):sub(1, 20) .. '\n'
     .. vim.json.encode(log.event('add', { comment = { id = '00000000000000db' } })) .. '\n'
   vim.fn.mkdir(test_helper.events_path(), 'p')
@@ -917,7 +917,7 @@ assert.run_test('an empty object round-trips as {}', function()
   assert.equals(type(qf.comments()[1].context), 'table', 'reloads as a table')
 
   reset()
-  require('quickfix-review.store').add({ filename = abs, lnum = 2, kind = 'note', body = 'x', context = vim.empty_dict() })
+  require('review.store').add({ filename = abs, lnum = 2, kind = 'note', body = 'x', context = vim.empty_dict() })
   bytes = read_bytes(log_file)
   assert.truthy(bytes:find('"context":{}', 1, true), 'empty_dict logged as {}: ' .. bytes)
   assert.falsy(bytes:find('[]', 1, true), 'no [] in the log')
@@ -929,7 +929,7 @@ assert.run_test('export.item_format is applied, and a bad one falls back with a 
   reset()
   vim.fn.cursor(3, 1)
   qf.add_comment('ISSUE')
-  local export_opts = require('quickfix-review.config').options.export
+  local export_opts = require('review.config').options.export
   local original = export_opts.item_format
   local ok, err = pcall(function()
     export_opts.item_format = '%d) %s @ %s: %s'
@@ -944,7 +944,7 @@ assert.run_test('export.item_format is applied, and a bad one falls back with a 
       if c.level == vim.log.levels.WARN and c.msg:find('item_format', 1, true) then table.insert(warned, c.msg) end
     end
     assert.length(warned, 1, 'warned once')
-    local default = require('quickfix-review.export').default_item_format
+    local default = require('review.export').default_item_format
     assert.truthy(warned[1]:find('using the default ' .. vim.inspect(default), 1, true),
       'names the default format: ' .. warned[1])
     assert.falsy(warned[1]:find('1. **[ISSUE]**', 1, true), 'not a formatted line: ' .. warned[1])
@@ -966,7 +966,7 @@ assert.run_test('an export that cannot be written fails with a message', functio
   vim.fn.setreg = function() end
   local ok, err = pcall(function()
     local out = dir .. '/review.md'
-    local success, message = require('quickfix-review.export').to_clipboard_and_file('# x', out)
+    local success, message = require('review.export').to_clipboard_and_file('# x', out)
     assert.equals(success, false, 'reported as a failure')
     assert.truthy(message:find('could not write ' .. out, 1, true), 'message names the file: ' .. message)
     assert.equals(vim.fn.glob(dir .. '/*', true), '', 'no file or temp file left behind')
@@ -993,7 +993,7 @@ local function with_clipboard(clip, fn)
 end
 
 assert.run_test('export without a clipboard provider uses the unnamed register and says so', function()
-  local export = require('quickfix-review.export')
+  local export = require('review.export')
   with_clipboard(0, function(regs)
     local success, message = export.to_clipboard_and_file('# x')
     assert.equals(success, true, 'succeeds')
@@ -1012,7 +1012,7 @@ assert.run_test('export without a clipboard provider uses the unnamed register a
 end)
 
 assert.run_test('export with a clipboard provider uses the + register', function()
-  local export = require('quickfix-review.export')
+  local export = require('review.export')
   with_clipboard(1, function(regs)
     local success, message = export.to_clipboard_and_file('# x')
     assert.equals(success, true, 'succeeds')
@@ -1028,7 +1028,7 @@ assert.run_test('history of one comment shows add, update, delete in order', fun
   local id = qf.comments()[1].id
   vim.fn.cursor(4, 1)
   qf.add_comment('NOTE') -- another comment, not in this history
-  assert.equals(require('quickfix-review.store').edit(id, 'new'), 'edited', 'body edited')
+  assert.equals(require('review.store').edit(id, 'new'), 'edited', 'body edited')
   qf.delete_comment({ 2, 2 })
   local rows = qf.history_rows(id)
   local ops = {}
@@ -1039,14 +1039,14 @@ assert.run_test('history of one comment shows add, update, delete in order', fun
   assert.truthy(rows[1].text:find('test_file.txt:2', 1, true), 'file:line shown: ' .. rows[1].text)
   assert.truthy(rows[1].text:find(id, 1, true), 'id shown')
   -- An update without prev shows only the new value
-  local plain = require('quickfix-review.history').rows({
+  local plain = require('review.history').rows({
     { op = 'add', comment = { id = 'x', kind = 'note', filename = '/f', lnum = 1 }, ts = 0 },
     { op = 'update', id = 'x', set = { body = 'b' }, ts = 0 },
   }, 'x')
   assert.truthy(plain[2].text:find('body: b', 1, true), 'no prev: ' .. plain[2].text)
   -- Long bodies differing near their end show where they differ
   local long = string.rep('the same long start é ', 3)
-  local edited = require('quickfix-review.history').rows({
+  local edited = require('review.history').rows({
     { op = 'add', comment = { id = 'x', kind = 'note', filename = '/f', lnum = 1 }, ts = 0 },
     { op = 'update', id = 'x', set = { body = long .. 'new end' }, prev = { body = long .. 'old end' }, ts = 0 },
   }, 'x')
@@ -1055,7 +1055,7 @@ assert.run_test('history of one comment shows add, update, delete in order', fun
   assert.falsy(etext:gsub('[\194-\244][\128-\191]+', ''):find('[\128-\255]'), 'no split character: ' .. etext)
   -- An anchor update reads as its lines and abbreviated sha, without the
   -- lnum/end_lnum it also sets
-  local anchored = require('quickfix-review.history').rows({
+  local anchored = require('review.history').rows({
     { op = 'add', comment = { id = 'x', kind = 'note', filename = '/f', lnum = 5 }, ts = 0 },
     { op = 'update', id = 'x', ts = 0,
       set = { anchor = { sha = 'abcdef123456', lnum = 7, end_lnum = 9, lines = { 'a', 'b', 'c' } },
@@ -1069,13 +1069,13 @@ assert.run_test('history of one comment shows add, update, delete in order', fun
   assert.falsy(text:find('...', 1, true), 'not truncated: ' .. text)
   assert.falsy(text:find('lnum:', 1, true), 'lnum not listed separately: ' .. text)
   -- An anchor with no snapshot says so
-  local legacy = require('quickfix-review.history').rows({
+  local legacy = require('review.history').rows({
     { op = 'update', id = 'y', ts = 0, set = { anchor = { lnum = 3, end_lnum = 4 }, lnum = 3, end_lnum = 4 } },
   }, 'y')
   assert.truthy(legacy[1].text:find('anchor: L3-4 (no snapshot)', 1, true), 'no sha: ' .. legacy[1].text)
   -- A resolver places a logged filename (here one under an old root)
-  local record = require('quickfix-review.store.record')
-  local resolved = require('quickfix-review.history').rows({
+  local record = require('review.store.record')
+  local resolved = require('review.history').rows({
     { op = 'add', comment = { id = 'z', kind = 'note', filename = '/old/a.txt', lnum = 3 }, ts = 0 },
   }, 'z', nil, function(f) return record.resolve_filename(f, '/new', { '/old' }) end)
   assert.equals(resolved[1].where, vim.fn.fnamemodify('/new/a.txt', ':.') .. ':3', 'resolved: ' .. resolved[1].where)
@@ -1084,7 +1084,7 @@ assert.run_test('history of one comment shows add, update, delete in order', fun
 end)
 
 assert.run_test('history shows a reply as its author and kind, with its text cut short', function()
-  local rows = require('quickfix-review.history').rows({
+  local rows = require('review.history').rows({
     { op = 'add', comment = { id = 'x', kind = 'note', filename = '/f', lnum = 1 }, ts = 0 },
     { op = 'reply', id = 'x', author = 'agent', kind = 'reply', text = 'renamed it', ts = 0 },
     { op = 'reply', id = 'x', author = 'user', kind = 'approve', ts = 0 },
@@ -1104,7 +1104,7 @@ assert.run_test('history without an id is the last 50 events', function()
   for i = 1, 60 do
     table.insert(events, { op = 'add', comment = { id = 'c' .. i, kind = 'note', filename = '/f', lnum = i }, ts = i })
   end
-  local rows = require('quickfix-review.history').rows(events)
+  local rows = require('review.history').rows(events)
   assert.length(rows, 50, 'capped at 50')
   assert.equals(rows[1].id, 'c11', 'the last 50')
   assert.equals(rows[50].id, 'c60', 'newest last')
@@ -1137,7 +1137,7 @@ end)
 
 -- The texts of a comment's turns as "author:kind:text", in order
 local function turn_list(c)
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   return table.concat(vim.tbl_map(function(t)
     return t.author .. ':' .. t.kind .. ':' .. tostring(t.text)
   end, store.turns(c)), ' ')
@@ -1147,7 +1147,7 @@ assert.run_test('replies survive a reload from the journal and a restart', funct
   reset()
   vim.fn.cursor(2, 1)
   qf.add_comment('ISSUE')
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local id = qf.comments()[1].id
   assert.equals(store.reply(id, 'agent', 'reply', 'first'), 'replied', 'agent reply')
   assert.equals(store.reply(id, 'user', 'approve'), 'replied', 'user approve')
@@ -1161,7 +1161,7 @@ assert.run_test('replies survive a reload from the journal and a restart', funct
   assert.equals(turn_list(store.get(id)), want, 'the same after a full replay')
 
   qf = restart()
-  store = require('quickfix-review.store')
+  store = require('review.store')
   assert.equals(turn_list(store.get(id)), want, 'the same after a restart')
 end)
 
@@ -1169,7 +1169,7 @@ assert.run_test('store.reply: an unknown id or a malformed turn writes nothing',
   reset()
   vim.fn.cursor(2, 1)
   qf.add_comment('ISSUE')
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local id = qf.comments()[1].id
   assert.equals(store.reply('ffffffffffffffff', 'agent', 'reply', 'x'), 'missing', 'unknown id')
   assert.equals(store.reply(id, 'agent', 'approve'), nil, 'an agent cannot approve')
@@ -1184,7 +1184,7 @@ assert.run_test('replies survive delete then restore', function()
   reset()
   vim.fn.cursor(2, 1)
   qf.add_comment('ISSUE')
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local id = qf.comments()[1].id
   assert.equals(store.reply(id, 'agent', 'reply', 'kept'), 'replied', 'replied')
   assert.equals(store.remove(id), 1, 'deleted')
@@ -1200,11 +1200,11 @@ assert.run_test('two replies to one comment in different segments both show, in 
   reset()
   vim.fn.cursor(2, 1)
   qf.add_comment('ISSUE')
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local id = qf.comments()[1].id
   -- Every write seals the segment it lands in, so each reply gets its own
   -- file (as two branches that each sealed and replied would leave them)
-  require('quickfix-review.config').options.segment_max_bytes = 1
+  require('review.config').options.segment_max_bytes = 1
   assert.equals(store.reply(id, 'agent', 'reply', 'from one branch'), 'replied', 'first reply')
   assert.equals(store.reply(id, 'agent', 'reply', 'from the other'), 'replied', 'second reply')
   local where = {}
@@ -1216,7 +1216,7 @@ assert.run_test('two replies to one comment in different segments both show, in 
   assert.equals(where[1]:match(':(.*)$'), 'from one branch', 'file order')
 
   qf = restart()
-  store = require('quickfix-review.store')
+  store = require('review.store')
   assert.equals(store.reload(), true, 'the journal replays')
   assert.equals(turn_list(store.get(id)), 'agent:reply:from one branch agent:reply:from the other',
     'both replies, in file order')
@@ -1238,7 +1238,7 @@ assert.run_test('the float and the markdown export show every turn, in order', f
   vim.cmd('edit ' .. test_file)
   vim.fn.cursor(2, 1)
   qf.add_comment('NOTE')
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   local id = qf.comments()[1].id
   assert.equals(store.reply(id, 'agent', 'reply', 'first answer'), 'replied', 'agent reply')
   assert.equals(store.reply(id, 'user', 'reply', 'why not both'), 'replied', 'user reply')
@@ -1279,7 +1279,7 @@ assert.run_test('the float and the markdown export show every turn, in order', f
 end)
 
 assert.run_test('normalize keeps well-formed replies only, in order, and never in extra', function()
-  local record = require('quickfix-review.store.record')
+  local record = require('review.store.record')
   local good1 = { eid = 'e1', ts = 1, author = 'agent', kind = 'reply', text = 'one' }
   local good2 = { eid = 'e2', ts = 2, author = 'user', kind = 'approve' }
   local item = { id = 'aaaaaaaaaaaaaaaa', filename = '/f.txt', lnum = 1, kind = 'note', body = 'b', created_at = 1,

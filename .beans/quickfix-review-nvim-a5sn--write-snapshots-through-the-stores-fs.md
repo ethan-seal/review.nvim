@@ -56,7 +56,7 @@ New tests in `test_sim_writer.lua`, each on a fresh simulator and a store from `
 - [ ] (commit 1) simulated put and get: put lines → the snapshot is in the simulator under `sim_fs.LOC.snapshots`, `/sim` does not exist on disk, and `get` of its sha gives the lines back.
 - [ ] (commit 1) simulated snapshot already right: the snapshot file holds the right bytes → `put` returns its sha and the file keeps its inode and ctime.
 - [ ] (commit 1) simulated snapshot wrong: the file holds wrong bytes of the right size, mode 0600 → `put` rewrites it with the right bytes, still 0600.
-- [ ] (commit 1) simulated repo review: a store from `state.new` on `S.fs`, its review `location.repo_location('/sim/repo/.quickfix-review')` → `put` seeds `local/.gitignore` and writes the snapshot in the simulator, leaving no temp in `local/tmp`. Only this case reaches `ensure_tmp`'s work: `sim_fs.LOC` is not in a repo [E2][E4].
+- [ ] (commit 1) simulated repo review: a store from `state.new` on `S.fs`, its review `location.repo_location('/sim/repo/.review')` → `put` seeds `local/.gitignore` and writes the snapshot in the simulator, leaving no temp in `local/tmp`. Only this case reaches `ensure_tmp`'s work: `sim_fs.LOC` is not in a repo [E2][E4].
 
 ### Manual
 
@@ -74,6 +74,6 @@ New tests in `test_sim_writer.lua`, each on a fresh simulator and a store from `
 
 ### Lists
 
-**E3.** Once 7crw has landed, `snapshots.lua` calls `vim.uv` or `io.open` on three lines (the `uv` local, `uv.fs_stat`, `io.open`): `grep -cE 'vim\.(uv|loop)|uv\.fs_|io\.open' lua/quickfix-review/snapshots.lua` → prints `3`, after prints `0`
+**E3.** Once 7crw has landed, `snapshots.lua` calls `vim.uv` or `io.open` on three lines (the `uv` local, `uv.fs_stat`, `io.open`): `grep -cE 'vim\.(uv|loop)|uv\.fs_|io\.open' lua/review/snapshots.lua` → prints `3`, after prints `0`
 
 **E4.** `sim_fs.lua` never sets `in_repo`, so its `LOC` is not in a repo: `grep -c in_repo test/sim_fs.lua` → prints `0`

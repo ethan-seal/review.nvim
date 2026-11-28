@@ -25,27 +25,27 @@ Each snapshot is a copy of a commented file, named by the sha256 of its content,
 5. A later adopt is refused, since step 1's journal is there; were it run, it would skip the name as already copied [E4][E5].
 6. Reading the snapshot refuses it, with a warning [E6].
 
-**How it works:** `doc/quickfix-review.txt`, `*quickfix-review-outdated*`, for what a missing or corrupt snapshot does to a comment's position.
+**How it works:** `doc/review.txt`, `*review-outdated*`, for what a missing or corrupt snapshot does to a comment's position.
 
 ## Evidence
 
 ### Code
 
-**E1.** `lua/quickfix-review/store/adopt.lua` `copy_snapshots` gets `tmp_dir` from `location.ensure_tmp` of the current project, which is nil outside Git; without it, it writes each snapshot straight to `<to>/<sha>` with `copy_file`; with it, it copies to a temp and links that into place.
+**E1.** `lua/review/store/adopt.lua` `copy_snapshots` gets `tmp_dir` from `location.ensure_tmp` of the current project, which is nil outside Git; without it, it writes each snapshot straight to `<to>/<sha>` with `copy_file`; with it, it copies to a temp and links that into place.
 
-**E2.** `lua/quickfix-review/store/adopt.lua` `copy_file` opens the target with `'wx'`, fills it in one `fs_write`, and removes it only when a call returns an error, so a kill mid-write leaves the short file.
+**E2.** `lua/review/store/adopt.lua` `copy_file` opens the target with `'wx'`, fills it in one `fs_write`, and removes it only when a call returns an error, so a kill mid-write leaves the short file.
 
-**E3.** `lua/quickfix-review/snapshots.lua` `put` names each snapshot the sha256 of its content.
+**E3.** `lua/review/snapshots.lua` `put` names each snapshot the sha256 of its content.
 
-**E4.** `lua/quickfix-review/store/adopt.lua` copies the snapshots after it renames the adopted journal into place, and `refusal` refuses a project whose journal is not empty.
+**E4.** `lua/review/store/adopt.lua` copies the snapshots after it renames the adopted journal into place, and `refusal` refuses a project whose journal is not empty.
 
-**E5.** `lua/quickfix-review/store/adopt.lua` `copy_snapshots` skips a name that already exists in `to`, taking it for the same content.
+**E5.** `lua/review/store/adopt.lua` `copy_snapshots` skips a name that already exists in `to`, taking it for the same content.
 
-**E6.** `lua/quickfix-review/snapshots.lua` `get` refuses, warning once, a file that does not end in `\n` or does not hash to its name; `put` rewrites a file at that sha whose bytes differ.
+**E6.** `lua/review/snapshots.lua` `get` refuses, warning once, a file that does not end in `\n` or does not hash to its name; `put` rewrites a file at that sha whose bytes differ.
 
 ## Question
 
-Does the snapshot GC in `lua/quickfix-review/store/maintenance.lua` remove or keep a snapshot that does not hash to its name, and does a refused snapshot cost the comment more than its warning (its anchor, its outdated state)? Answer by reading `maintenance.lua` and the callers of `snapshots.get`.
+Does the snapshot GC in `lua/review/store/maintenance.lua` remove or keep a snapshot that does not hash to its name, and does a refused snapshot cost the comment more than its warning (its anchor, its outdated state)? Answer by reading `maintenance.lua` and the callers of `snapshots.get`.
 
 ## Answer
 
@@ -80,7 +80,7 @@ M.adopt (project outside Git, so tmp_dir is nil)
 
 Only the last row repairs the file, and only while the commented file is byte for byte (canonically) the version it was when the old review's comment was made. While that holds, no comment reads the snapshot (the shas match), so the damage is silent; once the file is edited, healing needs that version back plus a new comment on it. b14i stops new short files; it does not repair one an earlier killed adopt left.
 
-**Relocation degrades.** `rg -l 'snapshots\.get\(' lua` → `lua/quickfix-review/track.lua` only. A comment's anchor, stored in the journal, holds its range, its first 50 lines, 2 context lines each side, and the sha of a snapshot of the whole file. With the snapshot, relocation diffs old file against new and knows every change; without it, it guesses from the stored lines. Where a comment ends up, and what a save then does with it:
+**Relocation degrades.** `rg -l 'snapshots\.get\(' lua` → `lua/review/track.lua` only. A comment's anchor, stored in the journal, holds its range, its first 50 lines, 2 context lines each side, and the sha of a snapshot of the whole file. With the snapshot, relocation diffs old file against new and knows every change; without it, it guesses from the stored lines. Where a comment ends up, and what a save then does with it:
 
 ```text
 Finding a comment (track.relocate)
@@ -116,7 +116,7 @@ A block of only trivial lines (`end`, `}`, blank) found in several places with e
 
 So relocation costs more than the warning: a re-anchor on save makes a wrong search result permanent, and a missed one leaves the comment outdated at its old lines.
 
-**Docs.** `doc/quickfix-review.txt` said a missing snapshot makes a comment outdated, did not describe the search, and still described the removed snapshot GC. Fixed in the same pass (2026-11-28).
+**Docs.** `doc/review.txt` said a missing snapshot makes a comment outdated, did not describe the search, and still described the removed snapshot GC. Fixed in the same pass (2026-11-28).
 
 Then: the first branch. Filed quickfix-review-nvim-b14i "Copy every adopted snapshot through a temp", blocked by this bean and blocking quickfix-review-nvim-deq9 (whose snapshot-hash check would otherwise fail on a killed adopt outside Git).
 

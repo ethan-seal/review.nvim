@@ -5,13 +5,13 @@ local assert = dofile(test_helper.root .. '/test/assertions.lua')
 print('\nRunning storage lock tests...')
 
 test_helper.setup_test_environment()
-local config = require('quickfix-review.config')
-local journal = require('quickfix-review.store.journal')
-local location = require('quickfix-review.store.location')
-local lock = require('quickfix-review.store.lock')
+local config = require('review.config')
+local journal = require('review.store.journal')
+local location = require('review.store.location')
+local lock = require('review.store.lock')
 local uv = vim.uv or vim.loop
 
-local MODULE = 'quickfix-review.store.lock'
+local MODULE = 'review.store.lock'
 
 local function write_bytes(path, content, mode)
   local fh = io.open(path, mode or 'wb')
@@ -75,7 +75,7 @@ local holder_script = vim.fn.tempname() .. '-holder.lua'
 vim.fn.writefile({
   'local rtp, flock, lockdir = arg[1], arg[2], arg[3]',
   'vim.opt.rtp:prepend(rtp)',
-  'local lock = require("quickfix-review.store.lock")',
+  'local lock = require("review.store.lock")',
   'local ok, err = lock.with_lock({ flock = flock, lock = lockdir }, function()',
   '  io.stdout:write("ready " .. lock.backend .. "\\n")',
   '  io.stdout:flush()',
@@ -248,7 +248,7 @@ end)
 -- flock's errnos, with the FFI replaced by a fake whose flock fails with a
 -- settable errno, and the module reloaded
 
-local notify = require('quickfix-review.notify')
+local notify = require('review.notify')
 local saved_ffi_e, saved_preload_e = package.loaded.ffi, package.preload.ffi
 local errno_ok, errno_err = pcall(function()
   local fake = { errno_value = 0, calls = 0, fail = math.huge }
@@ -513,7 +513,7 @@ local fallback_ok, fallback_err = pcall(function()
     local dir = vim.fn.tempname() .. '-lock'
     local original_open = io.open
     local moved = false
-    local disk = require('quickfix-review.file').disk
+    local disk = require('review.file').disk
     local fs_open = disk.open
     disk.open = function(path, flags, mode)
       if not moved and path == dir .. '/pid' and flags == 'w' then
@@ -675,7 +675,7 @@ if not fallback_ok then error(fallback_err, 0) end
 
 run_test('a store taking a lock another store holds times out without running; a nested call runs at once', function()
   assert.equals(lock.backend, 'flock', 'flock is the backend')
-  local state = require('quickfix-review.store.state')
+  local state = require('review.store.state')
   local loc = loc_at(vim.fn.tempname())
   local function review() return loc end
   local a, b = state.new({ review = review }), state.new({ review = review })

@@ -2,8 +2,8 @@
 -- the order comment types are listed in
 local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
-local config = require('quickfix-review.config')
-local utils = require('quickfix-review.utils')
+local config = require('review.config')
+local utils = require('review.utils')
 
 print('\nRunning config tests...')
 
@@ -79,9 +79,9 @@ assert.run_test('get_comment_types lists defaults in order, then extra types sor
 end)
 
 assert.run_test('options hold the defaults before setup()', function()
-  package.loaded['quickfix-review.config'] = nil
-  local fresh = require('quickfix-review.config')
-  package.loaded['quickfix-review.config'] = config
+  package.loaded['review.config'] = nil
+  local fresh = require('review.config')
+  package.loaded['review.config'] = config
   assert.equals(vim.tbl_count(fresh.options.comment_types), 6, 'default comment types')
   assert.truthy(fresh.options.signs.issue, 'signs derived')
   assert.matches(fresh.options.export.type_legend, '^Comment types: ISSUE', 'legend derived')
@@ -116,7 +116,7 @@ assert.run_test('a bad segment_max_bytes falls back with a warning; a good one i
   end)
   assert.length(warnings(calls), 0, 'no warning')
   assert.equals(config.options.segment_max_bytes, 1000, 'size kept')
-  local notify = require('quickfix-review.notify')
+  local notify = require('review.notify')
   notify.forget('deprecated-log_max_bytes')
   notify.forget('deprecated-log_retention_days')
   calls = capture_notify(function()
@@ -129,7 +129,7 @@ assert.run_test('a bad segment_max_bytes falls back with a warning; a good one i
 end)
 
 assert.run_test('checkpoint_every and checkpoint_keep are ignored, each noted once', function()
-  local notify = require('quickfix-review.notify')
+  local notify = require('review.notify')
   notify.forget('deprecated-checkpoint_every')
   notify.forget('deprecated-checkpoint_keep')
   local calls = capture_notify(function()
@@ -138,8 +138,8 @@ assert.run_test('checkpoint_every and checkpoint_keep are ignored, each noted on
   local msgs = vim.tbl_map(function(c) return c.msg end, warnings(calls))
   table.sort(msgs)
   assert.equals(vim.inspect(msgs), vim.inspect({
-    'quickfix-review: checkpoint_every is ignored: the review no longer keeps checkpoints',
-    'quickfix-review: checkpoint_keep is ignored: the review no longer keeps checkpoints',
+    'review: checkpoint_every is ignored: the review no longer keeps checkpoints',
+    'review: checkpoint_keep is ignored: the review no longer keeps checkpoints',
   }), 'one WARN each')
   assert.equals(config.options.checkpoint_every, nil, 'checkpoint_every dropped')
   assert.equals(config.options.checkpoint_keep, nil, 'checkpoint_keep dropped')
@@ -152,7 +152,7 @@ end)
 
 for _, value in ipairs({ true, false }) do
   assert.run_test('auto_show = ' .. tostring(value) .. ' is ignored with one warning across setups', function()
-    local notify = require('quickfix-review.notify')
+    local notify = require('review.notify')
     -- As in a fresh Neovim
     notify.forget('deprecated-auto_show')
     local calls = capture_notify(function()
@@ -160,7 +160,7 @@ for _, value in ipairs({ true, false }) do
     end)
     local w = warnings(calls)
     assert.length(w, 1, 'one warning')
-    assert.equals(w[1].msg, 'quickfix-review: auto_show is ignored: the review is no longer a quickfix list',
+    assert.equals(w[1].msg, 'review: auto_show is ignored: the review is no longer a quickfix list',
       'the warning')
     assert.equals(w[1].level, vim.log.levels.WARN, 'at WARN')
     assert.equals(config.options.auto_show, nil, 'auto_show dropped')

@@ -40,7 +40,7 @@ parent: quickfix-review-nvim-jto9
 
 ### Commit 1: Copy only the snapshots the adopted events name
 
-`copy_snapshots` in `lua/quickfix-review/store/adopt.lua` takes a set of names and copies only those.
+`copy_snapshots` in `lua/review/store/adopt.lua` takes a set of names and copies only those.
 
 - `M.adopt` builds the set with `segment.refs_of` [E2] over the bytes each staged segment was written with, before the staging dir is renamed into `loc.events`, so a later write to the target's `events/` cannot add names.
 - The test that plants an unused snapshot and asserts it is copied now asserts it is not, and asserts its comment's own snapshot is copied [E4].
@@ -82,11 +82,11 @@ scripts/test.sh
 
 ### Code
 
-**E1.** `lua/quickfix-review/store/adopt.lua` `copy_snapshots` copies every file of kind `file` named by `^%x+$` that `to` lacks.
+**E1.** `lua/review/store/adopt.lua` `copy_snapshots` copies every file of kind `file` named by `^%x+$` that `to` lacks.
 
-**E2.** `lua/quickfix-review/store/segment.lua` `refs_of` returns every 64-hex run in the lines after a segment's header; `lua/quickfix-review/store/maintenance.lua` builds `.refs` with it.
+**E2.** `lua/review/store/segment.lua` `refs_of` returns every 64-hex run in the lines after a segment's header; `lua/review/store/maintenance.lua` builds `.refs` with it.
 
-**E3.** `lua/quickfix-review/store/maintenance.lua` snapshot GC deletes only snapshots no event names, written whose event never landed, after a grace period.
+**E3.** `lua/review/store/maintenance.lua` snapshot GC deletes only snapshots no event names, written whose event never landed, after a grace period.
 
 ### Lists
 

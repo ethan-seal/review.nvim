@@ -27,9 +27,9 @@ local M = {}
 
 local uv = vim.uv or vim.loop
 
-local log = require('quickfix-review.log')
-local segment = require('quickfix-review.store.segment')
-local config = require('quickfix-review.config')
+local log = require('review.log')
+local segment = require('review.store.segment')
+local config = require('review.config')
 
 -- Seeds per property without QFR_SEED, and steps per history
 M.SEEDS = 200

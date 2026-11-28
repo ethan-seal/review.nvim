@@ -1,6 +1,6 @@
-# Quickfix Review Testing
+# Review Testing
 
-This directory contains tests for the quickfix-review plugin.
+This directory contains tests for the review plugin.
 
 ## Running Tests
 

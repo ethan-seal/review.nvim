@@ -2,7 +2,7 @@
 # See: https://github.com/hmans/beans
 project:
     # Human-readable project name (displayed in the UI)
-    name: quickfix-review-nvim
+    name: review.nvim
 beans:
     # Directory where bean files are stored
     path: .beans

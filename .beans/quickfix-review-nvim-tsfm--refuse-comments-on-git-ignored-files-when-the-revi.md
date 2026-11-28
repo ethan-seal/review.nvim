@@ -12,16 +12,16 @@ parent: quickfix-review-nvim-jto9
 ## Review
 
 **Decision: a review stored in the repo refuses new comments on files git ignores or that are outside the repo.**
-- A secret leaking into version control: every comment stores a full copy of its file in the tracked `.quickfix-review/snapshots/`, so a comment on `.env` puts that file in git history on the next `git add -A` [E1][E2].
+- A secret leaking into version control: every comment stores a full copy of its file in the tracked `.review/snapshots/`, so a comment on `.env` puts that file in git history on the next `git add -A` [E1][E2].
 - The refusal is a warning before the prompt. The Lua API returns false with the same message and writes nothing.
 - Fails closed: when git cannot answer, the comment is refused.
 - Nothing else changes: files git does not ignore (also through a symlinked repo path), reviews stored outside the repo (stdpath, `storage_dir`, `storage_file`), and comments already on such a file.
 
 | Situation | What you'll see |
 |---|---|
-| comment on a file git ignores (by `.gitignore`, an ignored dir, `.git/info/exclude` or your global excludes) | no prompt; `quickfix-review: not adding a comment on <rel path>: git ignores it, and its snapshot would be committed in .quickfix-review/snapshots` |
-| comment on a file outside the repo | no prompt; `quickfix-review: not adding a comment on <rel path>: it is outside the repo, and its snapshot would be committed in .quickfix-review/snapshots` |
-| git fails or times out while checking | no prompt; `quickfix-review: not adding a comment on <rel path>: git could not check it: <git's error>` |
+| comment on a file git ignores (by `.gitignore`, an ignored dir, `.git/info/exclude` or your global excludes) | no prompt; `review: not adding a comment on <rel path>: git ignores it, and its snapshot would be committed in .review/snapshots` |
+| comment on a file outside the repo | no prompt; `review: not adding a comment on <rel path>: it is outside the repo, and its snapshot would be committed in .review/snapshots` |
+| git fails or times out while checking | no prompt; `review: not adding a comment on <rel path>: git could not check it: <git's error>` |
 
 **Breaks or can't be undone:** nothing
 
@@ -29,7 +29,7 @@ parent: quickfix-review-nvim-jto9
 
 **My choices, unconfirmed:** the wording of the three messages; a file outside the repo is refused without asking git.
 
-**Background.** `README.md` only warns about this today [E8]. The editor's add is `add_comment` in `lua/quickfix-review/edit.lua`, which prompts and then snapshots [E3]; the Lua API's is `add` in `lua/quickfix-review/store.lua` [E4]. `test/test_storage_dir.lua` leaves its repos' file untracked [E9] and adds from the editor once [E10].
+**Background.** `README.md` only warns about this today [E8]. The editor's add is `add_comment` in `lua/review/edit.lua`, which prompts and then snapshots [E3]; the Lua API's is `add` in `lua/review/store.lua` [E4]. `test/test_storage_dir.lua` leaves its repos' file untracked [E9] and adds from the editor once [E10].
 
 ## The edit
 
@@ -39,7 +39,7 @@ Tests only, in `test/test_storage_dir.lua`: repos built with its `git_in`, comme
 
 ### Commit 2: Refuse comments on git-ignored files when the review is in the repo
 
-`committable(file)` in `lua/quickfix-review/store/location.lua` answers one question: may a snapshot of this file be committed with the review that `resolve()` gives?
+`committable(file)` in `lua/review/store/location.lua` answers one question: may a snapshot of this file be committed with the review that `resolve()` gives?
 
 - **Interface**: returns `true`, or `false` and the case: ignored, outside, or git's error text. Both callers turn the case into the table's message.
 - A review that is not in the repo [E7] is `true`, without running git.
@@ -70,7 +70,7 @@ scripts/test.sh
 
 Commit 2's tests build their repos with `git_in` too.
 
-- [ ] (commit 1) tracked, untracked and symlinked root: in a repo, comment on a committed file, on an untracked file git does not ignore, and on a committed file after `cd` into a symlink to the repo → each is added, and `.quickfix-review/snapshots/` gains its snapshot.
+- [ ] (commit 1) tracked, untracked and symlinked root: in a repo, comment on a committed file, on an untracked file git does not ignore, and on a committed file after `cd` into a symlink to the repo → each is added, and `.review/snapshots/` gains its snapshot.
 - [ ] (commit 1) outside git: a project dir that is not a repo, under a parent dir whose `.gitignore` lists the file → the comment is added.
 - [ ] (commit 2) ignored: `.env` listed in `.gitignore`, and a file under `build/` with `build/` listed; `add_comment` on each, with `vim.fn.input` stubbed to fail the test if called → one warning with the table's message, and `snapshots/` and `events/` unchanged. `store.add` on `.env` → false with the same message, nothing written.
 - [ ] (commit 2) global excludes: `GIT_CONFIG_GLOBAL` in the test process's env (so the plugin's git inherits it) points at a config whose `core.excludesFile` lists `secret.txt` → `store.add` on `secret.txt` returns false.
@@ -88,7 +88,7 @@ Commit 2's tests build their repos with `git_in` too.
 
 ## Other steps
 
-- [ ] (commit 2) Docs: replace the `README.md` warning about `snapshots/`, and the matching WARNING in `doc/quickfix-review.txt`, with the rule: no comments on ignored files or files outside the repo when the review is in the repo.
+- [ ] (commit 2) Docs: replace the `README.md` warning about `snapshots/`, and the matching WARNING in `doc/review.txt`, with the rule: no comments on ignored files or files outside the repo when the review is in the repo.
 
 ## Do not
 
@@ -102,24 +102,24 @@ Commit 2's tests build their repos with `git_in` too.
 
 ### Code
 
-**E1.** `lua/quickfix-review/store/location.lua` `repo_location`: an in-repo review's snapshots are in `<dir>/snapshots`, beside the self-ignoring `local/`, not under it.
+**E1.** `lua/review/store/location.lua` `repo_location`: an in-repo review's snapshots are in `<dir>/snapshots`, beside the self-ignoring `local/`, not under it.
 
-**E2.** `lua/quickfix-review/context.lua` `anchor`: given no `pre`, it stores the buffer's whole content through `snapshots.put`.
+**E2.** `lua/review/context.lua` `anchor`: given no `pre`, it stores the buffer's whole content through `snapshots.put`.
 
-**E3.** `lua/quickfix-review/edit.lua` `add_comment`, in order:
+**E3.** `lua/review/edit.lua` `add_comment`, in order:
 1. warns and returns for a buffer that is not a file, or that shows no file;
 2. prompts for the text;
 3. calls `context.anchor`, then `store.add`.
 
 `add_comment_cycle` and `add_comment_visual` both call it.
 
-**E4.** `lua/quickfix-review/store.lua` `add`: builds and writes its event inside `mutate`, and takes no snapshot.
+**E4.** `lua/review/store.lua` `add`: builds and writes its event inside `mutate`, and takes no snapshot.
 
-**E5.** `lua/quickfix-review/utils.lua` `is_under`: resolves symlinks in both the path and the root before comparing.
+**E5.** `lua/review/utils.lua` `is_under`: resolves symlinks in both the path and the root before comparing.
 
-**E6.** `lua/quickfix-review/utils.lua` `rev_parse_toplevel`: runs git through `vim.system` with `{ text = true, timeout = 1000 }` and no `env`.
+**E6.** `lua/review/utils.lua` `rev_parse_toplevel`: runs git through `vim.system` with `{ text = true, timeout = 1000 }` and no `env`.
 
-**E7.** `lua/quickfix-review/store/location.lua` `resolve`: sets `in_repo` only for the default dir of a git toplevel, and stores `root` as a realpath.
+**E7.** `lua/review/store/location.lua` `resolve`: sets `in_repo` only for the default dir of a git toplevel, and stores `root` as a realpath.
 
 ### Lists
 

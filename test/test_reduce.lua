@@ -5,7 +5,7 @@ local assert = dofile(test_helper.root .. '/test/assertions.lua')
 print('\nRunning reducer tests...')
 
 test_helper.setup_test_environment()
-local reduce = require('quickfix-review.reduce')
+local reduce = require('review.reduce')
 
 local function rec(id, body)
   return { id = id, filename = '/f.txt', lnum = 1, end_lnum = 1, kind = 'note', body = body or id,
@@ -328,7 +328,7 @@ assert.run_test('a malformed rebase is invalid and changes nothing', function()
 end)
 
 assert.run_test('resolve_filename maps a path under a rebase root, the longest first', function()
-  local record = require('quickfix-review.store.record')
+  local record = require('review.store.record')
   local rebases = { '/old', '/old/sub' }
   assert.equals(record.resolve_filename('/old/a.txt', '/new', rebases), '/new/a.txt', 'under /old')
   assert.equals(record.resolve_filename('/old/sub/b.txt', '/new', rebases), '/new/b.txt', 'the longest wins')

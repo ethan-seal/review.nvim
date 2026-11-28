@@ -96,9 +96,9 @@ scripts/test.sh
 
 ### Code
 
-**E1.** `lua/quickfix-review/store/adopt.lua` header: the old dir is only read, except for the lock files its own writers take.
+**E1.** `lua/review/store/adopt.lua` header: the old dir is only read, except for the lock files its own writers take.
 
-**E2.** `lua/quickfix-review/store/adopt.lua` `M.adopt`, under both locks, in order:
+**E2.** `lua/review/store/adopt.lua` `M.adopt`, under both locks, in order:
 1. copies each segment into a staging folder with `copy_file`, which fsyncs each copy;
 2. appends a `rebase` event to the last staged segment when an old root is found;
 3. in the repo, moves `events/.gitattributes` into the staging folder, or creates one there;
@@ -108,9 +108,9 @@ scripts/test.sh
 7. removes the set-aside journal;
 8. copies the snapshots with `copy_snapshots`, which fsyncs the folder after; a failure there only warns, and adopt returns true.
 
-**E3.** `lua/quickfix-review/storage.lua` `atomic_write` writes and fsyncs a temp, renames it over the target, then fsyncs the target's folder.
+**E3.** `lua/review/storage.lua` `atomic_write` writes and fsyncs a temp, renames it over the target, then fsyncs the target's folder.
 
-**E4.** `lua/quickfix-review/context.lua` `anchor`, when no `pre` is given, calls `snapshots.put` and returns its sha in the anchor; `lua/quickfix-review/edit.lua` builds the add's record with it before `store.add`.
+**E4.** `lua/review/context.lua` `anchor`, when no `pre` is given, calls `snapshots.put` and returns its sha in the anchor; `lua/review/edit.lua` builds the add's record with it before `store.add`.
 
 **E5.** `test/sim_fs.lua` `S.kill`: the scheduler never resumes a killed actor, so none of its code runs again, no release or removal included.
 

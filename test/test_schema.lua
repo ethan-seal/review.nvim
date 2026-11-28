@@ -45,9 +45,9 @@ end
 -- Simulate quitting and reopening Neovim on `path`
 local function restart(path)
   for name, _ in pairs(package.loaded) do
-    if name:match('^quickfix%-review') then package.loaded[name] = nil end
+    if name:match('^review') then package.loaded[name] = nil end
   end
-  local fresh = require('quickfix-review')
+  local fresh = require('review')
   fresh.setup({ storage_file = path or test_helper.storage_file })
   return fresh
 end
@@ -76,7 +76,7 @@ end
 local EXPORT_CONFIG = { export = { header = '# Review', type_legend = 'Types: ISSUE' } }
 
 local function export(comments)
-  local md, err = require('quickfix-review.export').to_markdown(comments, EXPORT_CONFIG)
+  local md, err = require('review.export').to_markdown(comments, EXPORT_CONFIG)
   assert.truthy(md, 'export succeeds: ' .. tostring(err))
   return md
 end
@@ -295,7 +295,7 @@ assert.run_test('a non-finite lnum is not shown, not a save failure', function()
     assert.length(qf.comments(), 3, 'saved')
 
     -- An add with an inf lnum is refused, not logged
-    local store = require('quickfix-review.store')
+    local store = require('review.store')
     local bytes = read_bytes(test_helper.segment_path(1, path))
     assert.equals(store.add({ filename = abs, lnum = '1e999', kind = 'note', body = 'x' }), false, 'add refused')
     assert.equals(read_bytes(test_helper.segment_path(1, path)), bytes, 'nothing logged')
@@ -359,7 +359,7 @@ assert.run_test('legacy text the record did not take is kept as extra.legacy_tex
     vim.cmd('edit ' .. test_file)
     vim.fn.cursor(5, 1)
     qf.add_comment('NOTE')
-    require('quickfix-review.store').reload()
+    require('review.store').reload()
     assert.equals(qf.comments()[1].extra.legacy_text, '[ISSUE:L1] b', 'after reload')
     qf = restart(path)
     assert.equals(qf.comments()[1].extra.legacy_text, '[ISSUE:L1] b', 'after restart')
@@ -370,7 +370,7 @@ assert.run_test('legacy text the record did not take is kept as extra.legacy_tex
   local path, dir = fresh_path()
   local ok, err = pcall(function()
     qf = restart(path)
-    local store = require('quickfix-review.store')
+    local store = require('review.store')
     assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'issue', body = 'a', text = '[ISSUE:L1] b' }), 'added')
     assert.equals(logged(path)[1].legacy_text, '[ISSUE:L1] b', 'logged')
     store.reload()
@@ -386,7 +386,7 @@ assert.run_test('a logged add event without an anchor is shown at its line after
   local ok, err = pcall(function()
     qf = restart(path)
     -- As a version before anchors logged it
-    assert.truthy(require('quickfix-review.store').add({
+    assert.truthy(require('review.store').add({
       id = '00000000000000e1', filename = abs, lnum = 3, end_lnum = 4,
       kind = 'issue', body = 'legacy', created_at = 1700000000,
     }), 'added')

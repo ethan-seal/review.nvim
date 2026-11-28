@@ -11,7 +11,7 @@ parent: quickfix-review-nvim-dl1m
 
 ## Review
 
-**Symptom**: After a Neovim crashes while taking the review's lock and the system clock is then set back, adds fail with `quickfix-review: Timed out waiting for the lock <path>` until the clock catches up.
+**Symptom**: After a Neovim crashes while taking the review's lock and the system clock is then set back, adds fail with `review: Timed out waiting for the lock <path>` until the clock catches up.
 
 **Decision: A lock left by a Neovim that crashed taking it is cleared once taken more than 10 s before or after the current time.**
 
@@ -21,7 +21,7 @@ parent: quickfix-review-nvim-dl1m
 | Situation | What you'll see |
 |---|---|
 | A Neovim crashed taking the lock, then the clock was set back more than 10 s | The next add succeeds. |
-| A Neovim crashed taking the lock under 10 s ago | As today: `quickfix-review: Timed out waiting for the lock <path>`, until it is more than 10 s away. |
+| A Neovim crashed taking the lock under 10 s ago | As today: `review: Timed out waiting for the lock <path>`, until it is more than 10 s away. |
 
 **Breaks or can't be undone:** nothing.
 
@@ -81,12 +81,12 @@ scripts/test.sh
 
 ### Code
 
-**E1.** `lua/quickfix-review/store/lock.lua` `stale`: with no pid, stale when the store's `time()` minus the lock directory's `mtime.sec` exceeds `STALE_SECONDS` (10).
+**E1.** `lua/review/store/lock.lua` `stale`: with no pid, stale when the store's `time()` minus the lock directory's `mtime.sec` exceeds `STALE_SECONDS` (10).
 
-**E2.** `lua/quickfix-review/store/lock.lua` `with_mkdir` retries a lock that is not stale until a deadline `WAIT_MS` (1000) ahead on `hrtime`, then returns `Timed out waiting for the lock <path>`; `with_lock` takes it inside the flock, which a crashed holder's kernel released, and passes that error out unchanged.
+**E2.** `lua/review/store/lock.lua` `with_mkdir` retries a lock that is not stale until a deadline `WAIT_MS` (1000) ahead on `hrtime`, then returns `Timed out waiting for the lock <path>`; `with_lock` takes it inside the flock, which a crashed holder's kernel released, and passes that error out unchanged.
 
-**E3.** `lua/quickfix-review/store.lua` `add` runs through `sync.mutate_at`, which reports a change the lock refused as `quickfix-review: <error>`; `journal.locked` passes the lock's error through unchanged.
+**E3.** `lua/review/store.lua` `add` runs through `sync.mutate_at`, which reports a change the lock refused as `review: <error>`; `journal.locked` passes the lock's error through unchanged.
 
 **E4.** `test/test_lock.lua` sets an old lock directory's mtime with `uv.fs_utime`.
 
-**E5.** `lua/quickfix-review/store/state.lua`: the default store's `time` is `os.time()`, its `hrtime` `uv.hrtime()`.
+**E5.** `lua/review/store/state.lua`: the default store's `time` is `os.time()`, its `hrtime` `uv.hrtime()`.

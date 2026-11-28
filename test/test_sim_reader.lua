@@ -9,10 +9,10 @@ print('\nRunning simulated reader race tests...')
 
 test_helper.setup_test_environment()
 
-local file = require('quickfix-review.file')
-local log = require('quickfix-review.log')
-local reader = require('quickfix-review.store.reader')
-local segment = require('quickfix-review.store.segment')
+local file = require('review.file')
+local log = require('review.log')
+local reader = require('review.store.reader')
+local segment = require('review.store.segment')
 local sim_fs = dofile(test_helper.root .. '/test/sim_fs.lua')
 
 -- Every kind but the in-place rewrites: a byte rewritten under an open

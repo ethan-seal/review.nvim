@@ -74,4 +74,4 @@ A behaviour-preserving move in `test/sim_check.lua`: deq9's walk over acknowledg
 
 ### Lists
 
-**E1.** The snapshot cache holds 8 entries: `rg -c '^local CACHE_SIZE = 8$' lua/quickfix-review/snapshots.lua` → prints `1`
+**E1.** The snapshot cache holds 8 entries: `rg -c '^local CACHE_SIZE = 8$' lua/review/snapshots.lua` → prints `1`

@@ -7,9 +7,9 @@ print('\nRunning utility tests...')
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
 
 -- Clear cached modules
-package.loaded['quickfix-review.utils'] = nil
+package.loaded['review.utils'] = nil
 
-local utils = require('quickfix-review.utils')
+local utils = require('review.utils')
 
 assert.run_test('files_match with identical paths', function()
   local result = utils.files_match('/home/user/file.txt', '/home/user/file.txt')
@@ -80,7 +80,7 @@ local function real_path_for_name(name)
 end
 
 local repo_root = vim.fn.getcwd()
-local expected_real = repo_root .. '/lua/quickfix-review/utils.lua'
+local expected_real = repo_root .. '/lua/review/utils.lua'
 
 assert.run_test('git_toplevel returns repo root for the repo dir', function()
   assert.equals(utils.git_toplevel(repo_root), repo_root, 'toplevel of repo root')
@@ -252,51 +252,51 @@ assert.run_test('get_real_filepath decodes fugitive percent-encoding', function(
 end)
 
 assert.run_test('get_real_filepath resolves gitsigns names', function()
-  assert.equals(real_path_for_name('gitsigns://' .. repo_root .. '/.git//:0:lua/quickfix-review/utils.lua'),
+  assert.equals(real_path_for_name('gitsigns://' .. repo_root .. '/.git//:0:lua/review/utils.lua'),
     expected_real, 'index form')
-  assert.equals(real_path_for_name('gitsigns://' .. repo_root .. '/.git//:2:lua/quickfix-review/utils.lua'),
+  assert.equals(real_path_for_name('gitsigns://' .. repo_root .. '/.git//:2:lua/review/utils.lua'),
     expected_real, 'merge stage form')
   assert.equals(real_path_for_name('gitsigns://' .. repo_root
-      .. '/.git//0123456789abcdef0123456789abcdef01234567:lua/quickfix-review/utils.lua'),
+      .. '/.git//0123456789abcdef0123456789abcdef01234567:lua/review/utils.lua'),
     expected_real, 'commit form')
   local pathless = 'gitsigns://' .. repo_root .. '/.git//:0'
   assert.equals(real_path_for_name(pathless), pathless, 'path-less name unchanged')
   assert.truthy(utils.is_unresolved(pathless), 'path-less name is unresolved')
   local buf = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_buf_set_name(buf, 'gitsigns://' .. repo_root .. '/.git//:0:lua/quickfix-review/utils.lua')
+  vim.api.nvim_buf_set_name(buf, 'gitsigns://' .. repo_root .. '/.git//:0:lua/review/utils.lua')
   local special = utils.is_special_buffer(buf)
   vim.cmd('bwipeout! ' .. buf)
   assert.truthy(special, 'gitsigns buffer is special')
 end)
 
 assert.run_test('get_real_filepath resolves diffview names (single slash)', function()
-  local result = real_path_for_name('diffview://' .. repo_root .. '/.git/abc123/lua/quickfix-review/utils.lua')
+  local result = real_path_for_name('diffview://' .. repo_root .. '/.git/abc123/lua/review/utils.lua')
   assert.equals(result, expected_real, 'diffview single-slash form')
 end)
 
 assert.run_test('get_real_filepath resolves diffview names (double slash)', function()
-  local result = real_path_for_name('diffview://' .. repo_root .. '/.git//:0:/lua/quickfix-review/utils.lua')
+  local result = real_path_for_name('diffview://' .. repo_root .. '/.git//:0:/lua/review/utils.lua')
   assert.equals(result, expected_real, 'diffview double-slash form')
 end)
 
 assert.run_test('get_real_filepath resolves fugitive names', function()
-  local result = real_path_for_name('fugitive://' .. repo_root .. '/.git//0/lua/quickfix-review/utils.lua')
+  local result = real_path_for_name('fugitive://' .. repo_root .. '/.git//0/lua/review/utils.lua')
   assert.equals(result, expected_real, 'fugitive form')
 end)
 
 assert.run_test('get_real_filepath resolves codediff names', function()
   -- The two shapes the existing extraction accepts: a leading segment before
   -- the repo-relative path, or a `//:<rev>/` marker
-  local result = real_path_for_name('codediff:///abc123/lua/quickfix-review/utils.lua')
+  local result = real_path_for_name('codediff:///abc123/lua/review/utils.lua')
   assert.equals(result, expected_real, 'codediff <rev>/<path> form')
-  result = real_path_for_name('codediff:///x//:0/lua/quickfix-review/utils.lua')
+  result = real_path_for_name('codediff:///x//:0/lua/review/utils.lua')
   assert.equals(result, expected_real, 'codediff //:<rev>/<path> form')
 end)
 
 assert.run_test('get_real_filepath uses the repo root from a subdirectory cwd', function()
   vim.cmd('lcd lua')
   local ok, result = pcall(real_path_for_name,
-    'fugitive://' .. repo_root .. '/.git//0/lua/quickfix-review/utils.lua')
+    'fugitive://' .. repo_root .. '/.git//0/lua/review/utils.lua')
   vim.cmd('lcd ' .. vim.fn.fnameescape(repo_root))
   assert.truthy(ok, 'resolution did not error')
   assert.equals(result, expected_real, 'fugitive path resolved against repo root, not cwd')

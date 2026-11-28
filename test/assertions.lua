@@ -1,4 +1,4 @@
--- Minimal assertion library for quickfix-review tests
+-- Minimal assertion library for review tests
 local M = {}
 
 M.passed = 0

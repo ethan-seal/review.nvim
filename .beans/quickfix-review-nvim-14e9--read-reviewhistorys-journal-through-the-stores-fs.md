@@ -55,7 +55,7 @@ scripts/test.sh
 
 ### Code review
 
-- `rg -n "uv\.fs_" lua/quickfix-review/history_view.lua` prints nothing.
+- `rg -n "uv\.fs_" lua/review/history_view.lua` prints nothing.
 - The existing history tests pass unchanged.
 
 ---
@@ -64,26 +64,26 @@ scripts/test.sh
 
 ### Code
 
-**E1.** `lua/quickfix-review/history_view.lua` `history_rows`, in order:
+**E1.** `lua/review/history_view.lua` `history_rows`, in order:
 1. calls `sync.sync()` when `journal.key()` is not `loc.events`;
 2. lists segments with `segment.list(loc.events)`;
 3. reads them newest first with `log.read(path, 0, 0, seen)`, stopping without a comment id once it has 50 events, and at the first older segment it can't read.
 
 `history` calls `uv.fs_stat(store.events_dir())` when `history_rows` fails, printing the error when the folder exists and `No review history yet` when it does not.
 
-**E2.** `lua/quickfix-review/store/migrate.lua` `open` lists the events folder and loads the journal with `state.fs()`.
+**E2.** `lua/review/store/migrate.lua` `open` lists the events folder and loads the journal with `state.fs()`.
 
-**E3.** `lua/quickfix-review/log.lua` `read(path, from, lines, seen)` calls `file.read(path, from)`; `lua/quickfix-review/file.lua` `read(path, from, upto, fs)` reads through `fs`, default `M.disk`.
+**E3.** `lua/review/log.lua` `read(path, from, lines, seen)` calls `file.read(path, from)`; `lua/review/file.lua` `read(path, from, upto, fs)` reads through `fs`, default `M.disk`.
 
 ### Lists
 
-**E4.** `log.read` is called in `lua/quickfix-review/history_view.lua` and `lua/quickfix-review/store/adopt.lua` only.
+**E4.** `log.read` is called in `lua/review/history_view.lua` and `lua/review/store/adopt.lua` only.
 ```sh
 rg -l "log\.read\(" lua | sort
 ```
 ```expect
-lua/quickfix-review/history_view.lua
-lua/quickfix-review/store/adopt.lua
+lua/review/history_view.lua
+lua/review/store/adopt.lua
 ```
 
 **E5.** No test in `test/` checks `no segments in` or `No review history yet`.

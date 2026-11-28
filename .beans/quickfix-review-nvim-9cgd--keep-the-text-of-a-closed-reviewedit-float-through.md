@@ -18,8 +18,8 @@ parent: quickfix-review-nvim-2upo
 
 | Situation | What you'll see |
 |---|---|
-| you close the float after changing its text: `q`, `<Esc>`, or any other way the window goes | the comment is unchanged; `quickfix-review: the comment was not edited (cancelled); the text is in register "` (WARN) |
-| you save, but the comment was deleted while the float was open | the float closes; `quickfix-review: the comment was not edited (the comment no longer exists); the text is in register "` (WARN), in place of `Comment no longer exists` |
+| you close the float after changing its text: `q`, `<Esc>`, or any other way the window goes | the comment is unchanged; `review: the comment was not edited (cancelled); the text is in register "` (WARN) |
+| you save, but the comment was deleted while the float was open | the float closes; `review: the comment was not edited (the comment no longer exists); the text is in register "` (WARN), in place of `Comment no longer exists` |
 | you close the float without changing its text | it closes silently, as today |
 
 **Breaks or can't be undone:** nothing.
@@ -44,7 +44,7 @@ parent: quickfix-review-nvim-2upo
 
 ### Commit 2: Keep the text of an edit float that is closed or whose comment is gone
 
-- When the float's buffer goes away holding text that is non-empty and differs from what it opened with, last saved, or last kept, the composer keeps the text and warns `quickfix-review: <subject> was not <verb> (cancelled); the text is in register "`. The composer's own replacement of a windowless buffer with the same name does not warn.
+- When the float's buffer goes away holding text that is non-empty and differs from what it opened with, last saved, or last kept, the composer keeps the text and warns `review: <subject> was not <verb> (cancelled); the text is in register "`. The composer's own replacement of a windowless buffer with the same name does not warn.
 - `'gone'` keeps the text and warns with the reason `the comment no longer exists`, once, in place of the print.
 
 ## Verify
@@ -73,11 +73,11 @@ scripts/test.sh
 
 ### Code review
 
-The composer never reaches the store: `grep -c "quickfix-review.store" lua/quickfix-review/compose.lua` → prints `0`
+The composer never reaches the store: `grep -c "review.store" lua/review/compose.lua` → prints `0`
 
 ## Other steps
 
-- [ ] (commit 2) In `doc/quickfix-review.txt` under `*:ReviewEdit*` and the `:ReviewEdit` row of README.md, say that closing with changed text keeps it in register `"`.
+- [ ] (commit 2) In `doc/review.txt` under `*:ReviewEdit*` and the `:ReviewEdit` row of README.md, say that closing with changed text keeps it in register `"`.
 
 ## Do not
 
@@ -95,10 +95,10 @@ The composer never reaches the store: `grep -c "quickfix-review.store" lua/quick
 
 **E3.** `edit.lua` `open_editor`, among other window and buffer settings, names the buffer `EDITOR_PREFIX .. id`, fills it from `comment.body`, keeps a pending kind stepped by the cycle keys and shown in the title, strips trailing blank lines, refuses empty text with `Comment text is empty (q to cancel)`, saves through `store.edit`, and defers the close after `:w` with `vim.schedule`.
 
-**E4.** `edit.lua` `open_editor`: when `store.edit` returns `nil`, it calls `keep_typed` (register `"` and the input history), warns `quickfix-review: the comment was not edited (<err or UNCHANGED>); the text is in register "`, and the float stays open. `add_comment` calls `keep_typed` and `UNCHANGED` too.
+**E4.** `edit.lua` `open_editor`: when `store.edit` returns `nil`, it calls `keep_typed` (register `"` and the input history), warns `review: the comment was not edited (<err or UNCHANGED>); the text is in register "`, and the float stays open. `add_comment` calls `keep_typed` and `UNCHANGED` too.
 
 ### Lists
 
-**E5.** `test_comments.lua` helpers find the float by the edit buffer prefix: `grep -cF 'quickfix%-review://edit/' test/test_comments.lua` → prints `2`
+**E5.** `test_comments.lua` helpers find the float by the edit buffer prefix: `grep -cF 'review://edit/' test/test_comments.lua` → prints `2`
 
-**E6.** `edit.lua` builds the float itself: `grep -c "nvim_open_win" lua/quickfix-review/edit.lua` → prints `2`, after prints `1`
+**E6.** `edit.lua` builds the float itself: `grep -c "nvim_open_win" lua/review/edit.lua` → prints `2`, after prints `1`

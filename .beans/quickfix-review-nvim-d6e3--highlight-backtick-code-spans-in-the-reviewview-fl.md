@@ -14,7 +14,7 @@ updated_at: 2026-11-23T00:46:27Z
 
 | Situation | What you'll see |
 |---|---|
-| A body or reply holds `` `name` `` or ``` ``a`b`` ``` | The whole code text, backticks included, in `QuickfixReviewCode` (linked to `String` unless you define it), in both views |
+| A body or reply holds `` `name` `` or ``` ``a`b`` ``` | The whole code text, backticks included, in `ReviewCode` (linked to `String` unless you define it), in both views |
 | Code text that wraps onto the next row | Each piece is colored on its own row |
 | A backtick with no matching closing backtick (the same number of them, so ` `` ` closes only at ` `` `) | Shown plain |
 | A word you typed in :ReviewList's prompt falls inside code text | That word's search highlight shows over the code color |
@@ -23,7 +23,7 @@ updated_at: 2026-11-23T00:46:27Z
 
 **Not in this bean:** picker result rows, the markdown export and the location list stay plain (not planned); other markdown (bold, links, fenced blocks) is not highlighted (not planned).
 
-**My choices, unconfirmed:** the group name `QuickfixReviewCode`; its default link `String`; backticks stay visible, not concealed; a span never crosses a newline in the text; a run of N backticks closes only at the next run of exactly N (CommonMark's rule); a backtick in a comment's type label is treated like any other.
+**My choices, unconfirmed:** the group name `ReviewCode`; its default link `String`; backticks stay visible, not concealed; a span never crosses a newline in the text; a run of N backticks closes only at the next run of exactly N (CommonMark's rule); a backtick in a comment's type label is treated like any other.
 
 **Background**: `edit.view_comment` builds the float's lines from `edit.thread_lines` and draws no highlights [E1]. `edit.thread_lines` splits each text on newlines and wraps each piece with `wrap_line`, which returns bare strings and drops a continuation row's extra leading spaces [E2]. `picker_preview.thread_part` puts a header above the same `thread_lines` rows, and `show` draws whole-line groups and `TelescopeMatching` marks at the default priority [E3]. The whole headline and each turn line are scanned; the `[KIND]` label comes from stored data, so a backtick in a kind can open a span there, which is accepted [E5]. Plugin groups are default links set in `utils.init_highlights`, re-run on `ColorScheme` [E4].
 
@@ -39,11 +39,11 @@ A behaviour-preserving refactor. `utils.highlight_spans(bufnr, ns, spans, group,
 
 - Spans are found on each newline-separated text line before wrapping, then mapped onto the wrapped rows through `wrap_line`'s row starts, so a span cut by a wrap yields one entry per row [E2].
 - `edit.view_comment` keeps only the lines when extending its list (a bare `list_extend` would take the spans as its `start`), offsets each thread's spans by the rows above it (separators and wrapped note rows), and draws them with `utils.highlight_spans(..., utils.CODE_HL, <priority below 4096>)` in a new namespace of its own [E1].
-- `utils.CODE_HL = 'QuickfixReviewCode'`, defined in `utils.init_highlights` as `{ link = 'String', default = true }` [E4].
+- `utils.CODE_HL = 'ReviewCode'`, defined in `utils.init_highlights` as `{ link = 'String', default = true }` [E4].
 
 ### Commit 3: Color backtick code spans in the :ReviewList preview
 
-`picker_preview.thread_part` returns the spans from `thread_lines`, offset by its header rows, as a new last value; `show` takes it as a matching last parameter, so all three calls (`thread_view` and both `thread_and_code_view` paths, including "Cannot read") draw it [E3]. `show` draws the spans after clearing its namespace, through `utils.highlight_spans` with the same priority as commit 2, below the `TelescopeMatching` marks. Only thread rows get spans; the code section under the divider is untouched. Extend `Picker:preview` in `test/init.lua` to also return the `QuickfixReviewCode` marks, in its own 0-based, end-exclusive form [E6].
+`picker_preview.thread_part` returns the spans from `thread_lines`, offset by its header rows, as a new last value; `show` takes it as a matching last parameter, so all three calls (`thread_view` and both `thread_and_code_view` paths, including "Cannot read") draw it [E3]. `show` draws the spans after clearing its namespace, through `utils.highlight_spans` with the same priority as commit 2, below the `TelescopeMatching` marks. Only thread rows get spans; the code section under the divider is untouched. Extend `Picker:preview` in `test/init.lua` to also return the `ReviewCode` marks, in its own 0-based, end-exclusive form [E6].
 
 ## Verify
 
@@ -52,9 +52,9 @@ A behaviour-preserving refactor. `utils.highlight_spans(bufnr, ns, spans, group,
 `scripts/test.sh test/test_comments.lua test/test_picker.lua` → exit 0 (after commit 1, with the tests unchanged)
 `scripts/test.sh` → exit 0
 
-- [ ] (commit 2) the float colors code spans: body ``Use `foo` and ``a`b`` here``, reply ``fixed `bar` `` → highlighted texts are exactly `` `foo` ``, ``` ``a`b`` ```, `` `bar` ``, each in `QuickfixReviewCode`
+- [ ] (commit 2) the float colors code spans: body ``Use `foo` and ``a`b`` here``, reply ``fixed `bar` `` → highlighted texts are exactly `` `foo` ``, ``` ``a`b`` ```, `` `bar` ``, each in `ReviewCode`
 - [ ] (commit 2) a span cut by wrapping at width 80 is colored on both rows and nothing else on them is; ``a ` b`` and ``` ``x` ``` color nothing
-- [ ] (commit 2) `QuickfixReviewCode` links to `String`; a user's own definition survives `:doautocmd ColorScheme`
+- [ ] (commit 2) `ReviewCode` links to `String`; a user's own definition survives `:doautocmd ColorScheme`
 - [ ] (commit 3) both thread previews color the spans in the thread rows, not in the path row or the code section; with prompt `foo` the `TelescopeMatching` mark on `foo` is drawn above the code color
 
 ### Manual
@@ -64,7 +64,7 @@ A behaviour-preserving refactor. `utils.highlight_spans(bufnr, ns, spans, group,
 
 ## Other steps
 
-- [ ] (commit 3) Document `QuickfixReviewCode` beside `QuickfixReviewApproved` in `README.md` and `doc/quickfix-review.txt`, and mention the coloring in the `:ReviewView` and `:ReviewList` text.
+- [ ] (commit 3) Document `ReviewCode` beside `ReviewApproved` in `README.md` and `doc/review.txt`, and mention the coloring in the `:ReviewView` and `:ReviewList` text.
 
 ## Do not
 
@@ -77,15 +77,15 @@ A behaviour-preserving refactor. `utils.highlight_spans(bufnr, ns, spans, group,
 
 ### Code
 
-**E1.** `lua/quickfix-review/edit.lua` `view_comment` builds the float's lines in this order: for each comment on the line, a blank line before every comment after the first, the wrapped `OUTDATED_NOTE` when outdated outside a diff buffer, then `vim.list_extend(wrapped, M.thread_lines(c, width))`; it sets them in a scratch buffer and opens the float with no extmarks; `edit.lua` has no highlight namespace.
+**E1.** `lua/review/edit.lua` `view_comment` builds the float's lines in this order: for each comment on the line, a blank line before every comment after the first, the wrapped `OUTDATED_NOTE` when outdated outside a diff buffer, then `vim.list_extend(wrapped, M.thread_lines(c, width))`; it sets them in a scratch buffer and opens the float with no extmarks; `edit.lua` has no highlight namespace.
 
-**E2.** `lua/quickfix-review/edit.lua` `thread_lines` splits the headline and each turn's text on `\n` and wraps each piece with `wrap_line`, which returns only strings, leaves the breaking space at the end of the earlier row, and strips further leading whitespace from the next row (`gsub('^%s+', '')`).
+**E2.** `lua/review/edit.lua` `thread_lines` splits the headline and each turn's text on `\n` and wraps each piece with `wrap_line`, which returns only strings, leaves the breaking space at the end of the earlier row, and strips further leading whitespace from the next row (`gsub('^%s+', '')`).
 
-**E3.** `lua/quickfix-review/picker_preview.lua` `thread_part` returns the location row, an optional unwrapped `OUTDATED_NOTE` row and a blank row, then the `edit.thread_lines` rows, plus prompt marks as `{ row, start, finish }` (0-based row, 1-based inclusive bytes); `show` clears its namespace, then draws `line_hl_group` rows and `TelescopeMatching` extmarks with no `priority` (Neovim's default 4096); it is called from `thread_view` (as `show(bufnr, thread_part(...))`) and from `thread_and_code_view` on its normal and "Cannot read" paths.
+**E3.** `lua/review/picker_preview.lua` `thread_part` returns the location row, an optional unwrapped `OUTDATED_NOTE` row and a blank row, then the `edit.thread_lines` rows, plus prompt marks as `{ row, start, finish }` (0-based row, 1-based inclusive bytes); `show` clears its namespace, then draws `line_hl_group` rows and `TelescopeMatching` extmarks with no `priority` (Neovim's default 4096); it is called from `thread_view` (as `show(bufnr, thread_part(...))`) and from `thread_and_code_view` on its normal and "Cannot read" paths.
 
-**E4.** `lua/quickfix-review/utils.lua` `init_highlights` sets `QuickfixReviewOutdated` and `QuickfixReviewApproved` as `default = true` links; `lua/quickfix-review/init.lua` calls it again on `ColorScheme`.
+**E4.** `lua/review/utils.lua` `init_highlights` sets `ReviewOutdated` and `ReviewApproved` as `default = true` links; `lua/review/init.lua` calls it again on `ColorScheme`.
 
-**E5.** `lua/quickfix-review/store/record.lua` `headline` returns `[KIND] body` (or `[KIND:L1-5] body`) with the label `c.kind:upper()`, where `kind` is taken from stored or imported data and only lowercased; `turn_line` returns `<who>: <text>`, `<who>: approved[: <text>]` or `<who>: approval withdrawn[: <text>]`, with `<who>` the fixed `Agent` or `You`.
+**E5.** `lua/review/store/record.lua` `headline` returns `[KIND] body` (or `[KIND:L1-5] body`) with the label `c.kind:upper()`, where `kind` is taken from stored or imported data and only lowercased; `turn_line` returns `<who>: <text>`, `<who>: approved[: <text>]` or `<who>: approval withdrawn[: <text>]`, with `<who>` the fixed `Agent` or `You`.
 
 **E6.** `test/init.lua` `Picker:preview` returns the preview lines and only the extmarks whose `hl_group` is `TelescopeMatching`, as `{ row, start_col, end_col }` (0-based, end exclusive).
 

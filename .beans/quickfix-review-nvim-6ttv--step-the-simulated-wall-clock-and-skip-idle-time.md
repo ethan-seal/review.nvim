@@ -82,6 +82,6 @@ scripts/test.sh
 
 **E1.** `test/sim_fs.lua` `S.new_store`: `hrtime` returns `S.now_ns`; `gettimeofday` and `time` are 1700000000 s plus it; `wait(ms)` adds `ms` to `S.now_ns`, then yields.
 
-**E2.** `lua/quickfix-review/store/lock.lua` `with_flock` and `with_mkdir` set a deadline `WAIT_MS` (1000) ahead on the store's `hrtime`, give up past it, and are the only callers of the store's `wait`.
+**E2.** `lua/review/store/lock.lua` `with_flock` and `with_mkdir` set a deadline `WAIT_MS` (1000) ahead on the store's `hrtime`, give up past it, and are the only callers of the store's `wait`.
 
 **E3.** `test/sim_fs.lua` `S.run` clears `S.only` when the actor it names cannot be resumed.

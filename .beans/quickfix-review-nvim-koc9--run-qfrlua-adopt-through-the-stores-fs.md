@@ -75,7 +75,7 @@ scripts/test.sh
 
 ### Code review
 
-- `rg -n "uv\.fs_|os\.remove|vim\.fn\.(mkdir|delete|isdirectory)" lua/quickfix-review/store/adopt.lua` prints nothing.
+- `rg -n "uv\.fs_|os\.remove|vim\.fn\.(mkdir|delete|isdirectory)" lua/review/store/adopt.lua` prints nothing.
 - Every call in adopt.lua to a helper that takes an fs passes it.
 - The existing adopt tests in `test/test_storage_dir.lua` and `test/test_cli.lua` pass unchanged.
 
@@ -91,30 +91,30 @@ scripts/test.sh
 
 ### Code
 
-**E1.** `lua/quickfix-review/store/adopt.lua` calls without an fs:
+**E1.** `lua/review/store/adopt.lua` calls without an fs:
 1. `has_review(loc)` and `journal.inspect(old.events)` in `refusal`;
 2. `journal.replay(loc.events)`, `segment.list` and `log.read` in `empty_journal`;
 3. `location.read_bytes(src)` in `copy_file`;
 4. `segment.fsync_dir(to)` and `segment.fsync_dir(tmp_dir)` in `copy_snapshots`;
 5. in `M.adopt`: `location.ensure_tmp`, `journal.locked(loc, fn)`, `lock.with_lock(old, fn)`, `journal.replay(old.events)`, `log.append(last, events, lmode)`, `segment.create_file(staged_marker, ..., tmp)` and `segment.fsync_dir`.
 
-**E2.** `lua/quickfix-review/store/lock.lua` `with_lock(loc, fn, store, fs)` defaults `store` to the default store and `fs` to `file.disk`; `lua/quickfix-review/store/journal.lua` `locked(loc, fn, fs)` calls it with `state.current()` and `fs`.
+**E2.** `lua/review/store/lock.lua` `with_lock(loc, fn, store, fs)` defaults `store` to the default store and `fs` to `file.disk`; `lua/review/store/journal.lua` `locked(loc, fn, fs)` calls it with `state.current()` and `fs`.
 
-**E3.** `lua/quickfix-review/store/state.lua` `M.fs()` returns the current store's `fs` service, `file.disk` for the default store.
+**E3.** `lua/review/store/state.lua` `M.fs()` returns the current store's `fs` service, `file.disk` for the default store.
 
-**E4.** Each takes a trailing `fs` defaulting to `file.disk`: `segment.list`, `segment.fsync_dir`, `segment.create_file` and `segment.ensure_dir` in `lua/quickfix-review/store/segment.lua`; `log.append` in `lua/quickfix-review/log.lua`, whose `read(path, from, lines, seen)` takes none; `journal.inspect`, `journal.replay` and `journal.locked` in `lua/quickfix-review/store/journal.lua`; `has_review`, `ensure_tmp` and `read_bytes` in `lua/quickfix-review/store/location.lua`.
+**E4.** Each takes a trailing `fs` defaulting to `file.disk`: `segment.list`, `segment.fsync_dir`, `segment.create_file` and `segment.ensure_dir` in `lua/review/store/segment.lua`; `log.append` in `lua/review/log.lua`, whose `read(path, from, lines, seen)` takes none; `journal.inspect`, `journal.replay` and `journal.locked` in `lua/review/store/journal.lua`; `has_review`, `ensure_tmp` and `read_bytes` in `lua/review/store/location.lua`.
 
 ### Lists
 
-**E5.** `lua/quickfix-review/store/adopt.lua` has at least ten lines calling vim.uv, `os.remove` or `vim.fn` file functions.
+**E5.** `lua/review/store/adopt.lua` has at least ten lines calling vim.uv, `os.remove` or `vim.fn` file functions.
 ```sh
-rg -n "uv\.fs_|os\.remove|vim\.fn\.(mkdir|delete|isdirectory)" lua/quickfix-review/store/adopt.lua
+rg -n "uv\.fs_|os\.remove|vim\.fn\.(mkdir|delete|isdirectory)" lua/review/store/adopt.lua
 ```
 → 10+ lines
 
-**E6.** `lua/quickfix-review/store/adopt.lua` copies a snapshot only of listing kind `file`.
+**E6.** `lua/review/store/adopt.lua` copies a snapshot only of listing kind `file`.
 ```sh
-grep -c "kind == 'file'" lua/quickfix-review/store/adopt.lua
+grep -c "kind == 'file'" lua/review/store/adopt.lua
 ```
 → prints `1`
 

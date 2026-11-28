@@ -26,7 +26,7 @@ updated_at: 2026-11-23T01:06:19Z
 
 **My choices, unconfirmed:** the field `approval = { approved = n, awaiting = n }`; an approved comment counts whatever its answer says; a question's sentence starts after the last `.`, `!`, `?` or blank line before the final `?`; two lines bring up Neovim's press-ENTER prompt when `cmdheight` is 1.
 
-**Background.** `summary_data()` and `summary()` in `lua/quickfix-review/init.lua` count comments by type and print one line [E1]. Approval is read from a comment's turns by `record.is_approved` in `lua/quickfix-review/store/record.lua`, re-exported from `store` [E2] [E4].
+**Background.** `summary_data()` and `summary()` in `lua/review/init.lua` count comments by type and print one line [E1]. Approval is read from a comment's turns by `record.is_approved` in `lua/review/store/record.lua`, re-exported from `store` [E2] [E4].
 
 ## The edit
 
@@ -66,7 +66,7 @@ Tests in `test/test_comments.lua`, after `capture_print`, building turns with `s
 
 ## Other steps
 
-- [ ] (commit 1) Document: `:ReviewSummary` in the README command table and the help; `approval` under `*quickfix-review.summary_data()*`; in step 1 of the agent workflow (README and `*quickfix-review-qfr-workflow*`), end an answer that needs approval with a `Recommendation: …` paragraph or an `Approve this?` / `Should I …?` question [E6].
+- [ ] (commit 1) Document: `:ReviewSummary` in the README command table and the help; `approval` under `*review.summary_data()*`; in step 1 of the agent workflow (README and `*review-qfr-workflow*`), end an answer that needs approval with a `Recommendation: …` paragraph or an `Approve this?` / `Should I …?` question [E6].
 
 ## Do not
 
@@ -79,14 +79,14 @@ Tests in `test/test_comments.lua`, after `capture_print`, building turns with `s
 
 ### Code
 
-**E1.** `lua/quickfix-review/init.lua` `M.summary_data` counts `store.all()` by `item.kind` into `{ total, by_type }` over `utils.get_comment_types()`; `M.summary` prints `No review comments` for zero, else `Review: %d total (<n type>, …)`.
+**E1.** `lua/review/init.lua` `M.summary_data` counts `store.all()` by `item.kind` into `{ total, by_type }` over `utils.get_comment_types()`; `M.summary` prints `No review comments` for zero, else `Review: %d total (<n type>, …)`.
 
-**E2.** `lua/quickfix-review/store/record.lua` `M.turns(c)` returns the turns oldest first, each with `author`, `kind`, `text`, starting with an old record's `response` as an agent reply; `M.is_approved(c)` is true when the last turn is a user `approve`.
+**E2.** `lua/review/store/record.lua` `M.turns(c)` returns the turns oldest first, each with `author`, `kind`, `text`, starting with an old record's `response` as an agent reply; `M.is_approved(c)` is true when the last turn is a user `approve`.
 
-**E3.** `lua/quickfix-review/edit.lua` `approval_state` returns `approved`, else `awaiting approval` when the last turn's author is `agent`, else `no reply`; only `M.approve` uses it, for the picker row label and the toggle direction.
+**E3.** `lua/review/edit.lua` `approval_state` returns `approved`, else `awaiting approval` when the last turn's author is `agent`, else `no reply`; only `M.approve` uses it, for the picker row label and the toggle direction.
 
-**E4.** `lua/quickfix-review/store.lua` `M.is_approved` and `M.turns` forward to `record`.
+**E4.** `lua/review/store.lua` `M.is_approved` and `M.turns` forward to `record`.
 
 **E5.** `test/test_picker.lua` checks `store.respond(id, text)` returns `'responded'` and `store.set_approve(id, true)` returns `'replied'`. `test/test_comments.lua` defines `capture_print(fn)` after the `summary_data` test, and returns the printed lines.
 
-**E6.** `doc/quickfix-review.txt` has `*:ReviewSummary*` ("Show a summary of comment counts by type."), `*quickfix-review.summary_data()*` and `*quickfix-review-qfr-workflow*` with step 1 `answers each comment with respond <id> '<what it proposes>'`; `README.md` has the same step and the `:ReviewSummary` table row.
+**E6.** `doc/review.txt` has `*:ReviewSummary*` ("Show a summary of comment counts by type."), `*review.summary_data()*` and `*review-qfr-workflow*` with step 1 `answers each comment with respond <id> '<what it proposes>'`; `README.md` has the same step and the `:ReviewSummary` table row.

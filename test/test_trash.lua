@@ -1,7 +1,7 @@
 -- Tests for the review trash (:ReviewTrash) and its Telescope picker
 local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
-local utils = require('quickfix-review.utils')
+local utils = require('review.utils')
 
 print('\nRunning review trash tests...')
 
@@ -42,8 +42,8 @@ local function other(code)
   local result = vim.system({
     vim.v.progpath, '--headless', '--clean',
     '--cmd', 'set rtp^=' .. test_helper.root,
-    '-c', string.format('lua require("quickfix-review").setup({ storage_file = %q }); '
-      .. 'local store = require("quickfix-review.store"); %s', test_helper.storage_file, code),
+    '-c', string.format('lua require("review").setup({ storage_file = %q }); '
+      .. 'local store = require("review.store"); %s', test_helper.storage_file, code),
     '-c', 'qall!',
   }):wait(30000)
   assert.equals(result.code, 0, 'other Neovim exits cleanly: ' .. tostring(result.stderr))
@@ -348,7 +348,7 @@ assert.run_test('an empty trash opens no picker; without Telescope one warning',
   package.preload.telescope = nil
   assert.truthy(ok, 'no error: ' .. tostring(printed))
   assert.length(notified, 1, 'one warning')
-  assert.equals(notified[1].msg, 'quickfix-review: Telescope is not installed', 'the warning')
+  assert.equals(notified[1].msg, 'review: Telescope is not installed', 'the warning')
   assert.equals(notified[1].level, vim.log.levels.WARN, 'at WARN')
   qf.clear_review()
 end)

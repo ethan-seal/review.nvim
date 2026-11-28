@@ -10,7 +10,7 @@ local original_cwd = vim.fn.getcwd(-1, -1)
 local original_data_home = vim.env.XDG_DATA_HOME
 
 local function mods()
-  return require('quickfix-review.config'), require('quickfix-review.store'), require('quickfix-review.utils')
+  return require('review.config'), require('review.store'), require('review.utils')
 end
 
 -- Point stdpath('data') at an empty temp dir, so the legacy file and the
@@ -73,13 +73,13 @@ end
 -- Storage dir of the non-git project whose root is `root`, under
 -- stdpath('data')
 local function stdpath_dir(root)
-  return vim.env.XDG_DATA_HOME .. '/nvim/quickfix-review/' .. vim.fn.fnamemodify(root, ':t') .. '-'
+  return vim.env.XDG_DATA_HOME .. '/nvim/review/' .. vim.fn.fnamemodify(root, ':t') .. '-'
     .. vim.fn.sha256(root):sub(1, 12)
 end
 
 -- Storage dir of the git repo whose toplevel is `root`: in the repo
 local function repo_dir(root)
-  return root .. '/.quickfix-review'
+  return root .. '/.review'
 end
 
 -- Simulate quitting and reopening Neovim in the current cwd, with no
@@ -87,10 +87,10 @@ end
 -- modules are unloaded, before setup (its first sync): to wrap a fresh module.
 local function restart(opts, before)
   for name, _ in pairs(package.loaded) do
-    if name:match('^quickfix%-review') then package.loaded[name] = nil end
+    if name:match('^review') then package.loaded[name] = nil end
   end
   if before then before() end
-  qf = require('quickfix-review')
+  qf = require('review')
   qf.setup(vim.tbl_extend('force', { keymaps = { add_issue = false } }, opts or {}))
   return qf
 end
@@ -157,16 +157,16 @@ local function storage_test(name, fn)
   end)
 end
 
-storage_test('in a git repo the default dir is <root>/.quickfix-review, with local/ for the untracked files', function()
+storage_test('in a git repo the default dir is <root>/.review, with local/ for the untracked files', function()
   local a = make_repo('proj')
   cd(a)
   restart()
   local _, store = mods()
-  local expected = a .. '/.quickfix-review'
+  local expected = a .. '/.review'
   assert.equals(store.dir(), expected, 'storage dir')
   assert.equals(store.events_dir(), expected .. '/events', 'journal')
   assert.equals(store.root(), a, 'project root')
-  local loc = require('quickfix-review.store.location').resolve()
+  local loc = require('review.store.location').resolve()
   assert.truthy(loc.in_repo, 'in the repo')
   assert.truthy(loc.per_project, 'per project')
   assert.equals(loc.lock, expected .. '/local/lock', 'mkdir lock')
@@ -176,19 +176,19 @@ storage_test('in a git repo the default dir is <root>/.quickfix-review, with loc
   assert.falsy(vim.uv.fs_stat(expected), 'nothing created before the first write')
 end)
 
-storage_test('outside git the default dir is stdpath(data)/quickfix-review/<basename>-<sha256 prefix>', function()
+storage_test('outside git the default dir is stdpath(data)/review/<basename>-<sha256 prefix>', function()
   local data = fresh_data()
   local a = make_plain('plainproj')
   cd(a)
   restart()
   local _, store = mods()
-  local expected = data .. '/nvim/quickfix-review/' .. vim.fn.fnamemodify(a, ':t') .. '-'
+  local expected = data .. '/nvim/review/' .. vim.fn.fnamemodify(a, ':t') .. '-'
     .. vim.fn.sha256(a):sub(1, 12)
   assert.equals(expected, stdpath_dir(a), 'stdpath_dir')
   assert.equals(store.dir(), expected, 'storage dir')
   assert.equals(store.events_dir(), expected .. '/events', 'journal')
   assert.equals(store.root(), a, 'project root')
-  local loc = require('quickfix-review.store.location').resolve()
+  local loc = require('review.store.location').resolve()
   assert.falsy(loc.in_repo, 'not in a repo')
   assert.truthy(loc.per_project, 'per project')
   assert.equals(loc.lock, expected .. '/lock', 'mkdir lock')
@@ -224,7 +224,7 @@ storage_test('the default store follows a :cd: each add lands in the review of i
   local b, file_b = make_repo('zeta')
   cd(a)
   restart()
-  local state = require('quickfix-review.store.state')
+  local state = require('review.store.state')
   assert.equals(state.current(), state.default(), 'the default store is working')
   note(file_a, 'before the cd')
   cd(b)
@@ -299,8 +299,8 @@ end)
 -- track memoises path keys: a relative name must resolve against the new
 -- cwd after a :cd, with no restart in between
 storage_test('after a :cd, a relative filename resolves against the new cwd', function()
-  local track = require('quickfix-review.track')
-  local signs = require('quickfix-review.signs')
+  local track = require('review.track')
+  local signs = require('review.signs')
   local _, store = mods()
   local dirs, ids = {}, {}
   for _, name in ipairs({ 'A', 'B' }) do
@@ -530,7 +530,7 @@ storage_test('an explicit storage_file behaves as before: one file, no dirs, no 
   note(file_b, 'global')
   cd(a)
   assert.length(store.all(), 1, 'same global review in every project')
-  assert.equals(vim.fn.isdirectory(data .. '/nvim/quickfix-review'), 0, 'no storage dirs created')
+  assert.equals(vim.fn.isdirectory(data .. '/nvim/review'), 0, 'no storage dirs created')
   assert.falsy(vim.uv.fs_stat(repo_dir(a)), 'no review dir in repo a')
   assert.falsy(vim.uv.fs_stat(repo_dir(b)), 'no review dir in repo b')
   assert.falsy(vim.uv.fs_stat(repo_dir(test_helper.root)), 'none in the plugin checkout')
@@ -591,7 +591,7 @@ storage_test('git failing after it answered keeps the review in the repo (the ro
   assert.equals(store.dir(), repo_dir(a), 'in the repo while git answers')
   -- git's answer for the cwd is cached, so it fails here as git_toplevel
   -- would once the cache is gone: a transient failure
-  local utils = require('quickfix-review.utils')
+  local utils = require('review.utils')
   local original = utils.git_toplevel
   utils.git_toplevel = function() return nil, true end
   local config = mods()
@@ -627,7 +627,7 @@ local function with_window_expiring_mid_change(a, seed, change, check)
     assert.truthy(fallback ~= repo_dir(a), 'in the fallback dir while git fails')
     if seed then seed(store) end
     store._set_retry_ns(0)
-    local lock = require('quickfix-review.store.lock')
+    local lock = require('review.store.lock')
     local original_lock = lock.with_lock
     lock.with_lock = function(...)
       git.fail = false
@@ -728,7 +728,7 @@ storage_test('a retry window expiring between the snapshot and the add keeps bot
     local fallback = store.dir()
     assert.truthy(fallback ~= repo_dir(a), 'in the fallback dir while git fails')
     store._set_retry_ns(0)
-    local snapshots = require('quickfix-review.snapshots')
+    local snapshots = require('review.snapshots')
     local original_put, original_input = snapshots.put, vim.fn.input
     snapshots.put = function(...)
       local sha, perr = original_put(...)
@@ -767,7 +767,7 @@ end)
 -- store/adopt.lua, then load it with a full sync, as qfr.lua adopt does
 -- Returns: ok, and the number of segments copied or the reason it refused
 local function adopt_review(dir)
-  local ok, res = require('quickfix-review.store.adopt').adopt(dir)
+  local ok, res = require('review.store.adopt').adopt(dir)
   if not ok then return false, res end
   local _, store = mods()
   local sok, serr = store.reload()
@@ -878,7 +878,7 @@ storage_test(':ReviewHistory shows filenames relative to the cwd, not the root',
   note(deep_file, 'in deep')
   cd(a .. '/deep')
   restart()
-  local rows = require('quickfix-review').history_rows()
+  local rows = require('review').history_rows()
   assert.length(rows, 2, 'two events')
   assert.equals(rows[2].where, 'inner.txt:1', 'relative to the cwd, not the root')
   -- Outside the cwd, so shown absolute (as :. does), not as if in the cwd
@@ -892,7 +892,7 @@ storage_test('a log written with absolute filenames loads unchanged, its bytes u
   restart()
   local _, store = mods()
   -- A review as written before filenames were relative: segment 1 by hand
-  local log = require('quickfix-review.log')
+  local log = require('review.log')
   local jid = log.new_journal_id()
   local events = {
     log.segment_header(jid, 1),
@@ -1018,7 +1018,7 @@ end)
 -- into the storage dir `dir`: segment 1 with an add of each record (absolute
 -- filenames). Returns the journal id.
 local function write_absolute_review(dir, records)
-  local log = require('quickfix-review.log')
+  local log = require('review.log')
   local jid = log.new_journal_id()
   local lines = { vim.json.encode(log.segment_header(jid, 1)) }
   for _, r in ipairs(records) do
@@ -1082,7 +1082,7 @@ storage_test('qfr.lua adopt remaps absolute filenames logged before they were re
   assert.length(all, 1, 'the comment is adopted')
   assert.equals(all[1].filename, moved .. '/tau.txt', 'at the same file, in its new place')
   assert.equals(all[1].lnum, 2, 'at the same line')
-  local here = require('quickfix-review.track').positions(moved .. '/tau.txt')
+  local here = require('review.track').positions(moved .. '/tau.txt')
   assert.truthy(here.abs1, 'positions of the moved file list the adopted comment')
   local seg = read_bytes(new .. '/events/000001.jsonl')
   assert.equals(seg:sub(1, #old_seg), old_seg, 'the copied events are not rewritten')
@@ -1097,7 +1097,7 @@ storage_test('qfr.lua adopt remaps absolute filenames logged before they were re
   all = store.all()
   assert.length(all, 1, 'loaded again')
   assert.equals(all[1].filename, moved .. '/tau.txt', 'still remapped after a restart')
-  local rows = require('quickfix-review').history_rows('abs1')
+  local rows = require('review').history_rows('abs1')
   assert.equals(rows[1].where, 'tau.txt:2', 'history shows it under the new root')
 end)
 
@@ -1148,7 +1148,7 @@ storage_test('a dir whose journal holds only an import is accepted by adopt', fu
   -- A journal holding only a (non-empty) historical import: replay skips
   -- it, so the review holds no comment
   local new = stdpath_dir(moved)
-  local log = require('quickfix-review.log')
+  local log = require('review.log')
   local jid = log.new_journal_id()
   local imported = { id = '00000000000000d1', filename = moved .. '/chi.txt', lnum = 1, end_lnum = 1,
     kind = 'note', body = 'imported', created_at = 1700000000 }
@@ -1276,12 +1276,12 @@ local function temps_under(dir)
 end
 
 storage_test('a fresh in-repo review: only events/ and snapshots/ are tracked, local/ ignores itself', function()
-  local snapshots = require('quickfix-review.snapshots')
+  local snapshots = require('review.snapshots')
   -- A review to adopt, in place before the repo's first comment
   local plain, plain_file = make_plain('hygsrc')
   cd(plain)
   restart()
-  snapshots = require('quickfix-review.snapshots')
+  snapshots = require('review.snapshots')
   note(plain_file, 'adopted')
   assert.truthy(snapshots.put({ 'adopted ' .. vim.uv.hrtime() }), 'a snapshot to adopt')
   local old = stdpath_dir(plain)
@@ -1291,7 +1291,7 @@ storage_test('a fresh in-repo review: only events/ and snapshots/ are tracked, l
   local ok, res = adopt_review(old)
   assert.truthy(ok, 'adopted: ' .. tostring(res))
   local _, store = mods()
-  snapshots = require('quickfix-review.snapshots')
+  snapshots = require('review.snapshots')
   note(file, 'one')
   assert.truthy(snapshots.put({ 'line 1', 'line 2', 'line 3' }), 'snapshot written')
   note(file, 'two')
@@ -1302,15 +1302,15 @@ storage_test('a fresh in-repo review: only events/ and snapshots/ are tracked, l
   assert.equals(read_bytes(dir .. '/events/.gitattributes'), '*.jsonl merge=union\n', 'segments merge by union')
   assert.truthy(#test_helper.segments_of(dir .. '/events') > 1, 'sealed into several segments')
   git(a, 'add', '-A')
-  local status = git(a, 'status', '--short', '--ignored', '--', '.quickfix-review')
+  local status = git(a, 'status', '--short', '--ignored', '--', '.review')
   for _, line in ipairs(vim.split(status, '\n', { trimempty = true })) do
-    local ok = line:match('^A  %.quickfix%-review/events/') or line:match('^A  %.quickfix%-review/snapshots/')
-      or line == '!! .quickfix-review/local/'
+    local ok = line:match('^A  %.review/events/') or line:match('^A  %.review/snapshots/')
+      or line == '!! .review/local/'
     assert.truthy(ok, 'only events/, snapshots/ and an ignored local/: ' .. line)
   end
-  assert.truthy(status:find('!! .quickfix-review/local/', 1, true), 'local/ is ignored')
-  assert.truthy(status:find('A  .quickfix-review/snapshots/', 1, true), 'the snapshot is tracked')
-  assert.truthy(status:find('A  .quickfix-review/events/.gitattributes', 1, true), 'the marker is tracked')
+  assert.truthy(status:find('!! .review/local/', 1, true), 'local/ is ignored')
+  assert.truthy(status:find('A  .review/snapshots/', 1, true), 'the snapshot is tracked')
+  assert.truthy(status:find('A  .review/events/.gitattributes', 1, true), 'the marker is tracked')
   assert.equals(vim.uv.fs_stat(a .. '/.gitignore'), nil, 'no root .gitignore')
   assert.equals(vim.uv.fs_stat(a .. '/.gitattributes'), nil, 'no root .gitattributes')
   local adds = test_helper.log_ops(dir .. '/events', 'add')
@@ -1342,7 +1342,7 @@ storage_test('a failed rename leaves temp files only under local/tmp', function(
   cd(a)
   restart({ segment_max_bytes = 1 })
   note(file, 'one')
-  local snapshots = require('quickfix-review.snapshots')
+  local snapshots = require('review.snapshots')
   local dir = repo_dir(a)
   local real_rename, real_link, real_unlink = vim.uv.fs_rename, vim.uv.fs_link, vim.uv.fs_unlink
   -- A crash between writing the temp and moving it into place: neither the
@@ -1390,7 +1390,7 @@ storage_test('moving a git repo keeps its review, with no adopt', function()
   cd(moved)
   restart()
   local _, store = mods()
-  assert.equals(store.dir(), moved .. '/.quickfix-review', 'the review moved with the repo')
+  assert.equals(store.dir(), moved .. '/.review', 'the review moved with the repo')
   local all = store.all()
   assert.length(all, 1, 'one comment')
   assert.equals(all[1].filename, moved .. '/mv.txt', 'under the new root')
@@ -1459,7 +1459,7 @@ storage_test('two branches that each seal a new segment still merge by union wit
   assert.truthy(vim.uv.fs_stat(seg2), 'main started segment 2')
   git(a, 'add', '-A')
   git(a, 'commit', '-q', '-m', 'main')
-  local theirs = git(a, 'show', 'b:.quickfix-review/events/000002.jsonl')
+  local theirs = git(a, 'show', 'b:.review/events/000002.jsonl')
   assert.truthy(theirs ~= read_bytes(seg2), 'the two segment 2 files differ (an add/add merge)')
   local r = git_in(a, 'merge', '-q', '--no-edit', 'b')
   assert.equals(r.code, 0, 'merge succeeds: ' .. tostring(r.stderr) .. tostring(r.stdout))
@@ -1604,7 +1604,7 @@ end
 -- A header line of segment `seg` of the journal whose segment 1 is `seg1`
 local function header_line(seg1, seg)
   local jid = vim.json.decode(vim.fn.readfile(seg1)[1]).journal_id
-  return vim.json.encode(require('quickfix-review.log').segment_header(jid, seg))
+  return vim.json.encode(require('review.log').segment_header(jid, seg))
 end
 
 -- No notification at WARN or above
@@ -1616,7 +1616,7 @@ end
 
 -- How many times journal.replay is called while fn runs
 local function counting_replays(fn)
-  local journal = require('quickfix-review.store.journal')
+  local journal = require('review.store.journal')
   local original = journal.replay
   local n = 0
   journal.replay = function(...)
@@ -1641,7 +1641,7 @@ local function sealed_review(name)
   note(file, 'aaa')
   assert.equals(table.concat(segment_files(stdpath_dir(plain)), ','), '000001.jsonl,000002.jsonl', 'segment 1 sealed')
   assert.equals(synced_bodies(store), 'aaa', 'synced')
-  assert.equals(require('quickfix-review.store.journal')._reader().seg, 2, 'the reader moved on to segment 2')
+  assert.equals(require('review.store.journal')._reader().seg, 2, 'the reader moved on to segment 2')
   local events = stdpath_dir(plain) .. '/events'
   local seg1 = events .. '/000001.jsonl'
   local changed, n = read_bytes(seg1):gsub('"aaa"', '"aab"')
@@ -1690,9 +1690,9 @@ storage_test('a sealed segment rewritten right after the read that recorded its 
   local h, reader_mod, new
   local starts = 0
   restart({ segment_max_bytes = 1 }, function()
-    file_mod = require('quickfix-review.file')
+    file_mod = require('review.file')
     h = test_helper.rewrite_before(file_mod, 'read', events .. '/000003.jsonl', seg1, changed)
-    reader_mod = require('quickfix-review.store.reader')
+    reader_mod = require('review.store.reader')
     new = reader_mod.new
     reader_mod.new = function(...)
       starts = starts + 1
@@ -1704,7 +1704,7 @@ storage_test('a sealed segment rewritten right after the read that recorded its 
   local _, store = mods()
   assert.truthy(h.fired, 'rewritten during the load')
   assert.equals(starts, 1, 'one load')
-  assert.equals(table.concat(bodies_of(require('quickfix-review.store.journal').comments()), ','), 'aaa',
+  assert.equals(table.concat(bodies_of(require('review.store.journal').comments()), ','), 'aaa',
     'the load read segment 1 before the rewrite')
   assert.equals(synced_bodies(store), 'aab', 'the next sync shows the changed text')
 
@@ -1720,12 +1720,12 @@ storage_test('a sealed segment rewritten right after the read that recorded its 
   changed = read_bytes(seg1):gsub('"aaa"', '"aab"')
   -- Another Neovim seals segment 1
   replace_file(events .. '/000002.jsonl', header_line(seg1, 2) .. '\n')
-  file_mod = require('quickfix-review.file')
+  file_mod = require('review.file')
   h = test_helper.rewrite_before(file_mod, 'read', events .. '/000003.jsonl', seg1, changed)
   assert.equals(synced_bodies(store), 'aaa', 'the move-on read segment 1 before the rewrite')
   h.restore()
   assert.truthy(h.fired, 'rewritten during the move-on')
-  assert.equals(require('quickfix-review.store.journal')._reader().seg, 2, 'moved on to segment 2')
+  assert.equals(require('review.store.journal')._reader().seg, 2, 'moved on to segment 2')
   assert.equals(synced_bodies(store), 'aab', 'the next sync shows the changed text')
 end)
 
@@ -1766,13 +1766,13 @@ storage_test('a sync reloads for no sealed segment that is unchanged, nor for on
   replays = counting_replays(function() got = synced_bodies(store) end)
   assert.equals(replays, 0, 'no reload for segments another Neovim sealed')
   assert.equals(got, 'aaa,bbb,ccc', 'the new comments')
-  assert.equals(require('quickfix-review.store.journal')._reader().seg, 4, 'moved on to segment 4')
+  assert.equals(require('review.store.journal')._reader().seg, 4, 'moved on to segment 4')
 end)
 
 storage_test('sealing right after a sealed segment was rewritten warns of nothing, and the next sync loads it', function()
   -- segment_max_bytes = 1: the next comment seals segment 2
   local events, file, store, seg1, changed = sealed_review('sealstale')
-  local file_mod = require('quickfix-review.file')
+  local file_mod = require('review.file')
   -- Rewritten during the sync that reads the append back (the change's
   -- second look for segment 3, after the one before the append), after its
   -- comparison: the seal's read is the first to see it
@@ -1994,7 +1994,7 @@ local holder_script = vim.fn.tempname() .. '-adopt-holder.lua'
 vim.fn.writefile({
   'local rtp, flock, lockdir = arg[1], arg[2], arg[3]',
   'vim.opt.rtp:prepend(rtp)',
-  'local lock = require("quickfix-review.store.lock")',
+  'local lock = require("review.store.lock")',
   'lock.with_lock({ flock = flock, lock = lockdir }, function()',
   '  io.stdout:write("ready\\n")',
   '  io.stdout:flush()',
@@ -2023,8 +2023,8 @@ storage_test('adopt from a locked in-repo source times out and adopts nothing', 
   assert.truthy(tostring(reason):find('Timed out waiting for the lock ' .. src .. '/local/', 1, true),
     'the lock-timeout reason: ' .. tostring(reason))
   assert.length(store.all(), 0, 'the current project has no comments')
-  assert.falsy(require('quickfix-review.store.location').has_review(
-    require('quickfix-review.store.location').resolve()), 'and no review')
+  assert.falsy(require('review.store.location').has_review(
+    require('review.store.location').resolve()), 'and no review')
 end)
 
 -- Put the test configuration back for the files that run after this one

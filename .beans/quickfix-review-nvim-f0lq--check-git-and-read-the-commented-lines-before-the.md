@@ -20,7 +20,7 @@ blocked_by:
 
 | Situation | What you'll see |
 |---|---|
-| git fails or runs out of time when you start a comment | `quickfix-review: cannot add a comment here: <git step>: <why>` (ERROR); no prompt opens |
+| git fails or runs out of time when you start a comment | `review: cannot add a comment here: <git step>: <why>` (ERROR); no prompt opens |
 | git works | the prompt opens and the comment is added as today |
 
 **Breaks or can't be undone:** nothing.
@@ -72,7 +72,7 @@ scripts/test.sh
 
 ### Code
 
-**E1.** `edit.lua` `add_comment` calls `context.capture` and `context.anchor` after `prompt_text` (which calls `vim.fn.input`) returns, inside `store.with_location`. On a git failure it keeps the text as the line's draft and in register `"`, and warns at ERROR `quickfix-review: <TYPE> comment was not added (<err>); the text is in register "`.
+**E1.** `edit.lua` `add_comment` calls `context.capture` and `context.anchor` after `prompt_text` (which calls `vim.fn.input`) returns, inside `store.with_location`. On a git failure it keeps the text as the line's draft and in register `"`, and warns at ERROR `review: <TYPE> comment was not added (<err>); the text is in register "`.
 
 **E2.** `context.lua` `capture` reads the buffer's snippet and modified flag, then runs git within `CAPTURE_TIMEOUT_MS`, 500.
 
@@ -82,4 +82,4 @@ scripts/test.sh
 
 ### Lists
 
-**E5.** `edit.lua` captures the context itself after the prompt: `grep -c "context.capture(" lua/quickfix-review/edit.lua` → prints `1`, after prints `0`
+**E5.** `edit.lua` captures the context itself after the prompt: `grep -c "context.capture(" lua/review/edit.lua` → prints `1`, after prints `0`

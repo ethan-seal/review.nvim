@@ -41,7 +41,7 @@ journal.lock                  empty file, locked with flock
                               (<storage_file>.journal.lock when storage_file is set)
 ```
 
-In a git repo the default storage directory is `<root>/.quickfix-review/`,
+In a git repo the default storage directory is `<root>/.review/`,
 laid out so that what is tracked is only what other clones need:
 
 ```

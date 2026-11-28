@@ -97,17 +97,17 @@ The whole suite.
 
 ### Code
 
-**E1.** `lua/quickfix-review/track.lua` relocate: a comment with no snapshot sha, or whose sha is the content's, is current at its anchor lines; otherwise the snapshot is read and diffed against the content (histogram, canonical form) and the range mapped through `map_range`; a missing snapshot falls back to `search`.
+**E1.** `lua/review/track.lua` relocate: a comment with no snapshot sha, or whose sha is the content's, is current at its anchor lines; otherwise the snapshot is read and diffed against the content (histogram, canonical form) and the range mapped through `map_range`; a missing snapshot falls back to `search`.
 
-**E2.** `lua/quickfix-review/track.lua` map_range: the range is outdated when a hunk that changes or deletes old lines overlaps it, or a pure insertion lies strictly inside it; else shifted if either end moved, else current.
+**E2.** `lua/review/track.lua` map_range: the range is outdated when a hunk that changes or deletes old lines overlaps it, or a pure insertion lies strictly inside it; else shifted if either end moved, else current.
 
-**E3.** `lua/quickfix-review/context.lua` anchor: given `pre = { lines, sha }` it builds the anchor (sha, lnum, end_lnum, lines, before, after) from those lines without reading a buffer or storing a snapshot; it keeps at most `ANCHOR_MAX_LINES` (50) commented lines.
+**E3.** `lua/review/context.lua` anchor: given `pre = { lines, sha }` it builds the anchor (sha, lnum, end_lnum, lines, before, after) from those lines without reading a buffer or storing a snapshot; it keeps at most `ANCHOR_MAX_LINES` (50) commented lines.
 
 **E4.** `test/gen_journal.lua` exports `rng(seed)` and `check(name, fn, opts)`, which runs `fn` on seeds 1..`SEEDS`, or once on `QFR_SEED`, and on a failure names the seed and prints its own journal history's listing; it takes no seed count.
 
-**E5.** `lua/quickfix-review/track.lua` pos: a position comes from the comment's tracking extmark in a loaded buffer, else from_disk, which relocates against the file on disk; both from_disk's read and the position cache above it are reused while the file's size, mtime (seconds and nanoseconds) and inode are unchanged.
+**E5.** `lua/review/track.lua` pos: a position comes from the comment's tracking extmark in a loaded buffer, else from_disk, which relocates against the file on disk; both from_disk's read and the position cache above it are reused while the file's size, mtime (seconds and nanoseconds) and inode are unchanged.
 
-**E6.** `lua/quickfix-review/snapshots.lua` canonical: the lines joined with "\n", plus a final "\n", so no lines and one blank line give the same snapshot.
+**E6.** `lua/review/snapshots.lua` canonical: the lines joined with "\n", plus a final "\n", so no lines and one blank line give the same snapshot.
 
 ### Lists
 

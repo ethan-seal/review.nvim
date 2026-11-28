@@ -1,13 +1,13 @@
--- Test runner for quickfix-review
+-- Test runner for review
 -- Usage: scripts/test.sh [test/test_x.lua ...]
 -- (tests refuse to run without the hermetic environment scripts/test.sh sets up)
 
 -- The repo root; test/init.lua moves cwd to a throwaway work dir
 local root = vim.env.QFR_TEST_ROOT or vim.fn.getcwd()
 
-print('Running quickfix-review tests...')
+print('Running review tests...')
 print('Repo root:', root)
-print('Plugin version check:', vim.fn.readfile(root .. '/lua/quickfix-review/config.lua', '', 1)[1])
+print('Plugin version check:', vim.fn.readfile(root .. '/lua/review/config.lua', '', 1)[1])
 print(string.rep('=', 50))
 
 -- Track totals across all test files

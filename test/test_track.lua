@@ -5,7 +5,7 @@ local assert = dofile(test_helper.root .. '/test/assertions.lua')
 print('\nRunning relocation mapping tests...')
 
 test_helper.setup_test_environment()
-local track = require('quickfix-review.track')
+local track = require('review.track')
 
 -- map_range over a comment on lines 4-6 of a 10-line file
 local function check(name, hunks, lnum, end_lnum, state)
@@ -177,7 +177,7 @@ local function check_diff(label)
     same(track.diff({ 'a', 'b', 'c' }, { 'a', 'c' }), { { 2, 1, 1, 0 } }, 'delete middle')
     same(track.diff({ 'a', 'b', 'c' }, { 'a', 'x', 'c' }), { { 2, 1, 2, 1 } }, 'change')
     same(track.diff({ 'a\r', 'b\r', 'c' }, { 'a', 'b', 'c' }), {}, 'CR line endings make no difference')
-    local snapshots = require('quickfix-review.snapshots')
+    local snapshots = require('review.snapshots')
     same(track.diff(snapshots.get(snapshots.put({ 'x\r\r' })), { 'x\r\r' }), {}, 'a stored CR CR line diffs clean')
     assert.equals(#track.diff({ 'a\r\r' }, { 'a\r1' }), 1, 'CR CR vs "\\r1" differ')
     assert.equals(#track.diff({ 'a\0' }, { 'a\r1' }), 1, 'an escaped line vs a plain one differ')

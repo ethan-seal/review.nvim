@@ -88,7 +88,7 @@ assert.run_test('every kind is drawn', function()
 end)
 
 assert.run_test('every default comment type is drawn', function()
-  local config = require('quickfix-review.config')
+  local config = require('review.config')
   local seen = {}
   for seed = 1, gen.SEEDS do
     local events = fresh_events()

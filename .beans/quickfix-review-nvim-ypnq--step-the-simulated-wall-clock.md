@@ -93,10 +93,10 @@ scripts/test.sh
 
 **E1.** `test/sim_fs.lua` `tick` stamps 1700000000 s plus `S.now_ns`, and `S.new_store`'s `gettimeofday` and `time` return the same; `test/test_sim_kill.lua`'s `check_attempt` computes a lock's age from it at the attempt's start and end.
 
-**E2.** `lua/quickfix-review/store/lock.lua` `with_flock` and `with_mkdir` set a deadline `WAIT_MS` (1000) ahead on the store's `hrtime`; `lua/quickfix-review/store/sync.lua` debounces and `lua/quickfix-review/store/location.lua` `resolve` retries on `hrtime`; no store deadline reads `time` or `gettimeofday`.
+**E2.** `lua/review/store/lock.lua` `with_flock` and `with_mkdir` set a deadline `WAIT_MS` (1000) ahead on the store's `hrtime`; `lua/review/store/sync.lua` debounces and `lua/review/store/location.lua` `resolve` retries on `hrtime`; no store deadline reads `time` or `gettimeofday`.
 
-**E3.** `lua/quickfix-review/store/lock.lua` `stale` judges a lock with no pid by the store's `time()` against its directory's `mtime.sec`, with `STALE_SECONDS` (10), whenever `with_mkdir`'s `take` finds the lock directory busy.
+**E3.** `lua/review/store/lock.lua` `stale` judges a lock with no pid by the store's `time()` against its directory's `mtime.sec`, with `STALE_SECONDS` (10), whenever `with_mkdir`'s `take` finds the lock directory busy.
 
-**E4.** `lua/quickfix-review/log.lua` `event` stamps `ts` from the store's `gettimeofday`; `lua/quickfix-review/store/record.lua` `normalize` falls back to the store's `time()` for `created_at`.
+**E4.** `lua/review/log.lua` `event` stamps `ts` from the store's `gettimeofday`; `lua/review/store/record.lua` `normalize` falls back to the store's `time()` for `created_at`.
 
-**E5.** `lua/quickfix-review/store/reader.lua` assumes a rewrite of a sealed segment changes its size, inode or ctime, and `sealed_changed` does not cover a rewrite that leaves every stat field equal; `lua/quickfix-review/file.lua` `id` is device, inode, size, and mtime and ctime to the nanosecond.
+**E5.** `lua/review/store/reader.lua` assumes a rewrite of a sealed segment changes its size, inode or ctime, and `sealed_changed` does not cover a rewrite that leaves every stat field equal; `lua/review/file.lua` `id` is device, inode, size, and mtime and ctime to the nanosecond.

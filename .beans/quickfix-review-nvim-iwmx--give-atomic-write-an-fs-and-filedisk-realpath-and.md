@@ -59,7 +59,7 @@ scripts/test.sh
 
 ### Code review
 
-- `rg -n "uv\.fs_" lua/quickfix-review/storage.lua` prints nothing.
+- `rg -n "uv\.fs_" lua/review/storage.lua` prints nothing.
 - The existing snapshot and export tests are not edited.
 
 ## Do not
@@ -72,24 +72,24 @@ scripts/test.sh
 
 ### Code
 
-**E1.** `lua/quickfix-review/storage.lua` `atomic_write`, in order: realpath of `path` (or `path`), stat of it, open of a temp with `w` and the existing file's mode, fchmod of that mode when the file exists, write, fsync, close, rename over the target, `segment.fsync_dir` of the target's folder and, when given, of `tmp_dir`. A failure after the open unlinks the temp, closing it first while it is open.
+**E1.** `lua/review/storage.lua` `atomic_write`, in order: realpath of `path` (or `path`), stat of it, open of a temp with `w` and the existing file's mode, fchmod of that mode when the file exists, write, fsync, close, rename over the target, `segment.fsync_dir` of the target's folder and, when given, of `tmp_dir`. A failure after the open unlinks the temp, closing it first while it is open.
 
 **E2.** `test/sim_fs.lua` `fs` holds one function per `file.disk` name, each taking and returning what `file.disk`'s does.
 
-**E3.** `lua/quickfix-review/export.lua` calls `storage.atomic_write(filename, content)` for the export file.
+**E3.** `lua/review/export.lua` calls `storage.atomic_write(filename, content)` for the export file.
 
-**E4.** `lua/quickfix-review/file.lua` `M.disk`: each function backed by vim.uv calls `uv.fs_*` inside its body, so a swapped `vim.uv` field is used.
+**E4.** `lua/review/file.lua` `M.disk`: each function backed by vim.uv calls `uv.fs_*` inside its body, so a swapped `vim.uv` field is used.
 
 ### Lists
 
-**E5.** `lua/quickfix-review/storage.lua` has ten lines calling `uv.fs_`.
+**E5.** `lua/review/storage.lua` has ten lines calling `uv.fs_`.
 ```sh
-grep -c "uv\.fs_" lua/quickfix-review/storage.lua
+grep -c "uv\.fs_" lua/review/storage.lua
 ```
 → prints `10`
 
-**E6.** `lua/quickfix-review/file.lua` names neither realpath nor fchmod.
+**E6.** `lua/review/file.lua` names neither realpath nor fchmod.
 ```sh
-grep -cE "realpath|fchmod" lua/quickfix-review/file.lua
+grep -cE "realpath|fchmod" lua/review/file.lua
 ```
 → prints `0`

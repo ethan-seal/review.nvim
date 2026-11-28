@@ -14,10 +14,10 @@ test_helper.setup_test_environment()
 local test_file = test_helper.create_test_file('line 1\nline 2\nline 3\n')
 local abs = vim.fn.fnamemodify(test_file, ':p')
 
-local config = require('quickfix-review.config')
-local log = require('quickfix-review.log')
-local segment = require('quickfix-review.store.segment')
-local store = require('quickfix-review.store')
+local config = require('review.config')
+local log = require('review.log')
+local segment = require('review.store.segment')
+local store = require('review.store')
 
 -- The review both stores work on (sim_fs.LOC)
 local LOC = sim_fs.LOC

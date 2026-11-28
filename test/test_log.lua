@@ -5,7 +5,7 @@ local assert = dofile(test_helper.root .. '/test/assertions.lua')
 print('\nRunning event log tests...')
 
 test_helper.setup_test_environment()
-local log = require('quickfix-review.log')
+local log = require('review.log')
 
 local HEADER = '{"op":"header","v":3,"journal_id":"00000000000000aa","seg":1}\n'
 
@@ -109,7 +109,7 @@ assert.run_test('a file without a header is not a log; reading past its end fail
   write_bytes(path, line('a'))
   local result, err = log.read(path)
   assert.equals(result, nil, 'refused')
-  assert.truthy(err:find('not a quickfix-review log', 1, true), 'says why: ' .. tostring(err))
+  assert.truthy(err:find('not a review log', 1, true), 'says why: ' .. tostring(err))
   assert.truthy(err:find(path .. '.bad', 1, true), 'names the manual fix: ' .. err)
   write_bytes(path, HEADER)
   result, err = log.read(path, 1000)
@@ -193,7 +193,7 @@ assert.run_test('parse matches read', function()
 end)
 
 assert.run_test('a range is read whole', function()
-  local file = require('quickfix-review.file')
+  local file = require('review.file')
   local path = fresh()
   write_bytes(path, '0123456789')
   local snap = file.read(path, 3, 7)
@@ -222,7 +222,7 @@ assert.run_test('a range is read whole', function()
 end)
 
 assert.run_test('a short read is continued', function()
-  local file = require('quickfix-review.file')
+  local file = require('review.file')
   local path = fresh()
   write_bytes(path, '0123456789')
   local snap, err
@@ -233,7 +233,7 @@ assert.run_test('a short read is continued', function()
 end)
 
 assert.run_test('a read that cannot be whole is refused', function()
-  local file = require('quickfix-review.file')
+  local file = require('review.file')
   local path = fresh()
   local snap, err, code = file.read(path)
   assert.equals(snap, nil, 'a missing file is refused')
@@ -278,7 +278,7 @@ assert.run_test('a failed stat refuses the segment', function()
 end)
 
 assert.run_test('inspect refuses a segment it cannot read with the read\'s error, not as headerless', function()
-  local journal = require('quickfix-review.store.journal')
+  local journal = require('review.store.journal')
   local dir = vim.fn.tempname() .. '-events'
   vim.fn.mkdir(dir, 'p')
   local path = dir .. '/000001.jsonl'
@@ -304,7 +304,7 @@ assert.run_test('inspect refuses a segment it cannot read with the read\'s error
 end)
 
 assert.run_test('a short read loses nothing', function()
-  local file = require('quickfix-review.file')
+  local file = require('review.file')
   local path = fresh()
   local bytes = HEADER .. line('a') .. line('b') .. line('c')
   write_bytes(path, bytes)

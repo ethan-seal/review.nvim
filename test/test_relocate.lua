@@ -6,10 +6,10 @@ local assert = dofile(test_helper.root .. '/test/assertions.lua')
 print('\nRunning relocation tests...')
 
 local qf = test_helper.setup_test_environment()
-local store = require('quickfix-review.store')
-local utils = require('quickfix-review.utils')
-local track = require('quickfix-review.track')
-local export = require('quickfix-review.export')
+local store = require('review.store')
+local utils = require('review.utils')
+local track = require('review.track')
+local export = require('review.export')
 
 local TEN = {}
 for i = 1, 10 do TEN[i] = 'line ' .. i end
@@ -374,9 +374,9 @@ assert.run_test('an in-session edit: sign, picker row and float all equal track.
   assert.length(float_old, 0, 'no float on the old line')
 end)
 
-assert.run_test(':colorscheme keeps QuickfixReviewOutdated linked', function()
+assert.run_test(':colorscheme keeps ReviewOutdated linked', function()
   vim.cmd('colorscheme default')
-  local hl = vim.api.nvim_get_hl(0, { name = 'QuickfixReviewOutdated' })
+  local hl = vim.api.nvim_get_hl(0, { name = 'ReviewOutdated' })
   assert.equals(hl.link, 'DiagnosticWarn', 'linked after :colorscheme')
 end)
 
@@ -395,8 +395,8 @@ assert.run_test('a commented line changed on disk: outdated everywhere', functio
   assert.equals((store.range(c)), 5, 'still on line 5')
   local signs = signs_on(file_buf, 5)
   assert.length(signs, 1, 'sign on line 5')
-  assert.equals(signs[1] and signs[1].sign_hl_group, 'QuickfixReviewOutdated', 'outdated sign highlight')
-  local hl = vim.api.nvim_get_hl(0, { name = 'QuickfixReviewOutdated' })
+  assert.equals(signs[1] and signs[1].sign_hl_group, 'ReviewOutdated', 'outdated sign highlight')
+  local hl = vim.api.nvim_get_hl(0, { name = 'ReviewOutdated' })
   assert.equals(hl.link, 'DiagnosticWarn', 'linked to DiagnosticWarn by default')
 
   local row = test_helper.picker_rows()[1]
@@ -507,7 +507,7 @@ local function check_eol(name, content, edit_cmd)
       qf.clear_review()
       vim.cmd(edit_cmd .. ' ' .. vim.fn.fnameescape(path))
       local buf = vim.api.nvim_get_current_buf()
-      local snapshots = require('quickfix-review.snapshots')
+      local snapshots = require('review.snapshots')
       assert.equals(snapshots.hash(vim.api.nvim_buf_get_lines(buf, 0, -1, false)),
         snapshots.hash(vim.fn.readfile(path)), 'buffer sha == disk sha')
       vim.fn.cursor(2, 1)
@@ -552,7 +552,7 @@ local function check_latin1(name, edit_cmd, content)
       vim.fn.cursor(2, 1)
       qf.add_comment('NOTE')
       local c = qf.comments()[1]
-      local snapshots = require('quickfix-review.snapshots')
+      local snapshots = require('review.snapshots')
       local snap = snapshots.get(c.anchor.sha)
       assert.equals(snap and snap[2], 'café', 'snapshot holds UTF-8 lines')
       assert.equals(store.pos(c).state, 'current', 'current while loaded')
@@ -657,7 +657,7 @@ local function snapshotless_comment()
   qf.add_comment('NOTE')
   local c = qf.comments()[1]
   os.remove(store.snapshots_dir() .. '/' .. c.anchor.sha)
-  require('quickfix-review.snapshots')._clear_cache()
+  require('review.snapshots')._clear_cache()
 end
 
 assert.run_test('a comment whose snapshot is missing is found by its lines, shifted', function()
@@ -691,7 +691,7 @@ assert.run_test('a comment whose snapshot is missing is found from disk too', fu
     qf.add_comment('NOTE')
     local c = qf.comments()[1]
     os.remove(store.snapshots_dir() .. '/' .. c.anchor.sha)
-    require('quickfix-review.snapshots')._clear_cache()
+    require('review.snapshots')._clear_cache()
     vim.api.nvim_set_current_buf(file_buf)
     vim.cmd('bwipeout! ' .. buf)
 
@@ -779,7 +779,7 @@ local function save()
 end
 
 local function sha_on_disk()
-  return require('quickfix-review.snapshots').hash(vim.fn.readfile(abs))
+  return require('review.snapshots').hash(vim.fn.readfile(abs))
 end
 
 -- Before 7dv8 a sha-less comment whose span changed read shifted and was
@@ -1239,7 +1239,7 @@ assert.run_test('a BufWritePre that adds a line: :w still re-anchors to the save
     assert.equals(#saved, 11, 'eleven lines written')
     assert.equals(log_size(), logged + 1, 'one update')
     local c = qf.comments()[1]
-    assert.equals(c.anchor.sha, require('quickfix-review.snapshots').hash(saved), 'anchored to the saved content')
+    assert.equals(c.anchor.sha, require('review.snapshots').hash(saved), 'anchored to the saved content')
     assert.truthy(c.anchor.sha ~= old_sha, 'new sha')
     assert.equals(c.anchor.lnum, 6, 'shifted by one line')
     assert.equals((store.range(c)), 6, 'range on line 6')

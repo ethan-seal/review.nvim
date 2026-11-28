@@ -87,4 +87,4 @@ blocked_by:
 
 ### Lists
 
-**E9.** `adopt.lua` holds the `copy_file` definition and calls for segments and both snapshot branches: `rg -c 'copy_file\(' lua/quickfix-review/store/adopt.lua` → prints `4`, after prints `2`
+**E9.** `adopt.lua` holds the `copy_file` definition and calls for segments and both snapshot branches: `rg -c 'copy_file\(' lua/review/store/adopt.lua` → prints `4`, after prints `2`

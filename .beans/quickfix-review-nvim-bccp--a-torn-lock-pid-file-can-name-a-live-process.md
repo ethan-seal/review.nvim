@@ -19,18 +19,18 @@ parent: quickfix-review-nvim-dl1m
 
 ### Code
 
-**E1.** `lua/quickfix-review/store/lock.lua` `take`, the only writer of `<lockdir>/pid`:
+**E1.** `lua/review/store/lock.lua` `take`, the only writer of `<lockdir>/pid`:
 1. `mkdir` of the lock directory;
 2. `fs.open(<lockdir>/pid, 'w', 420)`, then one `fs.write(fd, '<pid>\n', 0)`; on `file.disk` these are `uv.fs_open` and `uv.fs_write`, one direct write(2) at offset 0 with no stdio buffer;
 3. `fs.close`, which flushes nothing;
 4. on a short `fs.write` it calls `fs.rmdir(lockdir)`, which fails on the non-empty directory since the pid file is not unlinked first, and returns `nil, 'could not write its pid'`, leaving the prefix behind;
 5. returns `'lost'`, leaving the directory, when `read_pid` does not give its own pid.
 
-**E2.** `lua/quickfix-review/store/lock.lua` `read_pid` reads the raw bytes with `file.read` and returns `tonumber` of the part of `snap.data` before the first `\n`: a digit prefix reads as a smaller pid, all the digits without `\n` as the same pid, an empty file as no pid.
+**E2.** `lua/review/store/lock.lua` `read_pid` reads the raw bytes with `file.read` and returns `tonumber` of the part of `snap.data` before the first `\n`: a digit prefix reads as a smaller pid, all the digits without `\n` as the same pid, an empty file as no pid.
 
-**E3.** `lua/quickfix-review/store/lock.lua` `stale` breaks a lock with a pid only when it is this process's or `log.pid_alive` is false; with no pid, once the directory is older than `STALE_SECONDS` (10). `lua/quickfix-review/log.lua` `pid_alive` counts every `kill(pid, 0)` error but `ESRCH` as alive.
+**E3.** `lua/review/store/lock.lua` `stale` breaks a lock with a pid only when it is this process's or `log.pid_alive` is false; with no pid, once the directory is older than `STALE_SECONDS` (10). `lua/review/log.lua` `pid_alive` counts every `kill(pid, 0)` error but `ESRCH` as alive.
 
-**E4.** `lua/quickfix-review/store/lock.lua` `with_lock` takes the flock, then `with_mkdir`, which waits up to `WAIT_MS` (1000) and returns `Timed out waiting for the lock`; a dead holder's flock is free, so the leftover directory decides.
+**E4.** `lua/review/store/lock.lua` `with_lock` takes the flock, then `with_mkdir`, which waits up to `WAIT_MS` (1000) and returns `Timed out waiting for the lock`; a dead holder's flock is free, so the leftover directory decides.
 
 **E5.** `docs/journal.md` documents the timeout only for a dead holder's pid reused by a live process.
 

@@ -29,7 +29,7 @@
 --   review M.LOC, every service of theirs the simulation's.
 local M = {}
 
-local state = require('quickfix-review.store.state')
+local state = require('review.store.state')
 
 -- The review the simulated stores work on, laid out as a storage_file's
 local FILE = '/sim/review.json'

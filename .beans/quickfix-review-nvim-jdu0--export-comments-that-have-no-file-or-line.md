@@ -45,7 +45,7 @@ An unplaced comment is exported as its record normalized like any other, with `l
 - `store.unplaced()` reads `journal.comments()`, after the same sync as `store.all()`, and returns those `view_of` drops, in journal order: `view.comments()` no longer holds them [E3]. Callers: `cli.lua` `print_comments` and `init.lua` `export_review`, each appending them after `store.all()`.
 - `cli.lua` `comment_row` writes `vim.NIL` for the missing fields; `export.to_markdown` writes `(no location)` as the line reference and no snippet. Neither calls `store.range`, `store.is_outdated` or `fnamemodify` on an unplaced comment [E4][E6].
 - The view, quickfix list and every other `store.all()` caller stay untouched.
-- `README.md` and `doc/quickfix-review.txt` export sections: one sentence on such comments.
+- `README.md` and `doc/review.txt` export sections: one sentence on such comments.
 
 ## Verify
 
@@ -77,15 +77,15 @@ scripts/test.sh
 
 ### Code
 
-**E1.** `lua/quickfix-review/store.lua` `M.add` logs nothing when `record.normalize` returns nil; `M.update` logs a location only from a parsed anchor, which needs a valid line, and positions are never logged.
+**E1.** `lua/review/store.lua` `M.add` logs nothing when `record.normalize` returns nil; `M.update` logs a location only from a parsed anchor, which needs a valid line, and positions are never logged.
 
-**E2.** `lua/quickfix-review/reduce.lua` `valid` accepts any record with a non-empty string id, and `add`, `restore` and `clear` check nothing more; `journal.comments()` returns the reduced list unfiltered, and `store.clear` logs all of it.
+**E2.** `lua/review/reduce.lua` `valid` accepts any record with a non-empty string id, and `add`, `restore` and `clear` check nothing more; `journal.comments()` returns the reduced list unfiltered, and `store.clear` logs all of it.
 
-**E3.** `lua/quickfix-review/store/record.lua` `normalize` returns nil, before filling any field, when `filename` is not a non-empty string or `lnum` is not a valid line; `lua/quickfix-review/store/view.lua` `view_of` keeps no comment for such a record; `sync` keeps only the comments `view_of` returns, as `view.comments()`, which `store.all()` returns and the quickfix list, signs and jumps read.
+**E3.** `lua/review/store/record.lua` `normalize` returns nil, before filling any field, when `filename` is not a non-empty string or `lnum` is not a valid line; `lua/review/store/view.lua` `view_of` keeps no comment for such a record; `sync` keeps only the comments `view_of` returns, as `view.comments()`, which `store.all()` returns and the quickfix list, signs and jumps read.
 
-**E4.** `lua/quickfix-review/cli.lua` `print_comments` builds its rows from `store.all()` through `comment_row`, which calls `store.range`; `lua/quickfix-review/init.lua` `export_review` passes `store.all()` to `export.to_markdown`, which calls `fnamemodify`, `store.range` and `store.is_outdated` on each item before its line reference.
+**E4.** `lua/review/cli.lua` `print_comments` builds its rows from `store.all()` through `comment_row`, which calls `store.range`; `lua/review/init.lua` `export_review` passes `store.all()` to `export.to_markdown`, which calls `fnamemodify`, `store.range` and `store.is_outdated` on each item before its line reference.
 
-**E5.** `lua/quickfix-review/store.lua` `append_turn` (respond, approve) and `edit` return `'missing'` for a record `view_of` drops.
+**E5.** `lua/review/store.lua` `append_turn` (respond, approve) and `edit` return `'missing'` for a record `view_of` drops.
 
 ### Outside
 

@@ -9,8 +9,8 @@ local qf = test_helper.setup_test_environment()
 local original_cwd = vim.fn.getcwd(-1, -1)
 
 assert.run_test('ensure_dir fsyncs the parent of each directory it creates', function()
-  local file = require('quickfix-review.file')
-  local segment = require('quickfix-review.store.segment')
+  local file = require('review.file')
+  local segment = require('review.store.segment')
 
   local made = vim.fn.tempname() .. '-ensure'
   vim.fn.mkdir(made, 'p')
@@ -53,7 +53,7 @@ assert.run_test('ensure_dir fsyncs the parent of each directory it creates', fun
   assert.equals(table.concat(calls, '\n'), 'mkdirp ' .. root .. '/a/b/d\nfsync ' .. root .. '/a/b', 'only its parent')
 end)
 
-assert.run_test('a first anchored add fsyncs the repo root once .quickfix-review exists', function()
+assert.run_test('a first anchored add fsyncs the repo root once .review exists', function()
   local dir = vim.fn.tempname() .. '-durable'
   vim.fn.mkdir(dir, 'p')
   local r = vim.system({ 'git', '-C', dir, 'init', '-q' }, {
@@ -70,9 +70,9 @@ assert.run_test('a first anchored add fsyncs the repo root once .quickfix-review
   vim.env.XDG_DATA_HOME = data
   vim.cmd('cd ' .. vim.fn.fnameescape(root))
   for name, _ in pairs(package.loaded) do
-    if name:match('^quickfix%-review') then package.loaded[name] = nil end
+    if name:match('^review') then package.loaded[name] = nil end
   end
-  qf = require('quickfix-review')
+  qf = require('review')
   qf.setup({ keymaps = { add_issue = false } })
 
   -- Record, through vim.uv, each fsync of a path, and whether the review's
@@ -88,7 +88,7 @@ assert.run_test('a first anchored add fsyncs the repo root once .quickfix-review
   uv.fs_fsync = function(fd, ...)
     table.insert(synced, {
       path = paths[fd],
-      review_exists = uv.fs_stat(root .. '/.quickfix-review') ~= nil,
+      review_exists = uv.fs_stat(root .. '/.review') ~= nil,
     })
     return original_fsync(fd, ...)
   end
@@ -112,7 +112,7 @@ assert.run_test('a first anchored add fsyncs the repo root once .quickfix-review
   vim.env.XDG_DATA_HOME = original_data_home
   if not ok then error(err, 0) end
 
-  local log_dir = root .. '/.quickfix-review/events'
+  local log_dir = root .. '/.review/events'
   local added = false
   for _, rec in ipairs(test_helper.log_records(log_dir)) do
     if rec.op == 'add' then added = true end
@@ -123,7 +123,7 @@ assert.run_test('a first anchored add fsyncs the repo root once .quickfix-review
   for _, s in ipairs(synced) do
     if s.path == root and s.review_exists then root_synced = true end
   end
-  assert.truthy(root_synced, 'the repo root was fsynced after .quickfix-review existed')
+  assert.truthy(root_synced, 'the repo root was fsynced after .review existed')
 end)
 
 test_helper.cleanup_test_environment()

@@ -6,10 +6,10 @@ local assert = dofile(test_helper.root .. '/test/assertions.lua')
 print('\nRunning fix lookup tests...')
 
 test_helper.setup_test_environment()
-local config = require('quickfix-review.config')
-local store = require('quickfix-review.store')
-local utils = require('quickfix-review.utils')
-local fixes = require('quickfix-review.fixes')
+local config = require('review.config')
+local store = require('review.store')
+local utils = require('review.utils')
+local fixes = require('review.fixes')
 
 local original_cwd = vim.fn.getcwd(-1, -1)
 local original_file = config.options.storage_file
@@ -249,7 +249,7 @@ end)
 
 -- :ReviewFix ------------------------------------------------------------------
 
-local qf = require('quickfix-review')
+local qf = require('review')
 
 -- Open a file in `dir` and add comments with these ids on its line 1, made
 -- just before every clocked commit, so the window around it keeps them all
@@ -300,7 +300,7 @@ fixes_test(':ReviewFix with one fix opens it read-only in a git scratch buffer',
   assert.equals(vim.bo.filetype, 'git', 'filetype')
   assert.equals(vim.bo.buftype, 'nofile', 'buftype')
   assert.equals(vim.bo.modifiable, false, 'not modifiable')
-  assert.equals(vim.api.nvim_buf_get_name(0), 'quickfix-review://fix/' .. sha:sub(1, 7), 'buffer name')
+  assert.equals(vim.api.nvim_buf_get_name(0), 'review://fix/' .. sha:sub(1, 7), 'buffer name')
   local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\n')
   assert.truthy(text:find('Fix the thing', 1, true), 'text has the subject')
   reset_windows()
@@ -326,7 +326,7 @@ fixes_test(':ReviewFix with two fixes offers both, newest first, and opens the c
   assert.length(pickers, 1, 'one picker')
   assert.equals(vim.inspect(shas(pickers[1].items)), vim.inspect({ second, first }), 'newest first')
   assert.equals(pickers[1].opts.format_item(pickers[1].items[1]), second:sub(1, 7) .. ' Second fix', 'row')
-  assert.equals(vim.api.nvim_buf_get_name(0), 'quickfix-review://fix/' .. first:sub(1, 7), 'chosen one opened')
+  assert.equals(vim.api.nvim_buf_get_name(0), 'review://fix/' .. first:sub(1, 7), 'chosen one opened')
   reset_windows()
 end)
 
@@ -341,7 +341,7 @@ fixes_test(':ReviewFix with two comments on the line asks which, and looks up th
   end)
   assert.length(pickers, 1, 'only the comment picker (one fix)')
   assert.equals(pickers[1].prompt, 'Fix for which comment?', 'comment picker title')
-  assert.equals(vim.api.nvim_buf_get_name(0), 'quickfix-review://fix/' .. sha:sub(1, 7), 'B\'s fix opened')
+  assert.equals(vim.api.nvim_buf_get_name(0), 'review://fix/' .. sha:sub(1, 7), 'B\'s fix opened')
   reset_windows()
 end)
 
@@ -350,7 +350,7 @@ fixes_test(':ReviewFix outside any git repo warns once and opens nothing', funct
   local wins = #vim.api.nvim_list_wins()
   local notes = stubbed(function() vim.cmd('ReviewFix') end)
   assert.length(notes, 1, 'one notification')
-  assert.equals(notes[1].msg, 'quickfix-review: could not look up fixes: git log failed', 'message')
+  assert.equals(notes[1].msg, 'review: could not look up fixes: git log failed', 'message')
   assert.equals(notes[1].level, vim.log.levels.WARN, 'a warning')
   assert.equals(#vim.api.nvim_list_wins(), wins, 'no window opened')
   reset_windows()

@@ -4,8 +4,8 @@ local assert = dofile('test/assertions.lua')
 print('\nRunning context tests...')
 
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
-package.loaded['quickfix-review.context'] = nil
-local context = require('quickfix-review.context')
+package.loaded['review.context'] = nil
+local context = require('review.context')
 
 local function run(cmd)
   local r = vim.system(cmd, { text = true }):wait()
@@ -285,7 +285,7 @@ end)
 
 -- export fences
 
-local export = require('quickfix-review.export')
+local export = require('review.export')
 
 local function export_one(filename, ctx)
   local md = export.to_markdown(

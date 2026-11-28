@@ -23,13 +23,13 @@ local uv = vim.uv or vim.loop
 -- Simulate quitting and reopening Neovim with these options
 local function restart(opts)
   for name, _ in pairs(package.loaded) do
-    if name:match('^quickfix%-review') then package.loaded[name] = nil end
+    if name:match('^review') then package.loaded[name] = nil end
   end
-  qf = require('quickfix-review')
+  qf = require('review')
   opts = opts or {}
   if opts.storage_dir == nil then opts.storage_file = opts.storage_file or storage_file end
   qf.setup(opts)
-  return qf, require('quickfix-review.store')
+  return qf, require('review.store')
 end
 
 local function reset(opts)
@@ -85,7 +85,7 @@ local function inodes()
 end
 
 assert.run_test('defaults: 4 MiB segments; nothing seals below', function()
-  local config = require('quickfix-review.config')
+  local config = require('review.config')
   assert.equals(config.defaults.segment_max_bytes, 4 * 1024 * 1024, 'segment_max_bytes')
   reset()
   for l = 1, 3 do add_at(l) end
@@ -97,14 +97,14 @@ assert.run_test('log_max_bytes is an alias of segment_max_bytes; log_retention_d
   local calls = capture_notify(function()
     restart({ log_max_bytes = 1234, log_retention_days = 3 })
   end)
-  local config = require('quickfix-review.config')
+  local config = require('review.config')
   assert.equals(config.options.segment_max_bytes, 1234, 'the alias applies')
   assert.length(mentioning(calls, 'log_max_bytes is deprecated'), 1, 'a deprecation note')
   assert.length(mentioning(calls, 'log_retention_days is ignored'), 1, 'retention is ignored')
   calls = capture_notify(function()
     restart({ segment_max_bytes = -1 })
   end)
-  config = require('quickfix-review.config')
+  config = require('review.config')
   assert.length(calls, 1, 'one warning: ' .. vim.inspect(calls))
   assert.equals(config.options.segment_max_bytes, config.defaults.segment_max_bytes, 'bad size: default')
   restart({})
@@ -112,7 +112,7 @@ end)
 
 assert.run_test('sealing: N+1 holds only its header', function()
   reset()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added')
   local before = inodes()
   local seg1 = read_bytes(test_helper.segment_path(1))
@@ -181,8 +181,8 @@ assert.run_test('two Neovims appending while sealing lose and duplicate nothing'
   local script = vim.fn.tempname() .. '-writer.lua'
   vim.fn.writefile({
     'local who, bodies = ...',
-    string.format('require("quickfix-review").setup({ storage_file = %q, segment_max_bytes = 3000 })', file),
-    'local store = require("quickfix-review.store")',
+    string.format('require("review").setup({ storage_file = %q, segment_max_bytes = 3000 })', file),
+    'local store = require("review.store")',
     'for _, body in ipairs(bodies) do',
     string.format('  if store.add({ filename = %q, lnum = 1, kind = "note", body = body }) then', abs),
     '    io.stdout:write(body .. "\\n")',
@@ -233,7 +233,7 @@ assert.run_test('two Neovims appending while sealing lose and duplicate nothing'
     assert.equals(adds.one, printed.one, 'every successful add of writer one, once')
     assert.equals(adds.two, printed.two, 'every successful add of writer two, once')
     assert.length(test_helper.saved(test_helper.events_path(file)), printed.one + printed.two, 'every add live')
-    assert.falsy(require('quickfix-review.store.lock').held(test_helper.flock_path(file)), 'no lock left behind')
+    assert.falsy(require('review.store.lock').held(test_helper.flock_path(file)), 'no lock left behind')
     -- What a fresh sync on that file lists: each printed add, once
     local _, store = restart({ storage_file = file })
     local got = {}
@@ -269,7 +269,7 @@ local function write_bytes(path, data)
 end
 
 assert.run_test('a segment from a newer version is refused, not shown empty', function()
-  local log = require('quickfix-review.log')
+  local log = require('review.log')
   assert.equals(log.VERSION, 3, 'the journal format is v3')
   reset()
   add_at(1)
@@ -340,7 +340,7 @@ local function read_data(file, path)
 end
 
 assert.run_test('rewrite_before fires on the nth call', function()
-  local file = require('quickfix-review.file')
+  local file = require('review.file')
   local path = scratch('old bytes\n')
   local ino = uv.fs_stat(path).ino
   local h = test_helper.rewrite_before(file, 'read', path, path, 'new bytes, longer\n', 2)
@@ -360,7 +360,7 @@ assert.run_test('rewrite_before fires on the nth call', function()
 end)
 
 assert.run_test('rewrite_before ignores other paths and restores', function()
-  local file_mod = require('quickfix-review.file')
+  local file_mod = require('review.file')
   local original = file_mod.read
   local on = scratch('on\n')
   local file = scratch('file old\n')
@@ -382,7 +382,7 @@ assert.run_test('rewrite_before ignores other paths and restores', function()
 end)
 
 assert.run_test('rewrite_before shrinks a file', function()
-  local file = require('quickfix-review.file')
+  local file = require('review.file')
   local path = scratch('a much longer original content\n')
   local h = test_helper.rewrite_before(file, 'read', path, path, 'short\n')
   local ok, data = pcall(read_data, file, path)
@@ -393,7 +393,7 @@ assert.run_test('rewrite_before shrinks a file', function()
 end)
 
 assert.run_test('rewrite_before on a missing file raises and creates nothing', function()
-  local file_mod = require('quickfix-review.file')
+  local file_mod = require('review.file')
   local on = scratch('on\n')
   local file = vim.fn.tempname()
   local h = test_helper.rewrite_before(file_mod, 'read', on, file, 'bytes\n')
@@ -426,7 +426,7 @@ end
 -- A two-segment journal, hand-written with fixed ids, eids and ts, in a
 -- scratch dir; returns the dir
 local function fixture_journal()
-  local log = require('quickfix-review.log')
+  local log = require('review.log')
   local dir = vim.fn.tempname()
   vim.fn.mkdir(dir, 'p')
   local function line(ev) return vim.json.encode(ev) .. '\n' end
@@ -460,7 +460,7 @@ local function replayed(r)
 end
 
 assert.run_test('a replay of a journal returns the same state as a fixture', function()
-  local journal = require('quickfix-review.store.journal')
+  local journal = require('review.store.journal')
   local dir = fixture_journal()
   local ok, err = pcall(function()
     local r, rerr = journal.replay(dir)
@@ -479,13 +479,13 @@ end)
 -- pcall's results of setup and fn(store).
 local function start_with(install, fn)
   for name, _ in pairs(package.loaded) do
-    if name:match('^quickfix%-review') then package.loaded[name] = nil end
+    if name:match('^review') then package.loaded[name] = nil end
   end
   local undo = install()
   local ok, got = pcall(function()
-    qf = require('quickfix-review')
+    qf = require('review')
     qf.setup({ storage_file = storage_file })
-    return fn(require('quickfix-review.store'))
+    return fn(require('review.store'))
   end)
   undo()
   return ok, got
@@ -493,7 +493,7 @@ end
 
 assert.run_test('a sealed segment rewritten at start-up: the new comments show, now and after a restart', function()
   reset({ segment_max_bytes = 1 })
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one, sealing 1')
   assert.length(segs(), 2, 'segment 1 sealed')
   local seg1 = test_helper.segment_path(1)
@@ -503,11 +503,11 @@ assert.run_test('a sealed segment rewritten at start-up: the new comments show, 
   local swapped = before:gsub('"body":"one"', '"body":"ONE"')
   local h
   local ok, shown = start_with(function()
-    h = test_helper.rewrite_before(require('quickfix-review.file'), 'read', seg1, seg1, swapped, 3)
+    h = test_helper.rewrite_before(require('review.file'), 'read', seg1, seg1, swapped, 3)
     return h.restore
   end, function(s)
     -- What the load put in memory, before any later sync could load again
-    local loaded = bodies(require('quickfix-review.store.journal').comments())
+    local loaded = bodies(require('review.store.journal').comments())
     return { loaded = loaded, shown = bodies(s.all()) }
   end)
   if not ok then error(shown, 0) end
@@ -527,7 +527,7 @@ local LONG = string.rep('x', 300)
 -- bytes with "one" rewritten as "ONE"
 local function one_far_back(opts)
   reset(opts)
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
   assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = LONG }), 'added a long one')
   local seg1 = test_helper.segment_path(1)
@@ -541,11 +541,11 @@ end
 assert.run_test('Reproduction: a rewrite more than 256 bytes back before the move-on: the new comments show', function()
   -- Measured, so segment 1 seals on the long comment, not before it
   reset()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'measured')
   local limit = #read_bytes(test_helper.segment_path(1)) + 50
   reset({ segment_max_bytes = limit })
-  store = require('quickfix-review.store')
+  store = require('review.store')
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
   assert.length(segs(), 1, 'not sealed yet')
   assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = LONG }), 'added a long one, sealing 1')
@@ -557,10 +557,10 @@ assert.run_test('Reproduction: a rewrite more than 256 bytes back before the mov
   local swapped = before:gsub('"body":"one"', '"body":"ONE"')
   local h
   local ok, shown = start_with(function()
-    h = test_helper.rewrite_before(require('quickfix-review.file'), 'read', seg1, seg1, swapped, 3)
+    h = test_helper.rewrite_before(require('review.file'), 'read', seg1, seg1, swapped, 3)
     return h.restore
   end, function(s)
-    local loaded = bodies(require('quickfix-review.store.journal').comments())
+    local loaded = bodies(require('review.store.journal').comments())
     return { loaded = loaded, shown = bodies(s.all()) }
   end)
   if not ok then error(shown, 0) end
@@ -574,7 +574,7 @@ end)
 assert.run_test('sealing after a rewrite more than 256 bytes back warns of nothing, and the next sync shows the new comments', function()
   local store, seg1, swapped = one_far_back()
   rewrite_in_place(seg1, swapped)
-  require('quickfix-review.config').options.segment_max_bytes = 1
+  require('review.config').options.segment_max_bytes = 1
   local calls = capture_notify(function()
     assert.truthy(store.add({ filename = abs, lnum = 3, kind = 'note', body = 'three' }), 'added three')
   end)
@@ -582,18 +582,18 @@ assert.run_test('sealing after a rewrite more than 256 bytes back warns of nothi
   -- loads the review again, so there is nothing to warn about
   assert.length(mentioning(calls, 'could not seal'), 0, 'no WARN: ' .. vim.inspect(calls))
   assert.truthy(vim.uv.fs_stat((seg1:gsub('000001', '000002'))), 'segment 1 sealed')
-  require('quickfix-review.config').options.segment_max_bytes = 4 * 1024 * 1024
+  require('review.config').options.segment_max_bytes = 4 * 1024 * 1024
   local list
   capture_notify(function()
-    require('quickfix-review.store.sync').sync_data()
+    require('review.store.sync').sync_data()
     list = store.all()
   end)
   assert.equals(bodies(list), 'ONE,' .. LONG .. ',three', 'the next sync shows the rewritten comments')
 end)
 
 assert.run_test('a stale try is dropped: a replay holds each comment once', function()
-  local journal = require('quickfix-review.store.journal')
-  local reader = require('quickfix-review.store.reader')
+  local journal = require('review.store.journal')
+  local reader = require('review.store.reader')
   local dir = fixture_journal()
   local original = reader.read
   local reads = 0
@@ -617,7 +617,7 @@ end)
 
 assert.run_test('leftover checkpoint files: a review over two segments loads the same comments as without them', function()
   reset()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
   local _, store2 = restart({ segment_max_bytes = 1 })
   assert.truthy(store2.add({ filename = abs, lnum = 2, kind = 'note', body = 'two' }), 'added two')
@@ -635,7 +635,7 @@ end)
 
 assert.run_test('leftover checkpoint files are never touched: adds past 500 events, a seal and a quit', function()
   reset()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
   assert.falsy(uv.fs_stat(checkpoints), 'a fresh review has no checkpoints dir')
   test_helper.plant_checkpoints(checkpoints, events)
@@ -652,7 +652,7 @@ assert.run_test('leftover checkpoint files are never touched: adds past 500 even
   for i = 1, 510 do
     assert.truthy(store.add({ filename = abs, lnum = 1 + i % 5, kind = 'note', body = 'n' .. i }), 'added ' .. i)
   end
-  require('quickfix-review.config').options.segment_max_bytes = 1
+  require('review.config').options.segment_max_bytes = 1
   assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = 'sealing' }), 'added, sealing')
   assert.length(segs(), 2, 'sealed')
   vim.api.nvim_exec_autocmds('VimLeavePre', {})
@@ -663,7 +663,7 @@ end)
 
 assert.run_test('leftover checkpoint from a capped version: the oldest of 1500 deletions is restored from the journal', function()
   reset()
-  local store = require('quickfix-review.store')
+  local store = require('review.store')
   for i = 1, 1500 do
     assert.truthy(store.add({ filename = abs, lnum = 1 + i % 5, kind = 'note', body = 'd' .. i }), 'added ' .. i)
   end
@@ -692,7 +692,7 @@ end)
 -- An fs that sends every path under `from` to `to` (on disk), and every
 -- other path to the disk unchanged
 local function remapping_fs(from, to)
-  local disk = require('quickfix-review.file').disk
+  local disk = require('review.file').disk
   local function map(p)
     if type(p) == 'string' and (p == from or p:sub(1, #from + 1) == from .. '/') then
       return to .. p:sub(#from + 1)
@@ -716,11 +716,11 @@ end
 
 assert.run_test('adds, seals and restarts through a path-remapping fs land only in the mapped dir', function()
   local gen = dofile(test_helper.root .. '/test/gen_journal.lua')
-  local journal = require('quickfix-review.store.journal')
-  local location = require('quickfix-review.store.location')
-  local segment = require('quickfix-review.store.segment')
-  local log = require('quickfix-review.log')
-  local config = require('quickfix-review.config')
+  local journal = require('review.store.journal')
+  local location = require('review.store.location')
+  local segment = require('review.store.segment')
+  local log = require('review.log')
+  local config = require('review.config')
   local saved_max = config.options.segment_max_bytes
 
   -- The steps of seed `seed`: { kind = 'add', n, max } or { kind = 'restart' }
@@ -802,7 +802,7 @@ assert.run_test('adds, seals and restarts through a path-remapping fs land only 
 
   local ok, err = pcall(gen.check, 'remapped fs', function(seed)
     local base = vim.fn.tempname()
-    local plain, mapped, named = base .. '/plain/.quickfix-review', base .. '/mapped', base .. '/named/.quickfix-review'
+    local plain, mapped, named = base .. '/plain/.review', base .. '/mapped', base .. '/named/.review'
     vim.fn.mkdir(base .. '/plain', 'p')
     vim.fn.mkdir(mapped, 'p')
     local want = run(seed, location.repo_location(plain), nil)

@@ -19,9 +19,9 @@ parent: quickfix-review-nvim-jto9
 | Situation | What you'll see |
 |---|---|
 | The snapshot is saved | Comments are added, re-anchored on save, or re-anchored by `:ReviewReanchor` as today. |
-| It fails when adding | One `quickfix-review: snapshot not saved, the comment is anchored by its lines only: <err>` warning. The comment is added. |
-| It fails on save | One `quickfix-review: snapshot not saved, comment anchors not updated: <err>` warning. No comment is re-anchored to the saved file. |
-| It fails during `:ReviewReanchor` | One `quickfix-review: snapshot not saved, comments not re-anchored: <err>` warning, then `quickfix-review: no outdated comment on this line`, as today. The comment stays outdated. |
+| It fails when adding | One `review: snapshot not saved, the comment is anchored by its lines only: <err>` warning. The comment is added. |
+| It fails on save | One `review: snapshot not saved, comment anchors not updated: <err>` warning. No comment is re-anchored to the saved file. |
+| It fails during `:ReviewReanchor` | One `review: snapshot not saved, comments not re-anchored: <err>` warning, then `review: no outdated comment on this line`, as today. The comment stays outdated. |
 
 **Breaks or can't be undone:** nothing.
 
@@ -90,23 +90,23 @@ grep -rn "snapshots\.put(" lua/
 
 ### Code
 
-**E1.** `lua/quickfix-review/context.lua` `anchor` has two paths:
+**E1.** `lua/review/context.lua` `anchor` has two paths:
 1. with `pre`, it copies `pre.lines` and `pre.sha` and reads nothing;
 2. without `pre`, it resolves a nil or 0 buffer to the current one, reads its lines (`{}` for an invalid buffer), calls `snapshots.put`, and on failure warns the add message and leaves `sha` nil.
 
-**E2.** `lua/quickfix-review/buffer_sync.lua` `write_back`, inside `store.with_location`:
+**E2.** `lua/review/buffer_sync.lua` `write_back`, inside `store.with_location`:
 1. relocates the tracked marks of the file's comments that have a snapshot;
 2. for each comment it visits, notes whether it is outdated;
 3. at the first current comment that moved, reads the buffer and calls `snapshots.put`;
 4. on failure warns the save message and breaks, with no anchor collected yet and later comments unvisited;
 5. otherwise anchors each such comment with `pre` and stores the changes, so `store.update` runs only when a change was collected.
 
-**E3.** `lua/quickfix-review/navigate.lua` `reanchor` always uses the current buffer and, inside `store.with_location`:
+**E3.** `lua/review/navigate.lua` `reanchor` always uses the current buffer and, inside `store.with_location`:
 1. at the first outdated comment covering the cursor line, reads the buffer and calls `snapshots.put`;
 2. otherwise anchors each such comment with `context.anchor(..., pre)`; on failure warns the re-anchor message and sets `pre = false`, skipping every later anchor;
-3. with no changes, notifies at INFO `quickfix-review: no outdated comment on this line` when a comment covers the line (always so after a failed snapshot), else `quickfix-review: no comment on this line`.
+3. with no changes, notifies at INFO `review: no outdated comment on this line` when a comment covers the line (always so after a failed snapshot), else `review: no comment on this line`.
 
-**E4.** `lua/quickfix-review/edit.lua` adds a comment inside `store.with_location`, calling `context.anchor(start_line, end_line, bufnr)` without `pre`.
+**E4.** `lua/review/edit.lua` adds a comment inside `store.with_location`, calling `context.anchor(start_line, end_line, bufnr)` without `pre`.
 
 **E5.** `test/test_comments.lua` "a snapshot that cannot be saved warns and still adds the comment" stubs `snapshots.put` to fail and uses the file-local `capture_notify` and `count_level`.
 

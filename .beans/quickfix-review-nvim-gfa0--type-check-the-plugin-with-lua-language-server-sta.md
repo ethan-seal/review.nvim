@@ -76,7 +76,7 @@ LuaLS classes for the comment `normalize` returns, its anchor (the saved range) 
 
 ### Manual
 
-- [ ] (commit 2) Negative check: in `lua/quickfix-review/store/record.lua`, add `local x = M.normalize({}).id` → `scripts/typecheck.sh` exits 1 with `need-check-nil` at that line; add `local p = track.pos(c); p.state = 'moved'` → exit 1 with a type mismatch; with both in, `scripts/test.sh test/test_config.lua` runs the tests, prints both warnings after them and exits 0. Revert both.
+- [ ] (commit 2) Negative check: in `lua/review/store/record.lua`, add `local x = M.normalize({}).id` → `scripts/typecheck.sh` exits 1 with `need-check-nil` at that line; add `local p = track.pos(c); p.state = 'moved'` → exit 1 with a type mismatch; with both in, `scripts/test.sh test/test_config.lua` runs the tests, prints both warnings after them and exits 0. Revert both.
 - [ ] (commit 1) Run `scripts/typecheck.sh` with a `PATH` holding only `nvim`'s directory, bash invoked by absolute path → the missing-tool message, exit 1.
 - [ ] (commit 2) (you) In Neovim with `lua_ls`, hover a `record.normalize(...)` result in `store.lua` → shows the comment class or nil, each line field's doc naming saved range or current range.
 
@@ -107,26 +107,26 @@ git show --format= <commit> -- lua | grep -E '^[+-]' | grep -vE '^(\+\+\+|---|[+
 
 ### Code
 
-**E1.** `lua/quickfix-review/store/record.lua` `normalize`:
+**E1.** `lua/review/store/record.lua` `normalize`:
 1. nil without a non-empty `filename` or a whole `lnum` ≥ 1;
 2. else `id`, `filename`, `kind`, `body`, `lnum`, `end_lnum`, `created_at`, and the possibly-nil `response`, `replies` (turns `{ eid, ts, author, kind, text }`, `text` optional on an approve), `context`, `anchor`, `extra`.
 
-**E2.** `lua/quickfix-review/store/record.lua` `parse_anchor` returns `{ sha, lnum, end_lnum, lines, before, after }`, all but the line numbers possibly nil; nil without a valid `lnum`.
+**E2.** `lua/review/store/record.lua` `parse_anchor` returns `{ sha, lnum, end_lnum, lines, before, after }`, all but the line numbers possibly nil; nil without a valid `lnum`.
 
-**E3.** `lua/quickfix-review/track.lua`:
+**E3.** `lua/review/track.lua`:
 1. `make_pos` builds a pos `{ sha, lnum, end_lnum, state }`, `state` `current`, `shifted` or `outdated`, `sha` possibly nil;
 2. `relocate` and `pos` always return one; `positions` returns `{ [id] = pos }`;
 3. an `outdated` pos's lines are a guess, possibly clamped to the file.
 
-**E4.** `lua/quickfix-review/edit.lua` on add, and `lua/quickfix-review/store.lua` on re-anchor (a save, `:ReviewReanchor`), write `lnum`/`end_lnum` and the anchor from the same lines.
+**E4.** `lua/review/edit.lua` on add, and `lua/review/store.lua` on re-anchor (a save, `:ReviewReanchor`), write `lnum`/`end_lnum` and the anchor from the same lines.
 
-**E5.** `lua/quickfix-review/store/record.lua`: `pos` is nil without an id, filename or anchor; `range` returns two numbers (pos, else anchor, else own lines); `headline(c, lnum?, end_lnum?)` a string.
+**E5.** `lua/review/store/record.lua`: `pos` is nil without an id, filename or anchor; `range` returns two numbers (pos, else anchor, else own lines); `headline(c, lnum?, end_lnum?)` a string.
 
-**E6.** `lua/quickfix-review/store/view.lua` `view_of` fills a missing `anchor` from the record's lines.
+**E6.** `lua/review/store/view.lua` `view_of` fills a missing `anchor` from the record's lines.
 
-**E7.** `lua/quickfix-review/init.lua` `comments` adds a `pos` field to each copy.
+**E7.** `lua/review/init.lua` `comments` adds a `pos` field to each copy.
 
-**E8.** `lua/quickfix-review/cli.lua` replaces `vim.notify`; `track.lua` and `store/maintenance.lua` keep 0.10 fallbacks.
+**E8.** `lua/review/cli.lua` replaces `vim.notify`; `track.lua` and `store/maintenance.lua` keep 0.10 fallbacks.
 
 ### Lists
 

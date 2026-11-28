@@ -13,14 +13,14 @@ test_helper.setup_test_environment()
 local test_file = test_helper.create_test_file('line 1\nline 2\nline 3\n')
 local abs = vim.fn.fnamemodify(test_file, ':p')
 
-local config = require('quickfix-review.config')
-local file = require('quickfix-review.file')
-local journal = require('quickfix-review.store.journal')
-local lock = require('quickfix-review.store.lock')
-local log = require('quickfix-review.log')
-local segment = require('quickfix-review.store.segment')
-local store = require('quickfix-review.store')
-local sync = require('quickfix-review.store.sync')
+local config = require('review.config')
+local file = require('review.file')
+local journal = require('review.store.journal')
+local lock = require('review.store.lock')
+local log = require('review.log')
+local segment = require('review.store.segment')
+local store = require('review.store')
+local sync = require('review.store.sync')
 
 local LOC = sim_fs.LOC
 local EVENTS = LOC.events

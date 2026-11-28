@@ -1,11 +1,11 @@
--- Test initialization for quickfix-review
+-- Test initialization for review
 -- This file sets up the testing environment
 
 -- Refuse non-hermetic runs: scripts/test.sh redirects XDG_DATA_HOME and the
 -- working directory to throwaway dirs, so tests never touch real user data or
 -- leave files in the repo. A test file run directly with nvim would not.
 local function refuse(why)
-  error('quickfix-review tests must run hermetically (' .. why
+  error('review tests must run hermetically (' .. why
     .. '): use scripts/test.sh [test/test_x.lua ...]', 0)
 end
 if vim.env.QFR_TEST_HERMETIC ~= '1' then refuse('QFR_TEST_HERMETIC is not set') end
@@ -25,21 +25,21 @@ vim.cmd.cd(vim.env.QFR_TEST_WORKDIR)
 -- Clear every cached module of the plugin (store/* included), so each test
 -- file starts from fresh module state
 for name in pairs(package.loaded) do
-  if name:match('^quickfix%-review') then package.loaded[name] = nil end
+  if name:match('^review') then package.loaded[name] = nil end
 end
 
 -- The 5s startup temp-file sweep must never fire mid-suite (tests plant
 -- temp files); store.sweep_tmp is called directly instead
-vim.g._quickfix_review_no_startup_sweep = true
+vim.g._review_no_startup_sweep = true
 
 -- Source plugin/ as Neovim's startup would have, had this checkout been on
 -- the runtimepath then (--clean, and the rtp is only prepended above), so the
 -- user commands (:ReviewReanchor, :ReviewHistory...) exist in every test file
 -- run alone. The plugin's own guard makes it a no-op once sourced.
-vim.cmd.runtime('plugin/quickfix-review.lua')
+vim.cmd.runtime('plugin/review.lua')
 
 -- Load the plugin
-local quickfix_review = require('quickfix-review')
+local review = require('review')
 
 -- Mock input function for testing
 local original_input = vim.fn.input
@@ -57,7 +57,7 @@ M.real_input = original_input
 M.root = vim.env.QFR_TEST_ROOT
 
 -- Never touch the real review in stdpath('data')
-M.storage_file = vim.fn.tempname() .. '-quickfix-review.json'
+M.storage_file = vim.fn.tempname() .. '-review.json'
 
 -- The journal (events) and the lock of a review kept in the explicit
 -- storage file `file` (see store/location.lua), and where an older version
@@ -145,7 +145,7 @@ end
 -- The live comments on disk: the journal `events` (default: the test
 -- storage file's) replayed, as logged records
 function M.saved(events)
-  local reduce = require('quickfix-review.reduce')
+  local reduce = require('review.reduce')
   local state = reduce.new()
   for _, r in ipairs(M.log_records(events or M.events_path())) do reduce.apply(state, r) end
   return state.comments
@@ -181,7 +181,7 @@ function M.plant_checkpoints(dir, events)
       table.insert(refs, sha:lower())
     end
   end
-  local reduce = require('quickfix-review.reduce')
+  local reduce = require('review.reduce')
   local state = reduce.new()
   for _, r in ipairs(M.log_records(events)) do reduce.apply(state, r) end
   local header = vim.json.decode(data:sub(1, nl - 1))
@@ -212,7 +212,7 @@ end
 
 function M.setup_test_environment()
   -- Setup the plugin with test configuration
-  quickfix_review.setup({
+  review.setup({
     storage_file = M.storage_file,
     comment_types = {
       issue = { sign = '!', highlight = 'DiagnosticError', description = 'Problems' },
@@ -242,7 +242,7 @@ function M.setup_test_environment()
     }
   })
 
-  return quickfix_review
+  return review
 end
 
 -- A stand-in for Telescope for the review picker. Its picker lists the
@@ -383,8 +383,8 @@ end
 function M.picker_rows()
   local rows
   M.with_telescope(function(state)
-    require('quickfix-review').pick()
-    local store = require('quickfix-review.store')
+    require('review').pick()
+    local store = require('review.store')
     rows = vim.tbl_map(function(e)
       local _, end_lnum = store.range(e.value)
       return { text = e.display, lnum = e.lnum, end_lnum = end_lnum, filename = e.filename, id = e.value.id }
@@ -398,12 +398,12 @@ function M.cleanup_test_environment()
   vim.fn.input = original_input
 
   -- Clear the review
-  quickfix_review.clear_review()
+  review.clear_review()
   M.remove_storage()
 
   -- Remove extmarks (signs and tracking marks) from all buffers
-  local utils = require('quickfix-review.utils')
-  local track = require('quickfix-review.track')
+  local utils = require('review.utils')
+  local track = require('review.track')
   track._reset()
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_valid(bufnr) then
@@ -478,11 +478,11 @@ function M.rewrite_before(mod, name, on, file, bytes, nth)
 end
 
 function M.print_comments()
-  local list = quickfix_review.comments()
+  local list = review.comments()
   print('Review (' .. #list .. ' comments):')
   for i, item in ipairs(list) do
     print(string.format('  %d. %s:%d-%d - %s',
-      i, vim.fn.fnamemodify(item.filename, ':.'), item.lnum, item.end_lnum or item.lnum, require('quickfix-review.store').headline(item)))
+      i, vim.fn.fnamemodify(item.filename, ':.'), item.lnum, item.end_lnum or item.lnum, require('review.store').headline(item)))
   end
 end
 
