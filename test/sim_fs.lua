@@ -55,10 +55,19 @@ function M.new(rng)
     now_ns = 0, next_ino = 1, next_fd = 3, actor = nil, flock_failed = {}, contended = 0,
     alive = {}, pending = {}, calls = {}, actors = {}, activity = 0 }
 
+  -- The one reader of the wall clock: the monotonic clock (S.now_ns) plus
+  -- the 1700000000 s epoch, as seconds and nanoseconds. Every wall-clock
+  -- read (the stamps, time, gettimeofday) goes through it.
+  local EPOCH = 1700000000
+  local function wall_ns() return S.now_ns end
+  local function split(w) return EPOCH + math.floor(w / 1e9), w % 1e9 end
+  function S.wall() return split(wall_ns()) end
+
   -- A time stamp from the clock, advanced 1 µs: one per fs call that stamps
   local function tick()
     S.now_ns = S.now_ns + 1000
-    return { sec = 1700000000 + math.floor(S.now_ns / 1e9), nsec = S.now_ns % 1e9 }
+    local sec, nsec = split(wall_ns())
+    return { sec = sec, nsec = nsec }
   end
   local function stat_of(f)
     return { dev = 1, ino = f.ino, size = #f.data, mtime = f.mtime, ctime = f.ctime, type = 'file',
@@ -446,10 +455,10 @@ function M.new(rng)
       fs = fs,
       hrtime = function() return S.now_ns end,
       gettimeofday = function()
-        local us = math.floor(S.now_ns / 1000)
-        return 1700000000 + math.floor(us / 1e6), us % 1e6
+        local sec, nsec = S.wall()
+        return sec, math.floor(nsec / 1000)
       end,
-      time = function() return 1700000000 + math.floor(S.now_ns / 1e9) end,
+      time = function() return (S.wall()) end,
       wait = function(ms)
         local a = assert(S.actors[S.actor], 'wait outside an actor')
         a.wake = S.now_ns + ms * 1e6

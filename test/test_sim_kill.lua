@@ -362,6 +362,9 @@ local function run(seed)
     if p == st.services.pid() then return { kind = 'own pid', pid = p } end
     return { kind = S.alive[p] and 'live pid' or 'dead pid', pid = p }
   end
+  -- A no-pid lock's age in the wall clock now: the one reader's seconds
+  -- less the directory's mtime
+  local function lock_age(before) return (S.wall()) - before.mtime end
   -- A lock attempt made alone after the kill, against today's behaviour
   -- (store/lock.lua stale, docs/journal.md): it succeeds within its
   -- deadline, but times out on a lock naming a live store other than the
@@ -377,14 +380,14 @@ local function run(seed)
       if not timed_out then why = 'expected ' .. TIMED_OUT end
       ctx.blocker = ctx.by_pid[before.pid]
     elseif before.kind == 'no pid' then
-      local function age(t) return 1700000000 + math.floor(t / 1e9) - before.mtime end
-      if age(t1) <= STALE_SECONDS then
+      local age0, age1 = before.age, lock_age(before)
+      if age1 <= STALE_SECONDS then
         if not timed_out then
           why = 'expected ' .. TIMED_OUT .. ', the directory at most ' .. STALE_SECONDS .. ' s old throughout'
         elseif t1 - t0 <= WAIT_NS then
           why = 'timed out before its deadline'
         end
-      elseif age(t0) > STALE_SECONDS and not ok then
+      elseif age0 > STALE_SECONDS and not ok then
         why = 'expected success, the directory older than ' .. STALE_SECONDS .. ' s'
       elseif not ok and not timed_out then
         why = 'expected success or ' .. TIMED_OUT
@@ -425,6 +428,7 @@ local function run(seed)
       while others_inside(me) do S.spin() end
       S.only = me
       before, t0 = lock_state(st), S.now_ns
+      if before.kind == 'no pid' then before.age = lock_age(before) end
     end
     ctx.inside[me] = true
     local r = vim.F.pack_len(pcall(orig.with_lock, loc, function()
