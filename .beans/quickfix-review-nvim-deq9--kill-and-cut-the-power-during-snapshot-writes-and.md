@@ -5,7 +5,7 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-11-23T23:10:27Z
-updated_at: 2026-11-28T04:29:25Z
+updated_at: 2026-11-28T15:09:34Z
 parent: quickfix-review-nvim-r0oe
 blocked_by:
     - quickfix-review-nvim-a5sn
@@ -14,6 +14,7 @@ blocked_by:
     - quickfix-review-nvim-d6a6
     - quickfix-review-nvim-gbg3
     - quickfix-review-nvim-sctl
+    - quickfix-review-nvim-b14i
 ---
 
 ## Review
@@ -30,7 +31,7 @@ blocked_by:
 
 **Breaks or can't be undone:** nothing.
 
-**Not in this bean:** the snapshots an adopt killed after its rename never copied, not planned; the temp-file sweep under crashes, not planned; the kill (quickfix-review-nvim-jd7b) and the power cut (quickfix-review-nvim-djkn) themselves; a snapshot copied in place by adopt outside Git, quickfix-review-nvim-gbg3; an unflushed snapshot taken as saved, quickfix-review-nvim-d6a6.
+**Not in this bean:** the snapshots an adopt killed after its rename never copied, not planned; the temp-file sweep under crashes, not planned; the kill (quickfix-review-nvim-jd7b) and the power cut (quickfix-review-nvim-djkn) themselves; an unflushed snapshot taken as saved, quickfix-review-nvim-d6a6.
 
 **My choices, unconfirmed:** the adopt properties are `killed adopt` and `power loss adopt`, in `test/test_sim_adopt.lua`; the snapshot checks join `killed store` and `power loss`; a second adopt after the crash finishes the job or is refused for the adopted review.
 
@@ -40,23 +41,23 @@ blocked_by:
 
 ### Commit 1: Snapshots in the killed-store and power-loss runs
 
-In the `test/test_sim_kill.lua` and `test/test_sim_power.lua` runs, each add first puts seeded lines, which may repeat across stores, and names their sha in its anchor, as `context.anchor` does. After the kill or cut, two checks in `test/sim_check.lua`, shared by both, read the simulator's bytes:
+In the `test/test_sim_kill.lua` and `test/test_sim_power.lua` runs, each add, at a valid line so its anchor is kept, first puts seeded lines, which may repeat across stores, and names their sha in its anchor, as `context.anchor` does. After the kill or cut, two checks in `test/sim_check.lua`, shared by both, read the simulator's bytes:
 
 - every file in a snapshots folder named by 64 hex digits hashes to its name;
-- every acknowledged add whose anchor has a sha finds that snapshot, holding its lines.
+- every acknowledged add whose anchor has a sha finds that snapshot, holding its lines as `snapshots.get` returns them (canonical form, not a plain join).
 
 The comment by `S.kill` listing the byte writes a store makes gains snapshot temps.
 
 ### Commit 2: Adopt under kills and power cuts
 
-`killed adopt` and `power loss adopt`, in `test/test_sim_adopt.lua`. Per seed: an old flat review in the simulator, with snapshots and sometimes absolute filenames under its root, so the rebase is appended; a per-project target, flat or in the repo, sometimes holding an empty journal; an adopting store killed or cut at a seeded call; then a second store adopts. In-repo runs stub `location.committable` (quickfix-review-nvim-tsfm) to commit every file. Afterwards:
+`killed adopt` and `power loss adopt`, in `test/test_sim_adopt.lua`. Per seed: an old flat review with snapshots, in its root's per-project dir, sometimes with absolute filenames under that root (so the rebase is appended); a per-project target, flat or in the repo, sometimes holding an empty journal; an adopt killed or cut at a seeded call; then a second adopt. In-repo runs stub `location.committable` (quickfix-review-nvim-tsfm) to commit every file. Afterwards:
 
-- the target holds its old journal, none, or the old review's segments byte for byte, the last plus the rebase when one is appended; after the second adopt, the latter;
+- the target holds its old journal, none, or the old segments byte for byte, the last followed by one `rebase` event naming the root when appended; after the second adopt, the latter;
 - the old review's files are unchanged, its lock files aside [E1][E5];
 - every snapshot in the target hashes to its name (the shared check);
-- after a cut, an adopt reported done kept its journal and every snapshot it copied without a warning.
+- after a cut, an adopt reported done without a warning kept its journal and snapshots.
 
-A dead adopt's `events.adopt-<pid>` and `events.replaced-<pid>` are ignored. Coverage: mid segment copy, the staging rename, the empty journal moved aside, between the rename and the removal of the set-aside journal, the in-repo marker move, mid snapshot copy. The `S.kill` comment gains adopt's byte writes.
+The `S.kill` comment gains adopt's byte writes.
 
 ## Verify
 
@@ -73,7 +74,7 @@ scripts/test.sh
 → exit 0
 
 - [ ] (commit 1) Over the default seeds, kills and cuts land mid snapshot-temp write and between its rename and fsync; every check holds; one seed run twice → the same trace.
-- [ ] (commit 2) Over the default seeds, kills and cuts reach every listed coverage point; every check holds; one seed run twice → the same trace.
+- [ ] (commit 2) Over the default seeds, kills and cuts land mid segment copy, at the staging rename, at the empty journal's move aside, between the rename and the set-aside journal's removal, at the in-repo marker move, and mid snapshot copy; every check holds; one seed run twice → the same trace.
 - [ ] (commit 2) A forced failure → the message in the table, with the steps listing the kill or cut.
 
 ### Manual
@@ -95,7 +96,7 @@ scripts/test.sh
 
 ### Code
 
-**E1.** `lua/quickfix-review/store/adopt.lua` header: the old dir is only read, except for the lock files its own writers take; `M.adopt` takes the old review's lock with `lock.with_lock` inside the target's.
+**E1.** `lua/quickfix-review/store/adopt.lua` header: the old dir is only read, except for the lock files its own writers take.
 
 **E2.** `lua/quickfix-review/store/adopt.lua` `M.adopt`, under both locks, in order:
 1. copies each segment into a staging folder with `copy_file`, which fsyncs each copy;
@@ -109,7 +110,7 @@ scripts/test.sh
 
 **E3.** `lua/quickfix-review/storage.lua` `atomic_write` writes and fsyncs a temp, renames it over the target, then fsyncs the target's folder.
 
-**E4.** `lua/quickfix-review/context.lua` `anchor` calls `snapshots.put` and returns its sha in the anchor; `lua/quickfix-review/edit.lua` builds the add's record with it before `store.add`.
+**E4.** `lua/quickfix-review/context.lua` `anchor`, when no `pre` is given, calls `snapshots.put` and returns its sha in the anchor; `lua/quickfix-review/edit.lua` builds the add's record with it before `store.add`.
 
 **E5.** `test/sim_fs.lua` `S.kill`: the scheduler never resumes a killed actor, so none of its code runs again, no release or removal included.
 

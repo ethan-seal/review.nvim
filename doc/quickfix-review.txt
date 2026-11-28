@@ -256,11 +256,9 @@ file with CR-only line endings read with 'fileformat' "mac" (from
 loaded, so its comments can show as outdated until it is opened. With
 |quickfix-review-storage_file| the directory is `<storage_file>.snapshots`.
 
-A snapshot named by no event in the review's journal (so also by no
-comment or trash entry) is deleted once it has gone untouched for 24 hours.
-This runs in the background 5 seconds after startup (for the review of the
-current directory). A segment that can't be read, or was written by a
-newer version, stops it.
+Snapshots are never deleted. One named by no comment (left by a crash
+between saving the snapshot and logging the comment) stays, at the cost of
+one file's size.
 
                                                   *quickfix-review-outdated*
                                                      *QuickfixReviewOutdated*
@@ -282,10 +280,22 @@ changes nothing. Diff buffers (fugitive, diffview, codediff) hold an old
 revision and never move a comment.
 
 A comment is outdated when one of its lines was changed or deleted, a line
-was inserted inside its range, or its file or snapshot is missing. It stays
-where its code was (a deleted range collapses to the line before it). Lines
+was inserted inside its range, or its file is missing. It stays where its
+code was (a deleted range collapses to the line before it). Lines
 added or removed next to a range, CRLF line endings and a missing final
-newline don't make it outdated. An outdated comment is shown with:
+newline don't make it outdated.
+
+When a comment's snapshot is missing, or corrupt (see
+|quickfix-review-snapshots|), there is nothing to diff, so its lines are
+searched for instead: its saved lines (the first 50) within 200 lines of
+where they were. Where several places match, the one whose 2 lines above
+and below still match best wins, then the nearest. One place found: current
+or shifted. None, or a tie: outdated, at its old lines. The search misses a
+block moved further than 200 lines, can pick an identical block nearer than
+the original, and misses an edit past the 50th line of a longer comment;
+saving the file then re-anchors the comment where the search placed it.
+
+An outdated comment is shown with:
 - the `QuickfixReviewOutdated` sign highlight, linked to `DiagnosticWarn`
   unless you define it
 - `[outdated] ` in front of its picker row
