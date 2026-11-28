@@ -8,10 +8,9 @@ local location = require('review.store.location')
 local log = require('review.log')
 local record = require('review.store.record')
 local segment = require('review.store.segment')
+local state = require('review.store.state')
 local store = require('review.store')
 local sync = require('review.store.sync')
-
-local uv = vim.uv or vim.loop
 
 -- The unreadable lines of each file (by path) already warned about, so
 -- :ReviewHistory warns about each once rather than on every call
@@ -22,9 +21,10 @@ local history_seen = {}
 -- until there are 50 events; for a comment, all of them.
 function M.history_rows(id)
   id = id ~= '' and id or nil
+  local fs = state.fs()
   local function read(path)
     history_seen[path] = history_seen[path] or {}
-    return log.read(path, 0, 0, history_seen[path])
+    return log.read(path, 0, 0, history_seen[path], fs)
   end
   local loc = location.resolve()
   -- This project's journal, for its rebases (see below): loaded if another
@@ -34,7 +34,7 @@ function M.history_rows(id)
     sync.sync()
     loc = location.resolve()
   end
-  local segs = segment.list(loc.events)
+  local segs = segment.list(loc.events, fs)
   if #segs == 0 then return nil, 'no segments in ' .. loc.events end
   local events = {}
   for i = #segs, 1, -1 do
@@ -57,7 +57,7 @@ end
 function M.history(id)
   local rows, err = M.history_rows(id)
   if not rows then
-    local exists = uv.fs_stat(store.events_dir())
+    local exists = state.fs().stat(store.events_dir())
     print(exists and tostring(err) or 'No review history yet')
     return
   end

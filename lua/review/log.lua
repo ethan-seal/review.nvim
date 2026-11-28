@@ -178,13 +178,14 @@ end
 
 -- Read the complete lines of the log at `path` from byte `from` (default 0,
 -- the start of a line; `lines` is how many lines precede it, for messages):
--- one snapshot read (file.read) of the rest of the file, then M.parse.
+-- one snapshot read (file.read, through `fs`, default file.disk) of the rest
+-- of the file, then M.parse.
 -- Returns: { events, offset, lines, header (from 0 only), ino (of the file
 -- read) }, or nil and an error when the file can't be read whole or stat'd,
 -- is shorter than `from`, or has no header
-function M.read(path, from, lines, seen)
+function M.read(path, from, lines, seen, fs)
   from = from or 0
-  local snap, err = file.read(path, from)
+  local snap, err = file.read(path, from, nil, fs)
   if not snap then return nil, err end
   local result, perr = M.parse(snap.data, from, lines, seen, path)
   if not result then return nil, perr end

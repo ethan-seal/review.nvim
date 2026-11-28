@@ -60,7 +60,7 @@ local function empty_journal(loc)
   local st = r.state
   if #st.comments > 0 or next(st.trash) ~= nil or #st.removed > 0 then return false end
   for _, n in ipairs(segment.list(loc.events)) do
-    local res = log.read(segment.path(loc.events, n), 0, 0, {})
+    local res = log.read(segment.path(loc.events, n), 0, 0, {}, state.fs())
     if not res then return false end
     for _, ev in ipairs(res.events) do
       if ev.op ~= 'header' and ev.op ~= 'import' then return false end

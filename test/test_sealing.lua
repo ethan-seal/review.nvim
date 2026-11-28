@@ -162,6 +162,68 @@ assert.run_test('history reads back across segments', function()
   assert.length(qf.history_rows(), 3, 'every event')
 end)
 
+-- An fs that records each call (its name and path) and forwards it to the disk
+local function recording_fs()
+  local disk = require('review.file').disk
+  local fs, calls = {}, {}
+  for name, f in pairs(disk) do
+    fs[name] = function(...)
+      table.insert(calls, { name = name, path = type((...)) == 'string' and (...) or nil })
+      return f(...)
+    end
+  end
+  return fs, calls
+end
+
+local function called(calls, name, path)
+  for _, c in ipairs(calls) do
+    if c.name == name and c.path == path then return true end
+  end
+  return false
+end
+
+assert.run_test('history reads the journal through the store\'s fs', function()
+  reset()
+  local store
+  qf, store = restart({ segment_max_bytes = 1 })
+  add_at(1)
+  add_at(2)
+  assert.truthy(#segs() >= 2, 'several segments')
+  local state = require('review.store.state')
+  local location = require('review.store.location')
+  local fs, calls = recording_fs()
+  local st = state.new({ review = location.resolve, fs = fs })
+  local dir = store.events_dir()
+  st:run(function()
+    assert.truthy(require('review.store.sync').sync(), 'synced')
+    for i = #calls, 1, -1 do calls[i] = nil end
+    local rows = qf.history_rows()
+    assert.length(rows, 2, 'both events')
+    assert.truthy(called(calls, 'list', dir), 'the folder is listed through the fs')
+    for _, s in ipairs(segs()) do
+      assert.truthy(called(calls, 'open', s.path), 'segment ' .. s.n .. ' is read through the fs')
+    end
+  end)
+end)
+
+assert.run_test('history without segments stats the events folder through the store\'s fs', function()
+  reset()
+  local state = require('review.store.state')
+  local location = require('review.store.location')
+  local fs, calls = recording_fs()
+  local st = state.new({ review = location.resolve, fs = fs })
+  local dir = require('review.store').events_dir()
+  local original = _G.print
+  _G.print = function() end
+  local ok, err = pcall(st.run, st, function()
+    for i = #calls, 1, -1 do calls[i] = nil end
+    qf.history()
+  end)
+  _G.print = original
+  assert.truthy(ok, tostring(err))
+  assert.truthy(called(calls, 'stat', dir), 'the events folder is stat\'d through the fs')
+end)
+
 -- Each writer's add bodies: "<who> <i> " then 100 letters drawn from the
 -- seed, so every run still fills segments of 3000 bytes
 local function writer_bodies(seed, who)
