@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-6ttv
 title: Wait on the simulated clock and skip idle time
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-22T20:51:54Z
-updated_at: 2026-11-22T22:14:34Z
+updated_at: 2026-11-28T22:55:56Z
 parent: quickfix-review-nvim-dl1m
 ---
 
