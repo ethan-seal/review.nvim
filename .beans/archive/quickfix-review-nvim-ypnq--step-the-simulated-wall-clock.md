@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-ypnq
 title: Step the simulated wall clock
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-22T21:45:59Z
-updated_at: 2026-11-28T03:26:05Z
+updated_at: 2026-11-28T23:46:39Z
 parent: quickfix-review-nvim-dl1m
 blocked_by:
     - quickfix-review-nvim-6ttv
