@@ -1,13 +1,13 @@
 ---
 # quickfix-review-nvim-sctl
 title: Keep the snapshot cache in the store
-status: todo
+status: completed
 type: task
 priority: normal
 tags:
     - refactor
 created_at: 2026-11-24T17:17:19Z
-updated_at: 2026-11-28T02:00:34Z
+updated_at: 2026-11-28T22:59:29Z
 parent: quickfix-review-nvim-r0oe
 ---
 
