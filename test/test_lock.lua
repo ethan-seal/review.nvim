@@ -664,6 +664,27 @@ local fallback_ok, fallback_err = pcall(function()
     assert.truthy(tostring(err):find('Timed out', 1, true), 'times out: ' .. tostring(err))
     assert.equals(left, 1, 'the dir is left')
   end)
+
+  run_test('a lock with no pid and a time far ahead of the clock is broken; one a little ahead is waited on', function()
+    local dir = vim.fn.tempname() .. '-lock'
+    vim.fn.mkdir(dir, 'p')
+    local ahead = os.time() + 3600
+    uv.fs_utime(dir, ahead, ahead)
+    local ran = false
+    assert.truthy(with_lock(dir, function() ran = true end), 'an hour ahead, no pid: broken')
+    assert.truthy(ran, 'ran')
+    assert.equals(vim.fn.isdirectory(dir), 0, 'released')
+
+    vim.fn.mkdir(dir, 'p')
+    local near = os.time() + 5
+    uv.fs_utime(dir, near, near)
+    local ok, err = with_lock(dir, function() error('must not run') end)
+    local left = vim.fn.isdirectory(dir)
+    vim.fn.delete(dir, 'rf')
+    assert.falsy(ok, 'not taken')
+    assert.equals(err, 'Timed out waiting for the lock ' .. dir, 'times out')
+    assert.equals(left, 1, 'the dir is left')
+  end)
 end)
 package.loaded.ffi, package.preload.ffi = saved_ffi, saved_preload
 package.loaded[MODULE] = lock

@@ -103,8 +103,11 @@ end
 -- A lock left by a process that is gone. A lock naming a live process is
 -- never stale, however old: its holder may be slow or paused, and breaking
 -- it would let two writers in. Age is only used for a lock with no pid,
--- whose holder crashed between its mkdir and writing the pid (a fresh one
--- is a holder about to write it). A lock naming this process is stale: a
+-- whose holder crashed between its mkdir and writing the pid (one taken
+-- under STALE_SECONDS before or after now is a holder about to write it: a
+-- clock set back leaves a crashed holder's lock taken in the future, so a
+-- time ahead counts as age too, but a small step back must not break a live
+-- holder's). A lock naming this process is stale: a
 -- nested call on a held lock never reaches take (held[]), so it is left by a
 -- crash or an earlier process with a reused pid.
 -- Returns: stale (boolean), and the pid it was judged by (nil when there
@@ -114,7 +117,7 @@ local function stale(store, lockdir, fs)
   local stat = fs.stat(lockdir)
   if not stat then return false end
   local pid = read_pid(lockdir, fs)
-  if not pid then return svc.time() - stat.mtime.sec > STALE_SECONDS, nil end
+  if not pid then return math.abs(svc.time() - stat.mtime.sec) > STALE_SECONDS, nil end
   if pid == svc.pid() then return true, pid end
   return not svc.pid_alive(pid), pid
 end
