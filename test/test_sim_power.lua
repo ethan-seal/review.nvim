@@ -1,9 +1,11 @@
 -- The power cut on the simulated fs (test/sim_fs.lua): what a power cut
--- leaves of the files, by example.
+-- leaves of the files, by example, then the review the plugin leaves,
+-- checked over seeded runs.
 local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
 local gen = dofile(test_helper.root .. '/test/gen_journal.lua')
 local sim_fs = dofile(test_helper.root .. '/test/sim_fs.lua')
+local check = dofile(test_helper.root .. '/test/sim_check.lua')
 
 print('\nRunning simulated power loss tests...')
 
@@ -287,6 +289,320 @@ assert.run_test('sim power: the same seed cuts the same way', function()
     return table.concat(S.trace, '\n')
   end
   for seed = 1, 5 do assert.equals(run(seed), run(seed), 'seed ' .. seed) end
+end)
+
+---------------------------------------------------------------------------
+-- The property: the review after a power loss
+
+local test_file = test_helper.create_test_file('line 1\nline 2\nline 3\n')
+local abs = vim.fn.fnamemodify(test_file, ':p')
+
+local config = require('review.config')
+local journal = require('review.store.journal')
+local lock = require('review.store.lock')
+local log = require('review.log')
+local store = require('review.store')
+local sync = require('review.store.sync')
+
+local LOC = sim_fs.LOC
+local EVENTS = LOC.events
+local PID_FILE = LOC.lock .. '/pid'
+local STEPS, MAX_BYTES = 10, 700
+-- The two stores' pids: one's pid file torn after "100" names two
+local PIDS = { one = 1001, two = 100 }
+local C_PID = 1003
+-- Where the power is cut: at the first moment an actor is parked at a call
+-- of that kind (see kinds_of), once the actors have parked at `after`
+-- calls; 'any': at any call
+local TARGETS = { 'append', 'append', 'append_done', 'linked', 'mkdir', 'mkdir', 'dirsync', 'locked', 'pid_write',
+  'pid_open', 'any', 'any' }
+-- What the default seeds must cover: cuts in each kind, the lock each
+-- attempt after the reboot meets, a cut that loses entries, one that loses
+-- bytes, one that takes the whole review, and a live store the lock names
+local COVERAGE = { 'append', 'append_done', 'linked', 'mkdir', 'dirsync', 'locked', 'pid_write', 'pid_open',
+  'free', 'no_pid', 'own_pid', 'live_pid', 'dead_pid', 'lost_entries', 'lost_bytes', 'review_gone',
+  'step_in_attempt', 'blocker_takes', 'blocker_exits' }
+
+-- The kinds of the pending fs call `call` of the actor `name`: append (a
+-- write to a segment), append_done (closing a segment inside log.append,
+-- after its fsync), linked (removing the temp of a segment already linked
+-- to its name: between the link and its directory's fsync), mkdir (making
+-- a directory but the lock's), dirsync (an fsync of a directory), locked
+-- (in the locked function: both locks held), pid_open (opening the lock's
+-- pid file: between the lock's mkdir and the pid write), pid_write
+local function kinds_of(S, ctx, name, call)
+  local k = {}
+  if not call then return k end
+  local h = call.fd and S.handles[call.fd]
+  local path = call.path or (h and h.path)
+  local tmp = LOC.tmp .. '/events.tmp.' .. PIDS[name]
+  local segment_path = path and path:match('^' .. vim.pesc(EVENTS) .. '/%d+%.jsonl$')
+  if call.op == 'write' then
+    if path == PID_FILE then k.pid_write = true end
+    if segment_path then k.append = true end
+  end
+  if call.op == 'open' and path == PID_FILE and call.flags == 'w' then k.pid_open = true end
+  if call.op == 'close' and segment_path and ctx.appending[name] then k.append_done = true end
+  if call.op == 'unlink' and path == tmp and S.paths[tmp] then
+    for p, ino in pairs(S.paths) do
+      if p ~= tmp and ino == S.paths[tmp] then k.linked = true end
+    end
+  end
+  if call.op == 'mkdir' and path ~= LOC.lock then k.mkdir = true end
+  if call.op == 'fsync' and h and h.dir then k.dirsync = true end
+  if ctx.in_fn[name] then k.locked = true end
+  return k
+end
+
+-- One run of `seed`: two stores take seeded adds and syncs on a review the
+-- first add creates (segments sealed at MAX_BYTES), and the power is cut at
+-- a seeded point (or once they are done). After the reboot store C, in some
+-- runs on the pid the lock names, and in some beside a live store D given
+-- it, adds until it has taken the lock; then the review is checked.
+-- Returns { trace, err, covered (the COVERAGE keys the run covered) }
+local function run(seed)
+  local plan = gen.rng(seed * 23 + 2)
+  local S = sim_fs.new(gen.rng(seed * 23 + 1))
+  local clock = gen.rng(seed * 23 + 12)
+  local res = { trace = S.trace, covered = {} }
+  local target = plan:pick(TARGETS)
+  local after = plan:int(0, 150)
+  local boot_ms = plan:pick({ 1, 1, 3000, 12000, 60000 })
+  local c_mode = plan:pick({ 'fresh', 'own', 'live', 'live' })
+  table.insert(S.trace, string.format('plan: cut at %s after %d calls; C on %s', target, after, c_mode))
+  S.mkdirs(sim_fs.ROOT)
+  local stores = {
+    one = S.new_store(gen.rng(seed * 23 + 3), PIDS.one),
+    two = S.new_store(gen.rng(seed * 23 + 4), PIDS.two),
+  }
+  -- by_pid: the store names by pid; inside: the actors in lock.with_lock;
+  -- in_fn: in its locked function; appending: the actors in log.append;
+  -- acked: the bodies of the adds that returned success; lock_done: an
+  -- attempt alone after the reboot succeeded
+  local ctx = { by_pid = {}, inside = {}, in_fn = {}, appending = {}, acked = {}, cut = false, lock_done = false }
+
+  local function add(name, body)
+    table.insert(S.trace, name .. ' add ' .. body)
+    if store.add({ filename = abs, lnum = 1, kind = 'note', body = body }) then
+      table.insert(ctx.acked, body)
+      table.insert(S.trace, name .. ' added ' .. body)
+    end
+  end
+  local function steps(name, my)
+    for i = 1, STEPS do
+      if my:int(1, 3) == 1 then
+        table.insert(S.trace, name .. ' sync')
+        store.all()
+      else
+        add(name, string.format('%s %d %s', name, i, my:hex(my:int(8, 40))))
+      end
+    end
+  end
+  -- Run fn as the store `name` (st), the only actor. Returns what fn returns.
+  local function alone(name, st, fn)
+    local out
+    S.run({ { name = name, store = st, co = coroutine.create(function() out = fn() end) } })
+    return out
+  end
+
+  -- Instruments: the lock attempts and the locked functions, the appends
+  local orig = { with_lock = lock.with_lock, append = log.append }
+  -- A lock attempt of C alone after the reboot is checked against today's
+  -- behaviour (check.check_attempt)
+  lock.with_lock = function(loc, fn, st, fs)
+    local me = S.actor
+    if not me or ctx.inside[me] then return orig.with_lock(loc, fn, st, fs) end
+    local checked = ctx.cut and me == 'C' and not ctx.lock_done
+    local before, t0, ages, stop
+    if checked then
+      S.only = me
+      before, t0 = check.lock_state(S, st), S.now_ns
+      if before.kind == 'no pid' then
+        ages, stop = check.watch_ages(S, before, res.covered)
+        -- In one attempt in two a step lands inside it
+        if clock:int(1, 2) == 1 then
+          local ms = clock:int(1, 4) == 1 and -3600000 or clock:pick({ -1, 1 }) * clock:int(1, 30000)
+          S.step_in(clock:int(1, 80), ms)
+        end
+      end
+    end
+    ctx.inside[me] = true
+    local r = vim.F.pack_len(pcall(orig.with_lock, loc, function()
+      ctx.in_fn[me] = true
+      local fr = vim.F.pack_len(pcall(fn))
+      ctx.in_fn[me] = nil
+      if not fr[1] then error(fr[2], 0) end
+      return unpack(fr, 2, fr.n)
+    end, st, fs))
+    ctx.inside[me] = nil
+    if checked then
+      if stop then stop() end
+      S.only = nil
+      if r[1] then res.covered[(before.kind:gsub(' ', '_'))] = true end
+      check.check_attempt(S, ctx, 'after the reboot', me, before, t0, r, ages)
+    end
+    if not r[1] then error(r[2], 0) end
+    return unpack(r, 2, r.n)
+  end
+  log.append = function(path, events, ...)
+    local me = S.actor
+    if me then ctx.appending[me] = true end
+    local r = vim.F.pack_len(orig.append(path, events, ...))
+    if me then ctx.appending[me] = nil end
+    return unpack(r, 1, r.n)
+  end
+
+  -- The cut: at the first moment an actor is parked at a call of the target
+  -- kind once the actors have parked at `after` calls, or once both are done
+  S.on_step = function()
+    if ctx.cut then return end
+    local calls, done, hit = 0, true, false
+    local kinds = {}
+    for _, name in ipairs({ 'one', 'two' }) do
+      local a = S.actors[name]
+      if a then
+        calls = calls + (S.calls[name] or 0)
+        if coroutine.status(a.co) ~= 'dead' then
+          done = false
+          local k = kinds_of(S, ctx, name, S.pending[name])
+          kinds[name] = k
+          if target == 'any' or k[target] then hit = true end
+        end
+      end
+    end
+    if not done and not (calls >= after and hit) then return end
+    for _, k in pairs(kinds) do
+      for kind in pairs(k) do res.covered[kind] = true end
+    end
+    local report = S.power_loss(boot_ms)
+    ctx.cut = true
+    for _, d in ipairs(report.dirs) do
+      if d.kept < d.of then res.covered.lost_entries = true end
+    end
+    for _, f in ipairs(report.files) do
+      if f.kept < f.of then res.covered.lost_bytes = true end
+    end
+    if not S.dirs[EVENTS] then res.covered.review_gone = true end
+  end
+
+  local saved_max, notify = config.options.segment_max_bytes, vim.notify
+  config.options.segment_max_bytes = MAX_BYTES
+  -- Timed-out adds and torn lines are notified: not this test's output
+  vim.notify = function() end
+  local ok, err = pcall(function()
+    S.run({
+      { name = 'one', store = stores.one, co = coroutine.create(function() steps('one', gen.rng(seed * 23 + 6)) end) },
+      { name = 'two', store = stores.two, co = coroutine.create(function() steps('two', gen.rng(seed * 23 + 7)) end) },
+    })
+    S.on_step = nil
+    if not ctx.cut then error('the power was never cut', 0) end
+
+    -- After the reboot: C (on the pid the lock names, or not) adds until a
+    -- lock attempt alone has succeeded; a live store D the lock names takes
+    -- the lock, or exits, once a timed-out attempt has met it
+    local lock_pid = tonumber((data_of(S, PID_FILE) or ''):match('^%d+'))
+    local c_pid = (c_mode == 'own' and lock_pid) or C_PID
+    stores.C = S.new_store(gen.rng(seed * 23 + 9), c_pid)
+    ctx.by_pid[c_pid] = 'C'
+    if c_mode == 'live' and lock_pid then
+      stores.D = S.new_store(gen.rng(seed * 23 + 5), lock_pid)
+      ctx.by_pid[lock_pid] = 'D'
+    end
+    local cr = gen.rng(seed * 23 + 10)
+    alone('C', stores.C, store.all)
+    ctx.blocker = nil
+    local adds, tries = cr:int(1, 4), 0
+    while adds > 0 or not ctx.lock_done do
+      tries = tries + 1
+      if tries > 30 then error('C never took the lock', 0) end
+      local b = ctx.blocker
+      ctx.blocker = nil
+      if b and cr:int(1, 2) == 1 then
+        S.alive[lock_pid] = nil
+        table.insert(S.trace, b .. ' exits')
+        res.covered.blocker_exits = true
+      elseif b then
+        alone(b, stores[b], function() add(b, b .. ' takes ' .. cr:hex(8)) end)
+        res.covered.blocker_takes = true
+      end
+      alone('C', stores.C, function() add('C', string.format('C %d %s', tries, cr:hex(cr:int(8, 40)))) end)
+      adds = adds - 1
+    end
+
+    -- The review: the oracle's comments of the surviving segments, holding
+    -- every add that returned success, are C's after a sync
+    local want_list = check.oracle(S)
+    local bodies = {}
+    for _, c in ipairs(want_list) do bodies[c.body] = true end
+    for _, body in ipairs(ctx.acked) do
+      if not bodies[body] then
+        error('the add of "' .. body .. '" returned success, but the files do not hold it', 0)
+      end
+    end
+    local want = vim.inspect(want_list)
+    local got = alone('C', stores.C, function()
+      sync.sync_data()
+      return vim.inspect(journal.comments())
+    end)
+    if got ~= want then error('C holds ' .. got .. '\nthe files hold ' .. want, 0) end
+  end)
+  lock.with_lock, log.append = orig.with_lock, orig.append
+  config.options.segment_max_bytes = saved_max
+  vim.notify = notify
+  S.on_step, S.only = nil, nil
+  if not ok then res.err = err end
+  return res
+end
+
+local function listing(trace)
+  local lines = {}
+  for i, t in ipairs(trace) do lines[i] = string.format('  %d. %s', i, t) end
+  return table.concat(lines, '\n')
+end
+
+-- Property. After the power is cut at any fs call of a seeded run, and the
+-- machine reboots, the review the plugin opens holds what the surviving
+-- files hold (gen.oracle, never the production reducer), including every
+-- add that returned success before the cut; and the first lock attempt made
+-- alone after the reboot behaves as today's lock does (check_attempt). The
+-- disk keeps what a POSIX disk may (test/sim_fs.lua S.power_loss: only
+-- fsynced changes for certain).
+assert.run_test('property: power loss: after the power is cut at any step, the review holds every acknowledged add, and the lock is taken back', function()
+  local traces, seen = {}, {}
+  gen.check('power loss', function(seed)
+    local res = run(seed)
+    traces[seed] = res.trace
+    if res.err then error(res.err, 0) end
+    for k in pairs(res.covered) do seen[k] = (seen[k] or 0) + 1 end
+  end, { listing = function(seed) return listing(traces[seed] or {}) end })
+  if (vim.env.QFR_SEED or '') == '' then
+    for _, k in ipairs(COVERAGE) do
+      assert.truthy((seen[k] or 0) > 0, 'some run covered ' .. k .. ': ' .. vim.inspect(seen))
+    end
+  end
+end)
+
+assert.run_test('power loss: the same seed gives the same trace', function()
+  for _, seed in ipairs({ 1, 9 }) do
+    assert.equals(listing(run(seed).trace), listing(run(seed).trace), 'seed ' .. seed)
+  end
+end)
+
+assert.run_test('power loss: a failure gives its seed, the steps that ran with the power cut among them, and the assertion', function()
+  local saved = vim.env.QFR_SEED
+  vim.env.QFR_SEED = nil
+  local trace
+  local ok, err = pcall(gen.check, 'power loss', function(seed)
+    trace = run(seed).trace
+    if seed == 4 then error('forced on four', 0) end
+  end, { listing = function() return listing(trace) end })
+  vim.env.QFR_SEED = saved
+  assert.falsy(ok, 'the property failed')
+  local prefix = 'power loss: failed on seed 4 (QFR_SEED=4 replays it)\n'
+  assert.equals(err:sub(1, #prefix), prefix, 'starts with the name and the seed')
+  assert.truthy(err:find(listing(run(4).trace), 1, true), 'lists the steps that ran')
+  assert.truthy(err:find('%d+%. power loss: the power is cut'), 'the power cut among them')
+  assert.equals(err:sub(-#'forced on four'), 'forced on four', 'ends with the assertion')
 end)
 
 test_helper.cleanup_test_environment()
