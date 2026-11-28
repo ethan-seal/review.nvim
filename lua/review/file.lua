@@ -41,6 +41,8 @@ M.disk = {
   mkdir = function(...) return uv.fs_mkdir(...) end,
   rmdir = function(...) return uv.fs_rmdir(...) end,
   rename = function(...) return uv.fs_rename(...) end,
+  realpath = function(...) return uv.fs_realpath(...) end,
+  fchmod = function(...) return uv.fs_fchmod(...) end,
 }
 
 function M.disk.flock(fd, op)

@@ -153,6 +153,52 @@ assert.run_test('two writers: a run with no contention or no seal fails', functi
   assert.truthy(tostring(err):find('no seal', 1, true), 'for want of a seal: ' .. tostring(err))
 end)
 
+-- A simulated store with its folder made, and its fs
+local function sim_store()
+  local S = sim_fs.new(gen.rng(1))
+  S.mkdirs('/sim')
+  return S, S.new_store(gen.rng(2), 1001)
+end
+
+local function perms(S, path) return bit.band(S.fs.stat(path).mode, 511) end
+
+assert.run_test('simulated fs: atomic_write of a new file, then over it', function()
+  local storage = require('review.storage')
+  local S, st = sim_store()
+  local path = '/sim/out.txt'
+  local ok, err = st:run(storage.atomic_write, path, 'first', nil, S.fs)
+  assert.truthy(ok, 'written: ' .. tostring(err))
+  assert.equals(perms(S, path), tonumber('644', 8), 'a new file is 0644')
+  assert.equals(S.files[S.paths[path]].data, 'first', 'the bytes')
+  ok, err = st:run(storage.atomic_write, path, 'second', nil, S.fs)
+  assert.truthy(ok, 'rewritten: ' .. tostring(err))
+  assert.equals(S.files[S.paths[path]].data, 'second', 'the new bytes')
+  assert.equals(perms(S, path), tonumber('644', 8), 'still 0644')
+  assert.equals(vim.uv.fs_stat('/sim'), nil, '/sim does not exist on disk')
+end)
+
+assert.run_test('simulated fs: fchmod sets the mode of an open file', function()
+  local S = sim_store()
+  local fd = S.fs.open('/sim/f', 'w', 420)
+  assert.truthy(fd, 'opened')
+  local before = S.fs.stat('/sim/f').ctime
+  assert.truthy(S.fs.fchmod(fd, tonumber('600', 8)), 'fchmod succeeds')
+  assert.equals(perms(S, '/sim/f'), tonumber('600', 8), 'stat shows 0600')
+  local after = S.fs.stat('/sim/f').ctime
+  assert.truthy(after.sec > before.sec or after.nsec > before.nsec, 'ctime stamped')
+  S.fs.close(fd)
+end)
+
+assert.run_test('simulated fs: realpath of a missing path is nil and ENOENT', function()
+  local S = sim_store()
+  local real, err, code = S.fs.realpath('/sim/missing')
+  assert.equals(real, nil, 'nil')
+  assert.truthy(err, 'with an error')
+  assert.equals(code, 'ENOENT', 'ENOENT')
+  assert.equals(S.fs.realpath('/sim/'), '/sim', 'an existing path loses its trailing slashes')
+  assert.equals(vim.uv.fs_stat('/sim'), nil, '/sim does not exist on disk')
+end)
+
 test_helper.cleanup_test_environment()
 
 return assert

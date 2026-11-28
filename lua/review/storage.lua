@@ -1,9 +1,8 @@
 -- Storage functionality for review.nvim
 local M = {}
 
+local file = require('review.file')
 local segment = require('review.store.segment')
-
-local uv = vim.uv or vim.loop
 
 -- Replace `path` with `str` so that readers only ever see the old or the new
 -- contents: write a per-process temp file next to it, fsync, then rename it
@@ -12,44 +11,47 @@ local uv = vim.uv or vim.loop
 -- A symlink is followed, so the link stays and its target is replaced, and an
 -- existing file keeps its permission bits. With `tmp_dir` (an in-repo
 -- review's local/tmp, see location.ensure_tmp) the temp file is written
--- there instead, and that dir is fsync'ed too.
+-- there instead, and that dir is fsync'ed too. Every file operation goes
+-- through `fs` (default file.disk, never the store's: export writes the
+-- user's own file with this).
 -- Returns: ok (boolean), err (string or nil)
-function M.atomic_write(path, str, tmp_dir)
+function M.atomic_write(path, str, tmp_dir, fs)
+  fs = fs or file.disk
   -- A new file (or a dangling link) has no realpath: write `path` itself
-  local target = uv.fs_realpath(path) or path
-  local stat = uv.fs_stat(target)
+  local target = fs.realpath(path) or path
+  local stat = fs.stat(target)
   local mode = stat and bit.band(stat.mode, 511) or 420 -- 0777 mask; new files 0644
   local tmp = segment.tmp_for(target, tmp_dir)
-  local fd, err = uv.fs_open(tmp, 'w', mode)
+  local fd, err = fs.open(tmp, 'w', mode)
   if not fd then return false, err end
 
   local function fail(e)
-    if fd then uv.fs_close(fd) end
-    uv.fs_unlink(tmp)
+    if fd then fs.close(fd) end
+    fs.unlink(tmp)
     return false, e or 'unknown error'
   end
 
-  -- fs_open's mode is narrowed by the umask; an existing file's mode is not
+  -- open's mode is narrowed by the umask; an existing file's mode is not
   if stat then
-    local chmoded, merr = uv.fs_fchmod(fd, mode)
+    local chmoded, merr = fs.fchmod(fd, mode)
     if not chmoded then return fail(merr) end
   end
 
-  local n, werr = uv.fs_write(fd, str, 0)
+  local n, werr = fs.write(fd, str, 0)
   if not n then return fail(werr) end
   if n ~= #str then return fail(string.format('short write (%d of %d bytes)', n, #str)) end
 
-  local synced, serr = uv.fs_fsync(fd)
+  local synced, serr = fs.fsync(fd)
   if not synced then return fail(serr) end
 
-  local closed, cerr = uv.fs_close(fd)
+  local closed, cerr = fs.close(fd)
   fd = nil
   if not closed then return fail(cerr) end
 
-  local renamed, rerr = uv.fs_rename(tmp, target)
+  local renamed, rerr = fs.rename(tmp, target)
   if not renamed then return fail(rerr) end
-  segment.fsync_dir(vim.fn.fnamemodify(target, ':h'))
-  if tmp_dir then segment.fsync_dir(tmp_dir) end
+  segment.fsync_dir(vim.fn.fnamemodify(target, ':h'), fs)
+  if tmp_dir then segment.fsync_dir(tmp_dir, fs) end
 
   return true, nil
 end

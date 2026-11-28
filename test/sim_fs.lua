@@ -383,6 +383,31 @@ function M.new(rng)
     return true
   end
 
+  -- The simulation has no symlinks: the path without trailing slashes when
+  -- it exists
+  function fs.realpath(path)
+    turn({ op = 'realpath', path = path })
+    local real = path:gsub('/+$', '')
+    if real == '' and path ~= '' then real = '/' end
+    if not exists(real) then
+      note('realpath ' .. name(path) .. ' -> ENOENT')
+      return fail('ENOENT', path)
+    end
+    return real
+  end
+
+  -- Set the permission bits of the handle's inode (a directory's are fixed)
+  function fs.fchmod(fd, mode)
+    turn({ op = 'fchmod', fd = fd })
+    local h = S.handles[fd]
+    if h.dir then return true end
+    local f = S.files[h.ino]
+    f.mode = bit.band(mode, 4095)
+    f.ctime = tick()
+    note(string.format('fchmod fd %d (%s) %o', fd, name(h.path), f.mode))
+    return true
+  end
+
   function fs.mkdirp(path, mode)
     if is_dir(path) then return true end
     local p = parent(path)
