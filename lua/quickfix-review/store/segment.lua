@@ -45,14 +45,29 @@ function M.is_dir(path, fs)
   return s ~= nil and s.type == 'directory'
 end
 
--- Make the directory `dir` and its parents unless it is one, through `fs`.
+-- Make the directory `dir` and its parents unless it is one, through `fs`,
+-- and make each one made durable: the parent of every directory created is
+-- fsync'ed, from the first ancestor that already existed down. (A directory
+-- entry is durable only once its directory is fsync'ed; the one that would
+-- vanish is the topmost new one, in a directory that existed before.)
 -- Returns: ok, err
 function M.ensure_dir(dir, fs)
   fs = fs or file.disk
   if M.is_dir(dir, fs) then return true, nil end
+  -- `dir` and each missing ancestor, deepest first; `top` is the first
+  -- ancestor that exists
+  local missing, top = {}, dir
+  while not M.is_dir(top, fs) do
+    table.insert(missing, top)
+    local parent = vim.fn.fnamemodify(top, ':h')
+    if parent == top then break end
+    top = parent
+  end
   local ok, err = fs.mkdirp(dir, 493)
-  if M.is_dir(dir, fs) then return true, nil end
-  return false, ok and 'not a directory' or tostring(err)
+  if not M.is_dir(dir, fs) then return false, ok and 'not a directory' or tostring(err) end
+  M.fsync_dir(top, fs)
+  for i = #missing, 2, -1 do M.fsync_dir(missing[i], fs) end
+  return true, nil
 end
 
 -- Write `str` to a new file at `path` (a temp name, which must not exist),

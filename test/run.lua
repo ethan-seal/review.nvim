@@ -70,6 +70,8 @@ local default_files = {
   'test/test_sim_kill.lua',
   -- Log rotation and legacy migration
   'test/test_sealing.lua',
+  -- Directories fsynced into their parents
+  'test/test_durability.lua',
   -- Storage schema and upgrades
   'test/test_schema.lua',
   -- Per-project storage directory
