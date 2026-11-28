@@ -5,22 +5,22 @@ status: todo
 type: epic
 priority: normal
 created_at: 2026-11-22T21:34:30Z
-updated_at: 2026-11-22T21:34:34Z
+updated_at: 2026-11-23T23:45:03Z
 ---
 
 ## Review
 
-**Decision: A review's own files are read and written through one shared path to disk that the crash tests can swap out.**
+**Decision: A review's own files go through one route to disk, which tests can replace with a simulated disk that crashes or loses power.**
 
 - The journal and the lock already go through it. Snapshot writes, the startup cleanup of leftover temp files and `qfr.lua adopt` still write to disk on their own.
 - Switched over one part at a time; you see no change in use: files are written exactly as now.
-- What it buys: the crash tests can then kill, freeze or cut the power during snapshot writes, the startup temp-file cleanup and adopt, as they already do for the journal.
+- What it buys: the tests that simulate a killed Neovim or a power cut can then kill, freeze or cut the power during snapshot writes, the startup temp-file cleanup and adopt, as they already do for the journal.
 
 **Breaks or can't be undone:** nothing.
 
 **Not in this epic:** the files you comment on, which are not review storage, not planned; the file you export to, which is written as now.
 
-**My choices, unconfirmed:** one task per part (snapshots, temp cleanup, adopt, history view), each adding only the disk operations it needs.
+**My choices, unconfirmed:** one task per part (snapshots, temp cleanup, adopt, :ReviewHistory), plus one for the shared atomic write, each changing only how that part reaches disk.
 
 ## Background
 
@@ -40,11 +40,12 @@ Direct calls left on review storage, by module:
 
 | Bean | Blast radius | Workable now |
 |---|---|---|
-| Snapshots through the store's fs (`storage.atomic_write` takes an fs; `snapshots.put`/`get` use `state.fs()`) | every comment add, save and re-anchor | after quickfix-review-nvim-7crw, which changes `snapshots.put`'s mkdir |
-| The temp sweep through the store's fs | the startup sweep only | yes |
-| `qfr.lua adopt` through the store's fs | `qfr.lua adopt` only | after quickfix-review-nvim-rl68 and quickfix-review-nvim-fm32, which rewrite parts of `adopt.lua` |
-| `history_view.lua`'s stat through the store's fs | the history view | yes |
-| Simulated kills and power cuts during snapshot writes and adopt | tests only | after the snapshot and adopt beans, quickfix-review-nvim-jd7b's kill and quickfix-review-nvim-djkn's power cut |
+| quickfix-review-nvim-iwmx `atomic_write` takes an fs; `file.disk` gains `realpath`, `fchmod` | snapshot and export writes | yes |
+| quickfix-review-nvim-y13m The temp sweep through the store's fs (adds `lstat`, `rmtree`) | the startup sweep only | yes |
+| quickfix-review-nvim-14e9 `:ReviewHistory`'s listing, reads and stat through the store's fs (`log.read` takes an fs) | the history view | yes |
+| quickfix-review-nvim-a5sn Snapshots through the store's fs | every comment add, save and re-anchor | after quickfix-review-nvim-7crw and quickfix-review-nvim-iwmx |
+| quickfix-review-nvim-koc9 `qfr.lua adopt` through the store's fs (adds `entries`) | `qfr.lua adopt` only | after quickfix-review-nvim-rl68, quickfix-review-nvim-fm32, quickfix-review-nvim-iwmx, quickfix-review-nvim-y13m and quickfix-review-nvim-14e9 |
+| quickfix-review-nvim-deq9 Simulated kills and power cuts during snapshot writes and adopt | tests only | after quickfix-review-nvim-a5sn, quickfix-review-nvim-koc9, quickfix-review-nvim-djkn, and the findings quickfix-review-nvim-gbg3 and quickfix-review-nvim-d6a6 |
 
 ## Shared hazards
 
