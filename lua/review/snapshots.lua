@@ -28,8 +28,6 @@ local location = require('review.store.location')
 local segment = require('review.store.segment')
 local state = require('review.store.state')
 
-local uv = vim.uv or vim.loop
-
 -- Per store (state.slot; a new store starts empty, as a restarted Neovim
 -- does): `cache`, the snapshots read recently, most recent last:
 -- { path, lines }, keyed by path so a snapshot of another project's dir is
@@ -87,14 +85,6 @@ local function unescape(line)
   return (line:sub(1, -2):gsub('\r([01])', UNESCAPE))
 end
 
-local function read_file(path)
-  local fh = io.open(path, 'rb')
-  if not fh then return nil end
-  local content = fh:read('*a')
-  fh:close()
-  return content
-end
-
 -- Store `lines` and return their sha. An existing snapshot with the right
 -- content is kept; one whose content is wrong is rewritten.
 -- Returns: sha (string) or nil, err (string or nil)
@@ -102,20 +92,21 @@ function M.put(lines)
   local content = canonical(lines)
   local sha = vim.fn.sha256(content)
   local loc = state.review()
+  local fs = state.fs()
   local dir = loc.snapshots
   local path = dir .. '/' .. sha
 
-  local stat = uv.fs_stat(path)
-  if stat and stat.type == 'file' and stat.size == #content and read_file(path) == content then
+  local stat = fs.stat(path)
+  if stat and stat.type == 'file' and stat.size == #content and location.read_bytes(path, fs) == content then
     return sha, nil
   end
 
-  if not segment.ensure_dir(dir) then return nil, 'Could not create ' .. dir end
+  if not segment.ensure_dir(dir, fs) then return nil, 'Could not create ' .. dir end
 
   -- In the repo, the temp file goes to local/tmp: never left in snapshots/
-  local tmp_dir, terr = location.ensure_tmp(loc)
+  local tmp_dir, terr = location.ensure_tmp(loc, fs)
   if terr then return nil, 'Could not write snapshot ' .. path .. ': ' .. terr end
-  local wrote, err = storage.atomic_write(path, content, tmp_dir)
+  local wrote, err = storage.atomic_write(path, content, tmp_dir, fs)
   if not wrote then
     return nil, 'Could not write snapshot ' .. path .. ': ' .. (err or 'unknown error')
   end
@@ -132,7 +123,7 @@ function M.get(sha)
   local hit = cache_get(path)
   if hit then return vim.list_extend({}, hit) end
 
-  local content = read_file(path)
+  local content = location.read_bytes(path, state.fs())
   if not content then return nil end
 
   if content:sub(-1) ~= '\n' or vim.fn.sha256(content) ~= sha:lower() then

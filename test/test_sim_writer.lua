@@ -199,6 +199,67 @@ assert.run_test('simulated fs: realpath of a missing path is nil and ENOENT', fu
   assert.equals(vim.uv.fs_stat('/sim'), nil, '/sim does not exist on disk')
 end)
 
+local function sim_snapshot_path(sha) return sim_fs.LOC.snapshots .. '/' .. sha end
+
+assert.run_test('simulated fs: snapshots put and get stay on the simulated fs', function()
+  local snapshots = require('review.snapshots')
+  local S, st = sim_store()
+  local lines = { 'alpha', 'beta' }
+  local sha, err = st:run(snapshots.put, lines)
+  assert.truthy(sha, 'put: ' .. tostring(err))
+  local ino = S.paths[sim_snapshot_path(sha)]
+  assert.truthy(ino, 'the snapshot is in the simulator under LOC.snapshots')
+  assert.equals(S.files[ino].data, 'alpha\nbeta\n', 'its bytes')
+  assert.equals(vim.uv.fs_stat('/sim'), nil, '/sim does not exist on disk')
+  assert.truthy(vim.deep_equal(st:run(snapshots.get, sha), lines), 'get gives the lines back')
+end)
+
+assert.run_test('simulated fs: a snapshot already right is kept as it is', function()
+  local snapshots = require('review.snapshots')
+  local S, st = sim_store()
+  local sha = vim.fn.sha256('alpha\nbeta\n')
+  S.mkdirs(LOC.snapshots)
+  local f = S.bind(sim_snapshot_path(sha), 'alpha\nbeta\n')
+  local before = S.fs.stat(sim_snapshot_path(sha))
+  local got, err = st:run(snapshots.put, { 'alpha', 'beta' })
+  assert.equals(got, sha, 'put returns its sha: ' .. tostring(err))
+  local after = S.fs.stat(sim_snapshot_path(sha))
+  assert.equals(after.ino, before.ino, 'same inode')
+  assert.equals(S.paths[sim_snapshot_path(sha)], f.ino, 'still bound to the same file')
+  assert.truthy(vim.deep_equal(after.ctime, before.ctime), 'ctime untouched')
+end)
+
+assert.run_test('simulated fs: a snapshot with wrong bytes is rewritten, keeping its mode', function()
+  local snapshots = require('review.snapshots')
+  local S, st = sim_store()
+  local sha = vim.fn.sha256('alpha\nbeta\n')
+  local path = sim_snapshot_path(sha)
+  S.mkdirs(LOC.snapshots)
+  local f = S.bind(path, 'ALPHA\nbeta\n')
+  f.mode = tonumber('600', 8)
+  local got, err = st:run(snapshots.put, { 'alpha', 'beta' })
+  assert.equals(got, sha, 'put returns its sha: ' .. tostring(err))
+  assert.equals(S.files[S.paths[path]].data, 'alpha\nbeta\n', 'the right bytes')
+  assert.equals(perms(S, path), tonumber('600', 8), 'still 0600')
+end)
+
+assert.run_test('simulated fs: a put in an in-repo review seeds local/.gitignore and leaves no temp', function()
+  local snapshots = require('review.snapshots')
+  local location = require('review.store.location')
+  local state = require('review.store.state')
+  local S = sim_fs.new(gen.rng(1))
+  S.mkdirs('/sim/repo')
+  local loc = location.repo_location('/sim/repo/.review')
+  local st = state.new({ review = function() return loc end, fs = S.fs })
+  local sha, err = st:run(snapshots.put, { 'alpha', 'beta' })
+  assert.truthy(sha, 'put: ' .. tostring(err))
+  local path = loc.snapshots .. '/' .. sha
+  assert.equals(S.files[S.paths[path]].data, 'alpha\nbeta\n', 'the snapshot is in the simulator')
+  assert.equals(S.files[S.paths[loc.dir .. '/local/.gitignore']].data, '*\n', 'local/.gitignore seeded')
+  assert.equals(#S.fs.list(loc.tmp), 0, 'no temp left in local/tmp')
+  assert.equals(vim.uv.fs_stat('/sim'), nil, '/sim does not exist on disk')
+end)
+
 test_helper.cleanup_test_environment()
 
 return assert
