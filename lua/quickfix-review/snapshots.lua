@@ -25,6 +25,7 @@ local M = {}
 
 local storage = require('quickfix-review.storage')
 local location = require('quickfix-review.store.location')
+local segment = require('quickfix-review.store.segment')
 local state = require('quickfix-review.store.state')
 
 local uv = vim.uv or vim.loop
@@ -107,12 +108,7 @@ function M.put(lines)
     return sha, nil
   end
 
-  if vim.fn.isdirectory(dir) == 0 then
-    local ok, made = pcall(vim.fn.mkdir, dir, 'p')
-    if not ok or made == 0 then
-      return nil, 'Could not create ' .. dir .. (ok and '' or ': ' .. tostring(made))
-    end
-  end
+  if not segment.ensure_dir(dir) then return nil, 'Could not create ' .. dir end
 
   -- In the repo, the temp file goes to local/tmp: never left in snapshots/
   local tmp_dir, terr = location.ensure_tmp(loc)
