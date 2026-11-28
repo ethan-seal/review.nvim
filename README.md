@@ -176,7 +176,7 @@ Commit `events/` and `snapshots/` with the code, and the review travels with the
 - **Branches merge.** Segments are only appended to, so two branches' comments merge as the union of their lines. That includes branches that each sealed a segment (started a new one past `segment_max_bytes`) on their own: git's union driver merges the two new segment files too.
 - **A moved, renamed or cloned repo keeps its review**: no `qfr.lua adopt` needed.
 - **Uncommitted comments go with other uncommitted changes**: `git reset --hard` and `git checkout -- .` discard them, and `git stash` takes them along (until `git stash pop`).
-- **`snapshots/` holds a copy of every file you comment on**, `.env` and other secrets included, and committing it publishes them. Don't comment on such files in a repo you push, or remove their snapshots before committing.
+- **No comments on git-ignored files, or files outside the repo.** `snapshots/` holds a copy of every file you comment on and is tracked, so a comment on `.env` would put it in git history. A review in the repo refuses such comments with a warning (and the Lua API returns `false`); git's own excludes count, global ones included, and when git cannot answer the comment is refused too. Comments already on such a file stay.
 
 The plugin never writes the repo's own `.gitignore` or `.gitattributes`; the two marker files above are created once and never rewritten.
 

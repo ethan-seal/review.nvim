@@ -214,6 +214,52 @@ function M.resolve()
   return resolved
 end
 
+-- The absolute path git is asked about: relative to the root when `file` is
+-- relative, and with the symlinks of its directory resolved (the root is a
+-- realpath, so a repo opened through a symlink still matches)
+local function absolute(file, root)
+  local abs = file:sub(1, 1) == '/' and file or (root .. '/' .. file)
+  abs = vim.fn.fnamemodify(abs, ':p')
+  local dir = vim.uv.fs_realpath(vim.fn.fnamemodify(abs, ':h'))
+  return dir and (dir:gsub('/+$', '') .. '/' .. vim.fn.fnamemodify(abs, ':t')) or abs
+end
+
+-- Whether a snapshot of `file` may be committed with the review that
+-- resolve() gives: a review in the repo is tracked, and holds a copy of every
+-- file commented on, so it must not hold a file git ignores or one outside the
+-- repo. A review not in the repo is always fine. Asks git every time (the
+-- user's own environment and config, so their global excludes count), and
+-- fails closed.
+-- Returns: true; or false, the case ('ignored', 'outside' or 'error') and for
+-- 'error' git's error text
+function M.committable(file)
+  local loc = M.resolve()
+  if not loc.in_repo then return true end
+  if not utils.is_under(absolute(file, loc.root), loc.root) then return false, 'outside' end
+  local out, why, code = utils.git(loc.root, { 'check-ignore', '-q', '--', absolute(file, loc.root) },
+    nil, 1000)
+  if out then return false, 'ignored' end
+  if code == 1 then return true end
+  return false, 'error', why
+end
+
+-- The warning for a refused `file` (see committable), also what store.add
+-- returns
+function M.refusal(file, case, err)
+  local root = M.resolve().root
+  local abs = absolute(file, root)
+  local rel = abs:sub(1, #root + 1) == root .. '/' and abs:sub(#root + 2) or abs
+  local reason
+  if case == 'ignored' then
+    reason = 'git ignores it, and its snapshot would be committed in .review/snapshots'
+  elseif case == 'outside' then
+    reason = 'it is outside the repo, and its snapshot would be committed in .review/snapshots'
+  else
+    reason = 'git could not check it: ' .. tostring(err)
+  end
+  return 'review: not adding a comment on ' .. rel .. ': ' .. reason
+end
+
 -- Call fn(loc, ...) with the location resolved once and pinned (see
 -- pinned), so everything it does (snapshots.put, syncs, a change) uses that
 -- location even if a fallback root's retry window expires meanwhile. Nests;

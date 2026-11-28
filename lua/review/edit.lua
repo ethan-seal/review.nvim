@@ -144,6 +144,12 @@ function M.add_comment(comment_type, range)
       vim.log.levels.WARN)
     return
   end
+  -- A review in the repo is committed: no snapshots of ignored files
+  local committable, refusal = store.commentable(file)
+  if not committable then
+    vim.notify(refusal, vim.log.levels.WARN)
+    return
+  end
 
   local start_line, end_line
 

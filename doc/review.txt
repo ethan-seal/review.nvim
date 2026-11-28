@@ -149,8 +149,10 @@ when both sealed a new segment on their own. A moved or cloned repo keeps
 its review.
 Uncommitted comments go with other uncommitted changes: `git reset --hard`
 and `git checkout -- .` discard them, `git stash` takes them along.
-WARNING: `snapshots/` holds a copy of every commented file, `.env` and other
-secrets included; committing it publishes them.
+WARNING: `snapshots/` holds a copy of every commented file and is tracked, so
+a comment on `.env` would put it in git history. When the review is in the
+repo, comments on files git ignores or on files outside the repo are
+refused, and so are comments when git cannot answer.
 
 A git repo's review kept in stdpath('data') by an earlier version is left
 there: opening the project warns once, naming it and giving the shell

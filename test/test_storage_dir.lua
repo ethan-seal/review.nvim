@@ -829,7 +829,8 @@ storage_test('store.get returns the listed comment, absolute and anchored', func
 end)
 
 storage_test('a file outside the root (or in a sibling sharing its prefix) stays absolute', function()
-  local a = make_repo('pi')
+  -- A project outside git: a review in the repo refuses these files
+  local a = make_plain('pi')
   local sibling = a .. '2'
   vim.fn.mkdir(sibling, 'p')
   local sfile = sibling .. '/s.txt'
@@ -2034,7 +2035,10 @@ end)
 -- returns the warnings shown
 local function comment_in_editor(file, body)
   local original_input = vim.fn.input
-  vim.fn.input = function() return body end
+  vim.fn.input = function()
+    if body == nil then error('the prompt was shown', 0) end
+    return body
+  end
   local buf
   local calls
   local ok, err = pcall(function()
@@ -2102,6 +2106,108 @@ storage_test('outside git a file is commentable even when a parent .gitignore li
   assert.length(store.all(), 1, 'added')
   assert.length(snapshot_files(store.dir()), 1, 'with its snapshot')
   assert.truthy(store.dir():find(data, 1, true), 'in the stdpath dir')
+end)
+
+-- A review in the repo refuses comments on files git ignores, and on files
+-- outside the repo
+
+local SNAPSHOT_NOTE = ', and its snapshot would be committed in .review/snapshots'
+
+-- A repo whose .gitignore lists `ignores`, with a committed file named after
+-- `name`, and one comment on it; returns the root
+local function ignoring_repo(name, ignores)
+  local a, file = make_repo(name)
+  vim.fn.writefile(ignores, a .. '/.gitignore')
+  git(a, 'add', '.gitignore', file)
+  git(a, 'commit', '-m', 'init')
+  cd(a)
+  restart()
+  assert.length(comment_in_editor(file, 'first'), 0, 'the first comment is added')
+  return a
+end
+
+local function review_state(a)
+  return {
+    snapshots = snapshot_files(repo_dir(a)),
+    adds = #test_helper.log_ops(repo_dir(a) .. '/events', 'add'),
+  }
+end
+
+storage_test('a file git ignores is refused before the prompt, from the editor and the API', function()
+  local a = ignoring_repo('ign', { '.env', 'build/' })
+  local before = review_state(a)
+  assert.equals(before.adds, 1, 'one comment so far')
+  vim.fn.mkdir(a .. '/build', 'p')
+  vim.fn.writefile({ 'SECRET=1', 'two', 'three' }, a .. '/.env')
+  vim.fn.writefile({ 'o1', 'o2', 'o3' }, a .. '/build/out.txt')
+
+  for _, rel in ipairs({ '.env', 'build/out.txt' }) do
+    local calls = comment_in_editor(a .. '/' .. rel, nil)
+    assert.length(calls, 1, 'one warning for ' .. rel)
+    assert.equals(calls[1].level, vim.log.levels.WARN, 'a warning')
+    assert.equals(calls[1].msg, 'review: not adding a comment on ' .. rel .. ': git ignores it' .. SNAPSHOT_NOTE,
+      'the message for ' .. rel)
+  end
+  assert.truthy(vim.deep_equal(review_state(a), before), 'snapshots and events unchanged')
+
+  local _, store = mods()
+  local added, why = store.add({ filename = a .. '/.env', lnum = 1, kind = 'note', body = 'x' })
+  assert.falsy(added, 'the API refuses')
+  assert.equals(why, 'review: not adding a comment on .env: git ignores it' .. SNAPSHOT_NOTE, 'with the same message')
+  assert.truthy(vim.deep_equal(review_state(a), before), 'nothing written by the API')
+end)
+
+storage_test('a file ignored by the global excludes is refused', function()
+  local conf = vim.fn.tempname() .. '-gitconfig'
+  local excludes = vim.fn.tempname() .. '-excludes'
+  vim.fn.writefile({ 'secret.txt' }, excludes)
+  vim.fn.writefile({ '[core]', '  excludesFile = ' .. excludes }, conf)
+  local original = vim.env.GIT_CONFIG_GLOBAL
+  vim.env.GIT_CONFIG_GLOBAL = conf
+  local ok, err = pcall(function()
+    local a = ignoring_repo('glob', { 'unused' })
+    local _, store = mods()
+    local before = review_state(a)
+    vim.fn.writefile({ 's' }, a .. '/secret.txt')
+    local added, why = store.add({ filename = a .. '/secret.txt', lnum = 1, kind = 'note', body = 'x' })
+    assert.falsy(added, 'refused')
+    assert.equals(why, 'review: not adding a comment on secret.txt: git ignores it' .. SNAPSHOT_NOTE)
+    assert.truthy(vim.deep_equal(review_state(a), before), 'nothing written')
+  end)
+  vim.env.GIT_CONFIG_GLOBAL = original
+  if not ok then error(err, 0) end
+end)
+
+storage_test('a file outside the repo is refused before the prompt', function()
+  local a = ignoring_repo('out', { 'unused' })
+  local before = review_state(a)
+  local _, outside = make_plain('elsewhere')
+  local calls = comment_in_editor(outside, nil)
+  assert.length(calls, 1, 'one warning')
+  assert.equals(calls[1].msg,
+    'review: not adding a comment on ' .. outside .. ': it is outside the repo' .. SNAPSHOT_NOTE, 'the message')
+  assert.truthy(vim.deep_equal(review_state(a), before), 'nothing written')
+end)
+
+storage_test('when git cannot check, the comment is refused with git\'s error', function()
+  local a = ignoring_repo('fail', { 'unused' })
+  local before = review_state(a)
+  local original = vim.system
+  vim.system = function(cmd, opts)
+    if vim.tbl_contains(cmd, 'check-ignore') then
+      return { wait = function() return { code = 128, signal = 0, stdout = '', stderr = 'fatal: boom\n' } end }
+    end
+    return original(cmd, opts)
+  end
+  local ok, err = pcall(function()
+    local calls = comment_in_editor(a .. '/fail.txt', nil)
+    assert.length(calls, 1, 'one warning')
+    assert.equals(calls[1].msg, 'review: not adding a comment on fail.txt: git could not check it: fatal: boom',
+      'the message')
+  end)
+  vim.system = original
+  if not ok then error(err, 0) end
+  assert.truthy(vim.deep_equal(review_state(a), before), 'nothing written')
 end)
 
 -- Put the test configuration back for the files that run after this one

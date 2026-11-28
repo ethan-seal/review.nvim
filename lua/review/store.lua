@@ -164,10 +164,23 @@ function M.in_file(key)
   return view.in_file(key)
 end
 
+-- Whether `file` may be commented on: true, or false and the warning to show
+-- (see location.committable)
+function M.commentable(file)
+  local ok, case, err = location.committable(file)
+  if ok then return true end
+  return false, location.refusal(file, case, err)
+end
+
 -- Add a comment
 -- Returns: true if it was added, or false if it has no file or the change was
 -- refused, and then the reason (a string, when one is known)
 function M.add(item)
+  if type(item.filename) == 'string' and item.filename ~= '' then
+    -- Before the change: git must not run with the review's lock held
+    local ok, why = M.commentable(item.filename)
+    if not ok then return false, why end
+  end
   local res, _, err = mutate(function()
     local c = record.normalize(item)
     if not c then return {}, false end
