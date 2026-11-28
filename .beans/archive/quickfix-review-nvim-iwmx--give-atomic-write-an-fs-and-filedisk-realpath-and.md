@@ -1,13 +1,13 @@
 ---
 # quickfix-review-nvim-iwmx
 title: Give atomic_write an fs, and file.disk realpath and fchmod
-status: todo
+status: completed
 type: task
 priority: normal
 tags:
     - refactor
 created_at: 2026-11-23T23:32:00Z
-updated_at: 2026-11-23T23:43:45Z
+updated_at: 2026-11-28T23:03:28Z
 parent: quickfix-review-nvim-r0oe
 ---
 
