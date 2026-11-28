@@ -137,6 +137,88 @@ assert.run_test('property: sim lock: flock, mkdir, rmdir and rename give the dis
   assert.truthy(busy > 0, 'some mkdir found the lock dir')
 end)
 
+-- The scheduler's clock (test/sim_fs.lua S.run): waits are timers on one
+-- clock, and idle time is skipped
+local WAIT_NS = 10 * 1e6
+
+local function clock_sim()
+  local S = sim_fs.new(gen.rng(1))
+  S.mkdirs('/sim')
+  return S
+end
+
+assert.run_test('sim clock: two stores both waiting 10 ms with nothing else runnable move the clock 10 ms, not 20', function()
+  local S = clock_sim()
+  local woke = {}
+  local function actor(k)
+    local wait = S.new_store(gen.rng(k), 2000 + k).services.wait
+    return { name = 'w' .. k, co = coroutine.create(function() wait(10); woke[k] = S.now_ns end) }
+  end
+  local t0 = S.now_ns
+  S.run({ actor(1), actor(2) })
+  assert.equals(t0 + WAIT_NS, S.now_ns, 'the clock moved by one wait')
+  assert.equals(t0 + WAIT_NS, woke[1], 'the first woke at its wake time')
+  assert.equals(t0 + WAIT_NS, woke[2], 'the second woke at its wake time')
+end)
+
+assert.run_test('sim clock: a store asleep while another works wakes only once the clock reaches its wake time', function()
+  local S = clock_sim()
+  local wait = S.new_store(gen.rng(1), 2001).services.wait
+  local waited_at, slept_until, worked_until
+  local sleeper = coroutine.create(function()
+    waited_at = S.now_ns
+    wait(10)
+    slept_until = S.now_ns
+  end)
+  local worker = coroutine.create(function()
+    for i = 1, 50 do S.fs.mkdir('/sim/d' .. i) end
+    worked_until = S.now_ns
+  end)
+  S.run({ { name = 'sleeper', co = sleeper }, { name = 'worker', co = worker } })
+  assert.truthy(worked_until < waited_at + WAIT_NS, 'the worker finished before the wake time')
+  assert.equals(waited_at + WAIT_NS, slept_until, 'the sleeper woke at its wake time, not before')
+end)
+
+assert.run_test('sim clock: an actor in S.spin() while the only other is asleep: the clock jumps and the run ends', function()
+  local S = clock_sim()
+  local wait = S.new_store(gen.rng(1), 2001).services.wait
+  local flag = false
+  local t0 = S.now_ns
+  local sleeper = coroutine.create(function()
+    wait(10)
+    flag = true
+  end)
+  local spinner = coroutine.create(function()
+    while not flag do S.spin() end
+  end)
+  S.run({ { name = 'sleeper', co = sleeper }, { name = 'spinner', co = spinner } })
+  assert.truthy(flag, 'the sleeper woke')
+  assert.equals(t0 + WAIT_NS, S.now_ns, 'the clock jumped to the wake time')
+end)
+
+assert.run_test('sim clock: an S.only actor asleep: the clock jumps to its wake time, no other actor resumed, S.only stays', function()
+  local S = clock_sim()
+  local wait = S.new_store(gen.rng(1), 2001).services.wait
+  local t0, only_after, other_ran, other_at = S.now_ns, nil, 0, nil
+  S.only = 'solo'
+  local solo = coroutine.create(function()
+    wait(10)
+    only_after = S.only
+    other_at = other_ran
+  end)
+  local other = coroutine.create(function()
+    for _ = 1, 5 do
+      other_ran = other_ran + 1
+      coroutine.yield()
+    end
+  end)
+  S.run({ { name = 'solo', co = solo }, { name = 'other', co = other } })
+  assert.equals('solo', only_after, 'S.only stayed while the actor slept')
+  assert.equals(0, other_at, 'no other actor ran meanwhile')
+  assert.equals(5, other_ran, 'the other ran once S.only was cleared')
+  assert.equals(t0 + WAIT_NS, S.now_ns, 'the clock jumped to the wake time')
+end)
+
 test_helper.cleanup_test_environment()
 
 return assert

@@ -393,7 +393,7 @@ local function run(seed)
     if checked then
       -- Alone: once no other live actor is in the lock, with no other
       -- resumed until it returns
-      while others_inside(me) do coroutine.yield() end
+      while others_inside(me) do S.spin() end
       S.only = me
       before, t0 = lock_state(st), S.now_ns
     end
@@ -487,7 +487,7 @@ local function run(seed)
     if reuse:sub(1, 1) == 'D' then
       -- A third store, given the dead pid once the victim is killed
       third = { name = 'three', co = coroutine.create(function()
-        while not ctx.killed do coroutine.yield() end
+        while not ctx.killed do S.spin() end
         steps('three', gen.rng(seed * 19 + 8), reuse ~= 'D')
       end) }
       table.insert(actors, third)

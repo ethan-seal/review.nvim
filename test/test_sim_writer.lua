@@ -38,7 +38,7 @@ local function run(seed, opts)
   local function actor(k)
     return coroutine.create(function()
       if opts.serial and k == 2 then
-        while not done[1] do coroutine.yield() end
+        while not done[1] do S.spin() end
       end
       local my = gen.rng(seed * 13 + 3 + k)
       for i = 1, STEPS do

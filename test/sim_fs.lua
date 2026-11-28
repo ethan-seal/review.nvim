@@ -21,8 +21,9 @@
 --   every time as a kernel would: a new entry's mtime and ctime; its parent
 --   directory's on each create or remove in it (a rename is both); a file's
 --   on write and truncation; an inode's ctime on link, unlink and rename.
---   Each fs call that stamps advances it 1 µs (tick), a store's wait by
---   what it waits.
+--   Each fs call that stamps advances it 1 µs (tick), and the scheduler
+--   advances it past idle time (S.run); a store's wait only puts its actor
+--   asleep until the clock has moved by what it waits.
 -- - Processes: a store's pid is alive from S.new_store until S.kill kills
 --   its actor; any other pid is dead.
 -- - Stores (S.new_store): production stores (store/state.lua) on the
@@ -51,7 +52,7 @@ local function name(path) return vim.fs.basename(path) end
 function M.new(rng)
   local S = { files = {}, paths = {}, dirs = { [''] = true, ['/'] = true }, handles = {}, locks = {}, trace = {},
     now_ns = 0, next_ino = 1, next_fd = 3, actor = nil, flock_failed = {}, contended = 0,
-    alive = {}, pending = {}, calls = {}, actors = {} }
+    alive = {}, pending = {}, calls = {}, actors = {}, activity = 0 }
 
   -- A time stamp from the clock, advanced 1 µs: one per fs call that stamps
   local function tick()
@@ -132,7 +133,14 @@ function M.new(rng)
       S.calls[who] = (S.calls[who] or 0) + 1
     end
     coroutine.yield()
-    if who then S.pending[who] = nil end
+    -- The call is made now: another actor in S.spin() is no longer idle
+    S.activity = S.activity + 1
+    if who then
+      S.pending[who] = nil
+      for who_else, a in pairs(S.actors) do
+        if who_else ~= who then a.idle = false end
+      end
+    end
   end
 
   -- A pending call, as the trace shows it
@@ -402,8 +410,9 @@ function M.new(rng)
   -- wait are S's, its entropy drawn from `rng`, its pid `pid`, alive in the
   -- process table (S.alive) from now on, even if another store had it,
   -- until S.kill kills its actor. Its pid_alive reads that table. Its wait
-  -- yields to the scheduler and advances the clock: the holder moves while
-  -- this store waits, and it never sleeps.
+  -- puts its actor asleep until the clock reaches now plus what it waits,
+  -- without moving the clock (see S.run): the holder moves while this
+  -- store waits, and it never sleeps.
   function S.new_store(rng, pid)
     S.alive[pid] = true
     return state.new({
@@ -416,7 +425,8 @@ function M.new(rng)
       end,
       time = function() return 1700000000 + math.floor(S.now_ns / 1e9) end,
       wait = function(ms)
-        S.now_ns = S.now_ns + ms * 1e6
+        local a = assert(S.actors[S.actor], 'wait outside an actor')
+        a.wake = S.now_ns + ms * 1e6
         table.insert(S.trace, S.actor .. ' wait ' .. ms .. ' ms')
         coroutine.yield()
       end,
@@ -428,6 +438,18 @@ function M.new(rng)
       pid = function() return pid end,
       pid_alive = function(p) return S.alive[p] == true end,
     })
+  end
+
+  -- Yield from a loop that waits for another actor to change something: the
+  -- actor is idle, not picked, until another actor makes an fs call (or
+  -- every live actor is asleep or idle, S.run), so the loop re-reads what
+  -- it waits for only when something may have changed. A bare
+  -- coroutine.yield() stays runnable: the tests' editors yield once between
+  -- steps and must still be picked.
+  function S.spin()
+    local a = assert(S.actors[S.actor], 'spin outside an actor')
+    a.idle = true
+    coroutine.yield()
   end
 
   -- Process death: kill the actor `victim` (of this S.run or an earlier
@@ -494,8 +516,24 @@ function M.new(rng)
   -- (optional) is called, with every actor parked: it may kill one
   -- (S.kill), which is never resumed again. Actors may be added to
   -- `actors` while it runs.
+  --
+  -- Property. Time passes for every simulated Neovim at once, as on a
+  -- machine.
+  -- - Rule W1, one shared passage of time. Only stamps (1 µs each) and the
+  --   idle jump move the clock, never an actor asleep, so two stores
+  --   waiting together wait one span, and a lock's 1 s deadline runs over
+  --   time the other actors also had. An actor asleep (S.new_store's wait:
+  --   until the clock reaches its wake time) is never resumed, so its wait
+  --   never returns early; an actor idle (S.spin) is not picked until
+  --   another makes an fs call. When every live actor is asleep or idle,
+  --   the clock jumps to the earliest wake time and the actors due wake:
+  --   an S.only actor asleep is such a moment, and S.only stays. When
+  --   every live actor is idle and none asleep, they all re-read what they
+  --   wait for once; if that changes nothing, the run is deadlocked.
   function S.run(actors)
     local function runnable(a) return coroutine.status(a.co) ~= 'dead' and not a.killed end
+    local function asleep(a) return a.wake ~= nil and a.wake > S.now_ns end
+    local rechecked
     while true do
       for _, a in ipairs(actors) do S.actors[a.name] = a end
       if S.on_step then S.on_step() end
@@ -513,7 +551,32 @@ function M.new(rng)
         S.actor = nil
         return
       end
-      local a = live[rng:int(1, #live)]
+      local ready = {}
+      for _, a in ipairs(live) do
+        if not asleep(a) and not a.idle then table.insert(ready, a) end
+      end
+      if #ready == 0 then
+        local wake
+        for _, a in ipairs(live) do
+          if asleep(a) and (wake == nil or a.wake < wake) then wake = a.wake end
+        end
+        if wake then
+          S.now_ns = wake
+        else
+          if rechecked == S.activity then
+            local names = {}
+            for _, a in ipairs(live) do table.insert(names, a.name) end
+            error('deadlock: every live actor (' .. table.concat(names, ', ') .. ') is idle and none can wake', 0)
+          end
+          rechecked = S.activity
+          for _, a in ipairs(live) do a.idle = false end
+        end
+        for _, a in ipairs(live) do
+          if not asleep(a) and not a.idle then table.insert(ready, a) end
+        end
+      end
+      local a = ready[rng:int(1, #ready)]
+      a.wake = nil
       S.actor = a.name
       local ok, err
       if a.store then

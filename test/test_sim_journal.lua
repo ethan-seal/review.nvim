@@ -343,7 +343,7 @@ local function editor(S, ctx, kinds, r)
       coroutine.yield()
       while not S.paths[segment.path(EVENTS, 1)] or (LOCKED_KINDS[kind] and locked(S)) do
         if ctx.stores_done == #ctx.stores then return end
-        coroutine.yield()
+        S.spin()
       end
       local done, why = edit(S, ctx, kind, r)
       note(done or (kind .. ' skipped: ' .. why))
