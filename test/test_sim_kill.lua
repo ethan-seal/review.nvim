@@ -6,6 +6,7 @@ local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
 local gen = dofile(test_helper.root .. '/test/gen_journal.lua')
 local sim_fs = dofile(test_helper.root .. '/test/sim_fs.lua')
+local check = dofile(test_helper.root .. '/test/sim_check.lua')
 
 print('\nRunning simulated process kill tests...')
 
@@ -48,10 +49,7 @@ local function path_of(S, call)
   return h and h.path
 end
 
-local function data_of(S, path)
-  local ino = S.paths[path]
-  return ino and S.files[ino].data
-end
+local data_of = check.data_of
 
 -- A time stamp, as one string to compare
 local function ts(t) return string.format('%d.%09d', t.sec, t.nsec) end
@@ -174,10 +172,9 @@ end)
 -- The property: killed store
 
 local STEPS, MAX_BYTES = 10, 700
--- store/lock.lua's STALE_SECONDS and WAIT_MS: today's behaviour, which the
--- lock property expects
-local STALE_SECONDS, WAIT_NS = 10, 1000 * 1e6
-local TIMED_OUT = 'Timed out waiting for the lock ' .. LOC.lock
+-- store/lock.lua's WAIT_MS and the error of a timed-out attempt: today's
+-- behaviour, which the lock property expects
+local WAIT_NS, TIMED_OUT = check.WAIT_NS, check.TIMED_OUT
 -- The two stores' pids: one's pid file torn after "100" names two
 local PIDS = { one = 1001, two = 100 }
 local C_PID = 1003
@@ -230,21 +227,6 @@ local function kinds_of(S, ctx, name, pid, call)
     k['break'] = true
   end
   return k
-end
-
--- The comments gen.oracle folds from the simulated journal's segments, as
--- they are now (written to a scratch dir)
-local function oracle(S)
-  local dir = vim.fn.tempname() .. '-killed'
-  vim.fn.mkdir(dir, 'p')
-  for _, n in ipairs(segment.list(EVENTS, S.fs)) do
-    local fh = io.open(segment.path(dir, n), 'wb')
-    fh:write(data_of(S, segment.path(EVENTS, n)))
-    fh:close()
-  end
-  local got = gen.oracle(dir)
-  vim.fn.delete(dir, 'rf')
-  return got
 end
 
 -- The append the kill cut short (inflight: its lines, and, killed at its
@@ -353,90 +335,6 @@ local function run(seed)
     end
     return false
   end
-  -- What a taker `st` meets: no lock directory, or one naming no pid (a
-  -- missing or empty pid file, or one torn before any digit), the taker's
-  -- pid, a live store's or a dead one (its leading digits)
-  local function lock_state(st)
-    local d = S.dirs[LOC.lock]
-    if not d then return { kind = 'free' } end
-    local data = data_of(S, PID_FILE)
-    local p = data and tonumber(data:match('^%d+'))
-    if not p then return { kind = 'no pid', mtime = d.mtime.sec } end
-    if p == st.services.pid() then return { kind = 'own pid', pid = p } end
-    return { kind = S.alive[p] and 'live pid' or 'dead pid', pid = p }
-  end
-  -- A no-pid lock's age in the wall clock now: the one reader's seconds
-  -- less the directory's mtime
-  local function lock_age(before) return (S.wall()) - before.mtime end
-  -- Record that lock's age from now to the call of the returned function:
-  -- now, at every scheduler pick, either side of every clock step. Returns
-  -- the ages (appended to as the run goes) and the function, which records
-  -- the last one and stops watching.
-  local function watch_ages(before)
-    local ages = { lock_age(before) }
-    local on_step, step = S.on_step, S.step
-    local function note() table.insert(ages, lock_age(before)) end
-    S.on_step = function()
-      note()
-      if on_step then on_step() end
-    end
-    S.step = function(ms)
-      res.covered.step_in_attempt = true
-      note()
-      step(ms)
-      note()
-    end
-    return ages, function()
-      note()
-      S.on_step, S.step = on_step, step
-    end
-  end
-  -- A lock attempt made alone after the kill, against today's behaviour
-  -- (store/lock.lua stale, docs/journal.md): it succeeds within its
-  -- deadline, but times out on a lock naming a live store other than the
-  -- taker (a reused pid, or a torn pid file naming one), and on one naming
-  -- no pid while its age is within STALE_SECONDS either way at every pick
-  -- of the attempt, a step inside it included. It succeeds on one whose age
-  -- is beyond at every pick, and either happens otherwise: a step out and
-  -- back between two of the store's age checks goes unseen (Rule C2,
-  -- test/sim_fs.lua).
-  local function check_attempt(me, before, t0, r, ages)
-    if not r[1] then return end
-    local t1 = S.now_ns
-    local ok, err = r[2] == true, r[2] ~= true and r[3] or nil
-    local timed_out = not ok and err == TIMED_OUT
-    local why
-    if before.kind == 'live pid' then
-      if not timed_out then why = 'expected ' .. TIMED_OUT end
-      ctx.blocker = ctx.by_pid[before.pid]
-    elseif before.kind == 'no pid' then
-      local within, beyond = true, true
-      for _, age in ipairs(ages) do
-        if math.abs(age) <= STALE_SECONDS then beyond = false else within = false end
-      end
-      if within then
-        if not timed_out then
-          why = 'expected ' .. TIMED_OUT .. ', the directory within ' .. STALE_SECONDS .. ' s of now throughout'
-        elseif t1 - t0 <= WAIT_NS then
-          why = 'timed out before its deadline'
-        end
-      elseif beyond and not ok then
-        why = 'expected success, the directory more than ' .. STALE_SECONDS .. ' s from now throughout'
-      elseif not ok and not timed_out then
-        why = 'expected success or ' .. TIMED_OUT
-      end
-    elseif not ok then
-      why = 'expected success'
-    elseif t1 - t0 > WAIT_NS then
-      why = 'succeeded after its deadline'
-    end
-    if ctx.killed_locked and before.pid == dead then res.covered.locked = true end
-    local line = string.format('%s lock attempt alone after the kill: %s%s -> %s (%.3f s)', me, before.kind,
-      before.pid and (' ' .. before.pid) or '', ok and 'ok' or tostring(err), (t1 - t0) / 1e9)
-    table.insert(S.trace, line)
-    if why then error(line .. ': ' .. why, 0) end
-    if ok then ctx.lock_done = true end
-  end
 
   -- Instruments: the lock attempts, the locked functions, the segments
   -- created and the appends
@@ -460,9 +358,9 @@ local function run(seed)
       -- resumed until it returns
       while others_inside(me) do S.spin() end
       S.only = me
-      before, t0 = lock_state(st), S.now_ns
+      before, t0 = check.lock_state(S, st), S.now_ns
       if before.kind == 'no pid' then
-        ages, stop = watch_ages(before)
+        ages, stop = check.watch_ages(S, before, res.covered)
         -- In one attempt in two a step lands inside it
         if clock:int(1, 2) == 1 then
           local ms = clock:int(1, 4) == 1 and -3600000 or clock:pick({ -1, 1 }) * clock:int(1, 30000)
@@ -482,7 +380,8 @@ local function run(seed)
     if checked then
       if stop then stop() end
       S.only = nil
-      check_attempt(me, before, t0, r, ages)
+      if r[1] and ctx.killed_locked and before.pid == dead then res.covered.locked = true end
+      check.check_attempt(S, ctx, 'after the kill', me, before, t0, r, ages)
     end
     if not r[1] then error(r[2], 0) end
     return unpack(r, 2, r.n)
@@ -609,7 +508,7 @@ local function run(seed)
 
     -- The review: the oracle's comments, holding every add that returned
     -- success, are C's and the survivor's after a sync
-    local want_list = oracle(S)
+    local want_list = check.oracle(S)
     local bodies = {}
     for _, c in ipairs(want_list) do bodies[c.body] = true end
     for _, body in ipairs(ctx.acked) do
