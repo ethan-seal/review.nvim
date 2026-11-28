@@ -290,6 +290,38 @@ assert.run_test('warnings per store: a corrupt snapshot warns once in each store
   if not ok then error(err, 0) end
 end)
 
+assert.run_test('atomic_write: over a symlink the link stays and its target holds the new bytes', function()
+  local storage = require('review.storage')
+  local dir = vim.fn.tempname() .. '-atomic'
+  vim.fn.mkdir(dir, 'p')
+  local target, link = dir .. '/target', dir .. '/link'
+  write_bytes(target, 'old')
+  assert.truthy(vim.uv.fs_symlink(target, link), 'the link is made')
+  local ok, err = storage.atomic_write(link, 'new')
+  assert.truthy(ok, 'written: ' .. tostring(err))
+  assert.equals(vim.uv.fs_lstat(link).type, 'link', 'the link is still a link')
+  assert.equals(read_bytes(target), 'new', 'its target holds the new bytes')
+  vim.fn.delete(dir, 'rf')
+end)
+
+assert.run_test('atomic_write: an existing file keeps its mode under a umask', function()
+  local storage = require('review.storage')
+  local ffi = require('ffi')
+  pcall(ffi.cdef, 'unsigned int umask(unsigned int mask);')
+  local dir = vim.fn.tempname() .. '-atomic'
+  vim.fn.mkdir(dir, 'p')
+  local path = dir .. '/file'
+  write_bytes(path, 'old')
+  assert.truthy(vim.uv.fs_chmod(path, tonumber('666', 8)), 'mode set to 0666')
+  local previous = ffi.C.umask(tonumber('022', 8))
+  local ok, res, err = pcall(storage.atomic_write, path, 'new')
+  ffi.C.umask(previous)
+  assert.truthy(ok and res, 'written: ' .. tostring(ok and err or res))
+  assert.equals(read_bytes(path), 'new', 'the new bytes')
+  assert.equals(bit.band(vim.uv.fs_stat(path).mode, 511), tonumber('666', 8), 'still 0666')
+  vim.fn.delete(dir, 'rf')
+end)
+
 config.options.storage_file = original_file
 config.options.storage_dir = original_dir
 snapshots._clear_cache()
