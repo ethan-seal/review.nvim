@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-b14i
 title: Copy every adopted snapshot through a temp
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-11-28T14:59:30Z
-updated_at: 2026-11-28T21:19:59Z
+updated_at: 2026-11-28T23:25:21Z
 parent: quickfix-review-nvim-r0oe
 blocking:
     - quickfix-review-nvim-deq9
