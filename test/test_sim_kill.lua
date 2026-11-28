@@ -192,10 +192,11 @@ local TARGETS = { 'pid_open', 'pid_write', 'pid_write', 'locked', 'append', 'tem
 -- a pid file torn to a prefix naming a live store; marker_missing: a marker
 -- temp torn before any change made the marker), C and a third store on
 -- the dead pid, a store on it writing a torn temp anew (a segment's, a
--- marker's), and a store that timed C out taking the lock, or dying
+-- marker's), a store that timed C out taking the lock, or dying, and a
+-- clock step inside a lock attempt
 local COVERAGE = { 'pid_open', 'pid_write_live', 'locked', 'append', 'temp_write', 'marker_write', 'marker_missing',
   'linked', 'seal', 'break', 'reuse_C', 'reuse_D', 'temp_rewritten', 'marker_rewritten', 'blocker_takes',
-  'blocker_dies' }
+  'blocker_dies', 'step_in_attempt' }
 
 -- The kinds of the pending fs call `call` of the actor `name`, whose pid is
 -- `pid`: pid_open (opening the lock's pid file: between the lock's mkdir
@@ -292,7 +293,9 @@ end
 local function run(seed)
   local plan = gen.rng(seed * 19 + 2)
   local S = sim_fs.new(gen.rng(seed * 19 + 1))
-  local res = { trace = S.trace, covered = {} }
+  S.plan_clock(gen.rng(seed * 19 + 11))
+  local clock = gen.rng(seed * 19 + 12)
+  local res = { trace = S.trace, covered = {}, stepped = S.stepped }
   local victim = plan:int(1, 2) == 1 and 'one' or 'two'
   local survivor = victim == 'one' and 'two' or 'one'
   local target = plan:pick(TARGETS)
@@ -365,12 +368,39 @@ local function run(seed)
   -- A no-pid lock's age in the wall clock now: the one reader's seconds
   -- less the directory's mtime
   local function lock_age(before) return (S.wall()) - before.mtime end
+  -- Record that lock's age from now to the call of the returned function:
+  -- now, at every scheduler pick, either side of every clock step. Returns
+  -- the ages (appended to as the run goes) and the function, which records
+  -- the last one and stops watching.
+  local function watch_ages(before)
+    local ages = { lock_age(before) }
+    local on_step, step = S.on_step, S.step
+    local function note() table.insert(ages, lock_age(before)) end
+    S.on_step = function()
+      note()
+      if on_step then on_step() end
+    end
+    S.step = function(ms)
+      res.covered.step_in_attempt = true
+      note()
+      step(ms)
+      note()
+    end
+    return ages, function()
+      note()
+      S.on_step, S.step = on_step, step
+    end
+  end
   -- A lock attempt made alone after the kill, against today's behaviour
   -- (store/lock.lua stale, docs/journal.md): it succeeds within its
   -- deadline, but times out on a lock naming a live store other than the
   -- taker (a reused pid, or a torn pid file naming one), and on one naming
-  -- no pid while it is at most STALE_SECONDS old throughout the wait
-  local function check_attempt(me, before, t0, r)
+  -- no pid while its age is within STALE_SECONDS either way at every pick
+  -- of the attempt, a step inside it included. It succeeds on one whose age
+  -- is beyond at every pick, and either happens otherwise: a step out and
+  -- back between two of the store's age checks goes unseen (Rule C2,
+  -- test/sim_fs.lua).
+  local function check_attempt(me, before, t0, r, ages)
     if not r[1] then return end
     local t1 = S.now_ns
     local ok, err = r[2] == true, r[2] ~= true and r[3] or nil
@@ -380,15 +410,18 @@ local function run(seed)
       if not timed_out then why = 'expected ' .. TIMED_OUT end
       ctx.blocker = ctx.by_pid[before.pid]
     elseif before.kind == 'no pid' then
-      local age0, age1 = before.age, lock_age(before)
-      if age1 <= STALE_SECONDS then
+      local within, beyond = true, true
+      for _, age in ipairs(ages) do
+        if math.abs(age) <= STALE_SECONDS then beyond = false else within = false end
+      end
+      if within then
         if not timed_out then
-          why = 'expected ' .. TIMED_OUT .. ', the directory at most ' .. STALE_SECONDS .. ' s old throughout'
+          why = 'expected ' .. TIMED_OUT .. ', the directory within ' .. STALE_SECONDS .. ' s of now throughout'
         elseif t1 - t0 <= WAIT_NS then
           why = 'timed out before its deadline'
         end
-      elseif age0 > STALE_SECONDS and not ok then
-        why = 'expected success, the directory older than ' .. STALE_SECONDS .. ' s'
+      elseif beyond and not ok then
+        why = 'expected success, the directory more than ' .. STALE_SECONDS .. ' s from now throughout'
       elseif not ok and not timed_out then
         why = 'expected success or ' .. TIMED_OUT
       end
@@ -421,14 +454,21 @@ local function run(seed)
     local me = S.actor
     if not me or ctx.inside[me] then return orig.with_lock(loc, fn, st, fs) end
     local checked = ctx.killed and not ctx.lock_done and (me == survivor or me == 'C')
-    local before, t0
+    local before, t0, ages, stop
     if checked then
       -- Alone: once no other live actor is in the lock, with no other
       -- resumed until it returns
       while others_inside(me) do S.spin() end
       S.only = me
       before, t0 = lock_state(st), S.now_ns
-      if before.kind == 'no pid' then before.age = lock_age(before) end
+      if before.kind == 'no pid' then
+        ages, stop = watch_ages(before)
+        -- In one attempt in two a step lands inside it
+        if clock:int(1, 2) == 1 then
+          local ms = clock:int(1, 4) == 1 and -3600000 or clock:pick({ -1, 1 }) * clock:int(1, 30000)
+          S.step_in(clock:int(1, 80), ms)
+        end
+      end
     end
     ctx.inside[me] = true
     local r = vim.F.pack_len(pcall(orig.with_lock, loc, function()
@@ -440,8 +480,9 @@ local function run(seed)
     end, st, fs))
     ctx.inside[me] = nil
     if checked then
+      if stop then stop() end
       S.only = nil
-      check_attempt(me, before, t0, r)
+      check_attempt(me, before, t0, r, ages)
     end
     if not r[1] then error(r[2], 0) end
     return unpack(r, 2, r.n)
@@ -636,12 +677,13 @@ end
 -- returned success; of the killed store's append, a prefix of whole events;
 -- and the first lock attempt made alone after the kill behaves as today's
 -- lock does (check_attempt). The simulator kills as a real kernel would
--- (test/sim_fs.lua S.kill: torn at a write only, one clock).
+-- (test/sim_fs.lua S.kill: torn at a write only, the clocks the stores read).
 assert.run_test('property: killed store: after a Neovim is killed at any step, the others open a review holding every acknowledged add, and take the lock back', function()
-  local traces, seen = {}, {}
+  local traces, seen, steps = {}, {}, {}
   gen.check('killed store', function(seed)
     local res = run(seed)
     traces[seed] = res.trace
+    vim.list_extend(steps, res.stepped)
     if res.err then error(res.err, 0) end
     for k in pairs(res.covered) do seen[k] = (seen[k] or 0) + 1 end
   end, { listing = function(seed) return listing(traces[seed] or {}) end })
@@ -649,6 +691,8 @@ assert.run_test('property: killed store: after a Neovim is killed at any step, t
     for _, k in ipairs(COVERAGE) do
       assert.truthy((seen[k] or 0) > 0, 'some run covered ' .. k .. ': ' .. vim.inspect(seen))
     end
+    local missing = sim_fs.missing_steps(steps)
+    assert.equals(0, #missing, 'the seeds\' clock steps never were: ' .. table.concat(missing, ', '))
   end
 end)
 
@@ -673,6 +717,91 @@ assert.run_test('killed store: a failure gives its seed, the steps that ran with
   assert.truthy(err:find(listing(run(4).trace), 1, true), 'lists the steps that ran')
   assert.truthy(err:find('%d+%. kill ' .. (run(4).trace[1]:match('^plan: kill (%a+)'))), 'the kill among them')
   assert.equals(err:sub(-#'forced on four'), 'forced on four', 'ends with the assertion')
+end)
+
+assert.run_test('killed store: a failure lists the clock steps among the steps that ran', function()
+  local seed
+  for s = 1, 50 do
+    if listing(run(s).trace):find('clock step', 1, true) then
+      seed = s
+      break
+    end
+  end
+  assert.truthy(seed, 'some seed steps the clock')
+  local saved, trace = vim.env.QFR_SEED, nil
+  vim.env.QFR_SEED = tostring(seed)
+  local ok, err = pcall(gen.check, 'killed store', function(s)
+    trace = run(s).trace
+    error('forced', 0)
+  end, { listing = function() return listing(trace) end })
+  vim.env.QFR_SEED = saved
+  assert.falsy(ok, 'the property failed')
+  local prefix = string.format('killed store: failed on seed %d (QFR_SEED=%d replays it)\n', seed, seed)
+  assert.equals(err:sub(1, #prefix), prefix, 'starts with the name and the seed')
+  assert.truthy(err:find('clock step', 1, true), 'the clock step among the steps')
+  assert.equals(err:sub(-#'forced'), 'forced', 'ends with the assertion')
+end)
+
+---------------------------------------------------------------------------
+-- A step of the wall clock against the lock, by example
+
+-- A lock directory with no pid, left by a killed store, `age` s old when
+-- the wall clock steps by each of `steps` (ms); `holder`, a pid of a live
+-- store, names the lock instead. Then a store takes the lock alone, with
+-- `during` (optional: { picks, ms }) a step that many picks into the
+-- attempt. Returns S, the attempt's ok and error, and how long it ran on
+-- the monotonic clock (ns)
+local function take_after(age, steps, holder, during)
+  local S = sim_fs.new(gen.rng(1))
+  S.mkdirs(sim_fs.ROOT)
+  S.mkdirs(LOC.lock)
+  if holder then
+    S.bind(PID_FILE, holder .. '\n')
+    S.new_store(gen.rng(3), holder)
+  end
+  S.now_ns = S.now_ns + age * 1e9
+  for _, ms in ipairs(steps) do S.step(ms) end
+  if during then S.step_in(during[1], during[2]) end
+  local st = S.new_store(gen.rng(2), 1002)
+  local t0, r = S.now_ns, nil
+  S.run({ { name = 'taker', store = st, co = coroutine.create(function()
+    r = vim.F.pack_len(lock.with_lock(LOC, function() return true end, st, S.fs))
+  end) } })
+  return S, r[1], r[2], S.now_ns - t0
+end
+
+assert.run_test('sim clock step: a lock with no pid 5 s old and a 10 s step forward: the taker breaks it at once, where it would time out without the step', function()
+  local _, ok, _, took = take_after(5, { 10000 })
+  assert.truthy(ok, 'the taker took the lock')
+  assert.truthy(took < WAIT_NS / 10, 'at once, not after the wait')
+  local _, ok2, err2, took2 = take_after(5, {})
+  assert.falsy(ok2, 'without the step it does not')
+  assert.equals(err2, TIMED_OUT, 'it times out')
+  assert.truthy(took2 > WAIT_NS, 'after its deadline')
+end)
+
+assert.run_test('sim clock step: a lock with no pid 12 s old and a 5 s step back: the taker times out, where it would break it without the step', function()
+  local _, ok, err = take_after(12, { -5000 })
+  assert.falsy(ok, 'the taker did not take the lock')
+  assert.equals(err, TIMED_OUT, 'it times out')
+  local _, ok2, _, took2 = take_after(12, {})
+  assert.truthy(ok2, 'without the step it breaks it')
+  assert.truthy(took2 < WAIT_NS / 10, 'at once')
+end)
+
+assert.run_test('sim clock step: a lock with no pid 5 s old and an hour\'s step back: the taker breaks it at once', function()
+  local _, ok, _, took = take_after(5, { -3600000 })
+  assert.truthy(ok, 'the taker took the lock')
+  assert.truthy(took < WAIT_NS / 10, 'at once, not after the wait')
+end)
+
+assert.run_test('sim clock step: a step back of an hour inside a lock wait: the deadline is the monotonic clock\'s, one second', function()
+  local S, ok, err, took = take_after(0, {}, 1001, { 30, -3600000 })
+  assert.equals(#S.stepped, 1, 'the step was taken')
+  assert.truthy(S.stepped[1].waiting, 'inside a wait')
+  assert.falsy(ok, 'the lock a live store holds is not taken')
+  assert.equals(err, TIMED_OUT, 'it times out')
+  assert.truthy(took > WAIT_NS and took < WAIT_NS * 1.1, 'at its deadline: ' .. took / 1e9 .. ' s')
 end)
 
 test_helper.cleanup_test_environment()

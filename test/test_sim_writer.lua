@@ -32,6 +32,7 @@ local function run(seed, opts)
   opts = opts or {}
   local rng = gen.rng(seed * 13 + 1)
   local S = sim_fs.new(rng)
+  S.plan_clock(gen.rng(seed * 13 + 6))
   S.mkdirs(sim_fs.ROOT)
   local stores = { S.new_store(gen.rng(seed * 13 + 2), 1001), S.new_store(gen.rng(seed * 13 + 3), 1002) }
   local added, done = {}, {}
@@ -77,7 +78,7 @@ local function run(seed, opts)
   end)
   config.options.segment_max_bytes = saved_max
   vim.notify = notify
-  local res = { trace = S.trace, contended = S.contended, added = added }
+  local res = { trace = S.trace, contended = S.contended, added = added, stepped = S.stepped }
   if not ok then
     res.err = err
     return res
@@ -131,11 +132,17 @@ end
 
 assert.run_test('property: two stores adding across seals list every successful add once', function()
   local traces = {}
+  local steps = {}
   gen.check('two writers', function(seed)
     local res = run(seed)
     traces[seed] = res.trace
+    vim.list_extend(steps, res.stepped)
     check(res)
   end, { listing = function(seed) return listing(traces[seed] or {}) end })
+  if (vim.env.QFR_SEED or '') == '' then
+    local missing = sim_fs.missing_steps(steps)
+    assert.equals(0, #missing, 'the seeds\' clock steps never were: ' .. table.concat(missing, ', '))
+  end
 end)
 
 assert.run_test('two writers: the same seed gives the same trace', function()

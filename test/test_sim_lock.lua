@@ -219,6 +219,50 @@ assert.run_test('sim clock: an S.only actor asleep: the clock jumps to its wake 
   assert.equals(t0 + WAIT_NS, S.now_ns, 'the clock jumped to the wake time')
 end)
 
+-- The wall clock (test/sim_fs.lua S.step): it steps, the monotonic clock
+-- does not
+assert.run_test('sim clock: a step moves time and gettimeofday by it, and not hrtime', function()
+  local S = clock_sim()
+  local sv = S.new_store(gen.rng(1), 2001).services
+  local h0, t0 = sv.hrtime(), sv.time()
+  local s0, us0 = sv.gettimeofday()
+  S.step(10000)
+  local s1, us1 = sv.gettimeofday()
+  assert.equals(h0, sv.hrtime(), 'hrtime stays')
+  assert.equals(t0 + 10, sv.time(), 'time moves forward by it')
+  assert.equals(s0 + 10, s1, 'gettimeofday\'s seconds move by it')
+  assert.equals(us0, us1, 'its microseconds stay')
+  S.step(-2500)
+  assert.equals(h0, sv.hrtime(), 'hrtime stays')
+  assert.equals(t0 + 7, sv.time(), 'time moves back by it')
+  local s2, us2 = sv.gettimeofday()
+  assert.equals((s1 * 1e6 + us1) - 2500000, s2 * 1e6 + us2, 'gettimeofday moves back by it')
+  assert.equals(S.wall(), sv.time(), 'time is the one reader\'s seconds')
+  assert.equals('clock step -2500.000 ms', S.trace[#S.trace], 'the step is in the trace')
+end)
+
+assert.run_test('sim clock: three steps back over one microsecond: every later stamp differs from every earlier one', function()
+  local S = clock_sim()
+  local seen, n = {}, 0
+  local function stamp(t)
+    local key = string.format('%d.%09d', t.sec, t.nsec)
+    assert.falsy(seen[key], 'stamp ' .. key .. ' given twice')
+    seen[key] = true
+    n = n + 1
+  end
+  for _ = 1, 3 do stamp(S.tick()) end
+  for i = 1, 3 do
+    S.step(-0.001)
+    stamp(S.tick())
+    stamp(S.tick())
+    stamp(S.mkdirs('/sim/d' .. i) or S.dirs['/sim/d' .. i].mtime)
+    stamp(S.bind('/sim/f' .. i, '').mtime)
+  end
+  S.step(-3600000)
+  for _ = 1, 5 do stamp(S.tick()) end
+  assert.equals(n, 3 + 3 * 4 + 5, 'every stamp was checked')
+end)
+
 test_helper.cleanup_test_environment()
 
 return assert

@@ -374,6 +374,7 @@ local function run(seed, opts)
   opts = opts or {}
   local rng = gen.rng(seed * 17 + 1)
   local S = sim_fs.new(rng)
+  S.plan_clock(gen.rng(seed * 17 + 10))
   S.mkdirs(sim_fs.ROOT)
   local ctx = {
     stores = { S.new_store(gen.rng(seed * 17 + 2), 1001), S.new_store(gen.rng(seed * 17 + 3), 1002) },
@@ -549,7 +550,7 @@ local function run(seed, opts)
   config.options.segment_max_bytes = saved_max
   vim.notify = notify
   return { trace = S.trace, err = not ok and err or nil, compared = ctx.compared, regions = ctx.regions,
-    appends = ctx.appends, behind = ctx.behind }
+    appends = ctx.appends, behind = ctx.behind, stepped = S.stepped }
 end
 
 local function listing(trace)
@@ -561,13 +562,18 @@ end
 -- gen.check over run(seed, opts), then check(res); a failure lists the
 -- trace that ran
 local function check_runs(name, opts, check)
-  local traces = {}
+  local traces, steps = {}, {}
   gen.check(name, function(seed)
     local res = run(seed, opts)
     traces[seed] = res.trace
+    vim.list_extend(steps, res.stepped)
     if res.err then error(res.err, 0) end
     if check then check(res) end
   end, { listing = function(seed) return listing(traces[seed] or {}) end })
+  if (vim.env.QFR_SEED or '') == '' then
+    local missing = sim_fs.missing_steps(steps)
+    assert.equals(0, #missing, name .. ': the seeds\' clock steps never were: ' .. table.concat(missing, ', '))
+  end
 end
 
 -- Property. After a sync that does not reload, a store's comments are

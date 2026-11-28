@@ -5,8 +5,9 @@
 -- State: files by inode ({ ino, data, mtime, ctime, mode }), the inode each
 -- file path is bound to, the directories by path ({ ino, mtime, ctime }),
 -- the open handles (fd -> { ino, path, dir, append, owner: the actor that
--- opened it }), the flocks (ino -> the fd holding it), the clock (now_ns)
--- and the process table (alive: pid -> true).
+-- opened it }), the flocks (ino -> the fd holding it), the clocks (now_ns,
+-- the monotonic one; offset_ns, how far the wall clock is from it) and the
+-- process table (alive: pid -> true).
 -- - Open handles: fstat, read and write go through the handle's inode, never
 --   the path, so a handle keeps the file it opened across a rename or a
 --   replacement (S.bind).
@@ -17,13 +18,17 @@
 --   releases it.
 -- - Directories: mkdir of an existing path fails EEXIST; rmdir removes only
 --   an empty directory; rename moves a directory with its entries.
--- - Times: one clock, S.now_ns, which the stores read (S.new_store), stamps
---   every time as a kernel would: a new entry's mtime and ctime; its parent
---   directory's on each create or remove in it (a rename is both); a file's
---   on write and truncation; an inode's ctime on link, unlink and rename.
---   Each fs call that stamps advances it 1 µs (tick), and the scheduler
---   advances it past idle time (S.run); a store's wait only puts its actor
---   asleep until the clock has moved by what it waits.
+-- - Times: two clocks, as on a machine. The monotonic one, S.now_ns, runs
+--   the stores' hrtime and their waits and deadlines; the wall one, S.wall,
+--   is it plus the offset S.step moves and the 1700000000 s epoch, and
+--   runs the stores' time and gettimeofday and stamps every time as a
+--   kernel would: a new entry's mtime and ctime; its parent directory's
+--   on each create or remove in it (a rename is both); a file's on write
+--   and truncation; an inode's ctime on link, unlink and rename.
+--   Each fs call that stamps advances the monotonic clock 1 µs (tick), and
+--   the scheduler advances it past idle time (S.run); a store's wait only
+--   puts its actor asleep until the monotonic clock has moved by what it
+--   waits.
 -- - Processes: a store's pid is alive from S.new_store until S.kill kills
 --   its actor; any other pid is dead.
 -- - Stores (S.new_store): production stores (store/state.lua) on the
@@ -49,24 +54,111 @@ M.EAGAIN = (has_ffi and ffi.os == 'Linux') and 11 or 35
 local function parent(path) return path:match('^(.*)/[^/]+$') end
 local function name(path) return vim.fs.basename(path) end
 
+-- What a set of runs' steps (S.stepped, concatenated) must cover: steps
+-- both ways, one inside a lock wait (an actor asleep), one between a write
+-- and its sync (an actor parked at its fsync) and one an hour back.
+-- Returns the names of what they do not
+function M.missing_steps(steps)
+  local seen = {}
+  for _, s in ipairs(steps) do
+    seen[s.ms > 0 and 'forward' or 'back'] = true
+    if s.waiting then seen['inside a lock wait'] = true end
+    if s.syncing then seen['between a write and a sync'] = true end
+    if s.ms <= -3600000 then seen['an hour back'] = true end
+  end
+  local missing = {}
+  for _, k in ipairs({ 'forward', 'back', 'inside a lock wait', 'between a write and a sync', 'an hour back' }) do
+    if not seen[k] then table.insert(missing, k) end
+  end
+  return missing
+end
+
 -- A new simulation drawing from `rng` (gen_journal's PRNG)
 function M.new(rng)
   local S = { files = {}, paths = {}, dirs = { [''] = true, ['/'] = true }, handles = {}, locks = {}, trace = {},
-    now_ns = 0, next_ino = 1, next_fd = 3, actor = nil, flock_failed = {}, contended = 0,
-    alive = {}, pending = {}, calls = {}, actors = {}, activity = 0 }
+    now_ns = 0, offset_ns = 0, next_ino = 1, next_fd = 3, actor = nil, flock_failed = {}, contended = 0,
+    alive = {}, pending = {}, calls = {}, actors = {}, activity = 0, picks = 0, clock_plan = {}, stepped = {} }
 
-  -- The one reader of the wall clock: the monotonic clock (S.now_ns) plus
-  -- the 1700000000 s epoch, as seconds and nanoseconds. Every wall-clock
-  -- read (the stamps, time, gettimeofday) goes through it.
+  -- The simulated clocks.
+  --
+  -- Property. A simulated run sees the clocks a machine gives, but one
+  -- repeated stamp: the wall clock jumps, the monotonic one does not, and
+  -- the checks judge the store by the ages it could have seen.
+  -- - Rule C1, one reader per clock. Every simulated wall-clock read
+  --   (the stamps, time, gettimeofday, the checks' lock ages) goes through
+  --   S.wall, which adds the offset; hrtime, wake times and the checks'
+  --   own elapsed times and orderings (S.now_ns) read the monotonic clock
+  --   alone. No store deadline reads the wall clock, so a step never fires
+  --   one early or late.
+  -- - Rule C2, the check sees every age. A check of a lock's age (see
+  --   test_sim_kill.lua check_attempt) records it at every pick of its
+  --   attempt, a step's two sides included: a timeout is expected only if
+  --   the age was within STALE_SECONDS either way at every one, a success
+  --   only if it was beyond at every one, and either otherwise, since a
+  --   step out and back between two of the store's age checks goes unseen.
+  -- - Rule C3, no stamp twice. The reader (store/reader.lua) assumes a
+  --   rewrite changes size, inode or ctime; a step back could hand a
+  --   same-size rewrite an earlier ctime, so tick never hands out a stamp
+  --   twice, but moves on to the next unused nanosecond. Not covered: a
+  --   stamp handed out twice (a step back onto an earlier stamp, or coarse
+  --   kernel timestamps), with which a same-size, same-inode rewrite can
+  --   keep its stat identity, which the reader does not detect either.
   local EPOCH = 1700000000
-  local function wall_ns() return S.now_ns end
+  local function wall_ns() return S.now_ns + S.offset_ns end
   local function split(w) return EPOCH + math.floor(w / 1e9), w % 1e9 end
+  -- The wall clock now, as seconds and nanoseconds
   function S.wall() return split(wall_ns()) end
 
-  -- A time stamp from the clock, advanced 1 µs: one per fs call that stamps
+  -- The wall clock steps by `ms` (negative: back), recorded in the trace.
+  -- Only between two scheduler picks, or with no run going (so also while
+  -- an actor runs alone under S.only). Records for the coverage of the
+  -- default seeds in S.stepped: whether an actor was asleep in a wait, or
+  -- parked at an fsync (after its write), at that moment.
+  function S.step(ms)
+    local waiting, syncing = false, false
+    for who, a in pairs(S.actors) do
+      if not a.killed and a.wake ~= nil and a.wake > S.now_ns then waiting = true end
+      local call = S.pending[who]
+      if call and call.op == 'fsync' then syncing = true end
+    end
+    S.offset_ns = S.offset_ns + math.floor(ms * 1e6 + 0.5)
+    table.insert(S.trace, string.format('clock step %+.3f ms', ms))
+    table.insert(S.stepped, { ms = ms, waiting = waiting, syncing = syncing })
+  end
+
+  -- Seeded steps from `rng`, taken when S.run reaches their pick: up to
+  -- three, each up to 30 s either way, and in one run in four one of them
+  -- back of an hour
+  function S.plan_clock(rng)
+    local n = rng:int(0, 3)
+    local hour = rng:int(1, 4) == 1
+    if hour and n == 0 then n = 1 end
+    local plan, at = {}, 0
+    for i = 1, n do
+      at = at + rng:int(1, 60)
+      plan[i] = { at = at, ms = rng:pick({ -1, 1 }) * rng:int(1, 30000) }
+    end
+    if hour then plan[rng:int(1, n)].ms = -3600000 end
+    S.clock_plan = plan
+  end
+
+  -- One more step of `ms`, taken before the pick `picks` picks after the
+  -- last one, in its place in the plan's order
+  function S.step_in(picks, ms)
+    local at, i = S.picks + picks, #S.clock_plan + 1
+    while i > 1 and S.clock_plan[i - 1].at > at do i = i - 1 end
+    table.insert(S.clock_plan, i, { at = at, ms = ms })
+  end
+
+  -- A time stamp from the wall clock, the monotonic one advanced 1 µs: one
+  -- per fs call that stamps
+  local given = {}
   local function tick()
     S.now_ns = S.now_ns + 1000
-    local sec, nsec = split(wall_ns())
+    local w = wall_ns()
+    while given[w] do w = w + 1 end
+    given[w] = true
+    local sec, nsec = split(w)
     return { sec = sec, nsec = nsec }
   end
   local function stat_of(f)
@@ -506,11 +598,11 @@ function M.new(rng)
   --   (local/.gitignore, events/.gitattributes) or the pid file, so the torn
   --   bytes a reader can meet are a segment's tail and a pid file; a torn
   --   temp never reaches its name.
-  -- - Rule 2, one clock. Every timestamp the lock's staleness and the
-  --   reader's stat identity read, and every lock wait's deadline, run on
-  --   the clock the stores read (S.now_ns): a lock directory's mtime moves
-  --   when its pid file is created, and a segment's ctime when its temp name
-  --   is removed.
+  -- - Rule 2, the clocks the stores read. Every timestamp the lock's
+  --   staleness and the reader's stat identity read is on the wall clock
+  --   the stores read (S.wall), and every lock wait's deadline on the
+  --   monotonic one (S.now_ns): a lock directory's mtime moves when its pid
+  --   file is created, and a segment's ctime when its temp name is removed.
   -- Not covered: the wait for the parent to reap: the pid is dead at once,
   -- as a parent that reaps at once would make it; a slow reaper only delays
   -- the break.
@@ -572,6 +664,9 @@ function M.new(rng)
     local rechecked
     while true do
       for _, a in ipairs(actors) do S.actors[a.name] = a end
+      while S.clock_plan[1] and S.clock_plan[1].at <= S.picks do
+        S.step(table.remove(S.clock_plan, 1).ms)
+      end
       if S.on_step then S.on_step() end
       local live = {}
       for _, a in ipairs(actors) do
@@ -612,6 +707,7 @@ function M.new(rng)
         end
       end
       local a = ready[rng:int(1, #ready)]
+      S.picks = S.picks + 1
       a.wake = nil
       S.actor = a.name
       local ok, err
