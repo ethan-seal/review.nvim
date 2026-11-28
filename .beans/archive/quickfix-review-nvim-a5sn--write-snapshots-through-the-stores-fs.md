@@ -1,13 +1,13 @@
 ---
 # quickfix-review-nvim-a5sn
 title: Write snapshots through the store's fs
-status: todo
+status: completed
 type: task
 priority: normal
 tags:
     - refactor
 created_at: 2026-11-23T23:10:27Z
-updated_at: 2026-11-26T21:14:16Z
+updated_at: 2026-11-28T23:07:51Z
 parent: quickfix-review-nvim-r0oe
 blocked_by:
     - quickfix-review-nvim-7crw
