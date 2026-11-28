@@ -887,6 +887,27 @@ storage_test(':ReviewHistory shows filenames relative to the cwd, not the root',
   assert.truthy(rows[1].text:find(file .. ':1', 1, true), 'shown in the line')
 end)
 
+-- The lines :ReviewHistory prints for `id`
+local function printed_history(id)
+  local lines = {}
+  local original = _G.print
+  _G.print = function(...) table.insert(lines, table.concat(vim.tbl_map(tostring, { ... }), ' ')) end
+  local ok, err = pcall(function() require('review').history(id) end)
+  _G.print = original
+  if not ok then error(err, 0) end
+  return lines
+end
+
+storage_test(':ReviewHistory on a review without segments says so', function()
+  restart({ storage_file = vim.fn.tempname() .. '-history.json' })
+  local _, store = mods()
+  local events = store.events_dir()
+  assert.falsy(vim.uv.fs_stat(events), 'no events folder')
+  assert.equals(table.concat(printed_history(), '\n'), 'No review history yet', 'no folder')
+  vim.fn.mkdir(events, 'p')
+  assert.equals(table.concat(printed_history(), '\n'), 'no segments in ' .. events, 'an empty folder')
+end)
+
 storage_test('a log written with absolute filenames loads unchanged, its bytes untouched', function()
   local a, file = make_repo('sigma')
   cd(a)
