@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-tsfm
 title: Refuse comments on git-ignored files when the review is in the repo
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-08T04:29:50Z
-updated_at: 2026-11-21T14:35:34Z
+updated_at: 2026-11-28T23:14:37Z
 parent: quickfix-review-nvim-jto9
 ---
 
