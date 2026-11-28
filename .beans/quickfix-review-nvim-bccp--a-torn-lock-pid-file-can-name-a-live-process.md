@@ -1,12 +1,13 @@
 ---
 # quickfix-review-nvim-bccp
 title: A torn lock pid file can name a live process
-status: draft
+status: todo
 type: bug
+priority: normal
 tags:
     - finding
 created_at: 2026-11-20T18:32:02Z
-updated_at: 2026-11-20T18:32:02Z
+updated_at: 2026-11-28T03:44:57Z
 ---
 
 **Claim: a lock pid file left holding only a prefix of its digits names a different pid [E1][E2]; while a process with that pid lives, or belongs to another user, the mkdir lock is not broken and every write times out [E3][E4], a case the docs do not name [E5]. Whether a kill or a failed flush can leave such a file is the Question.**

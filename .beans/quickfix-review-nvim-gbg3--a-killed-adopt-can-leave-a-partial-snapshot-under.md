@@ -1,12 +1,13 @@
 ---
 # quickfix-review-nvim-gbg3
 title: A killed adopt can leave a partial snapshot under its sha
-status: draft
+status: todo
 type: bug
+priority: normal
 tags:
     - finding
 created_at: 2026-11-20T18:32:02Z
-updated_at: 2026-11-20T18:32:02Z
+updated_at: 2026-11-28T03:51:48Z
 ---
 
 **Claim: a `qfr.lua adopt` into a project outside Git that is killed mid-copy leaves a short snapshot under its sha name [E1][E2][E3], and no later adopt replaces it, since the project then holds a review and adopt refuses [E4][E5].**
