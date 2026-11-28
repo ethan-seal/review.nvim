@@ -252,6 +252,44 @@ assert.run_test('sweep: stale tmp files of dead pids are removed; live-pid and r
   assert.truthy(vim.uv.fs_stat(foreign), 'a name the plugin does not write in the review dir: kept')
 end)
 
+-- Two stores on one review (store/state.lua) each have their own cache and warned set
+
+local function two_stores()
+  local state = require('review.store.state')
+  local loc = require('review.store.location').resolve()
+  local function review() return loc end
+  return state.new({ review = review }), state.new({ review = review })
+end
+
+assert.run_test('one cache per store: a snapshot cached in A is not served to B', function()
+  use_dir()
+  local a, b = two_stores()
+  local sha = snapshots.put({ 'one', 'two' })
+  same_lines(a:run(snapshots.get, sha), { 'one', 'two' }, 'A reads it')
+  os.remove(store.snapshots_dir() .. '/' .. sha)
+  assert.equals(b:run(snapshots.get, sha), nil, 'B has not cached it: nil')
+  same_lines(a:run(snapshots.get, sha), { 'one', 'two' }, 'A still has it')
+end)
+
+assert.run_test('warnings per store: a corrupt snapshot warns once in each store', function()
+  use_dir()
+  local a, b = two_stores()
+  local sha = snapshots.put({ 'good' })
+  write_bytes(store.snapshots_dir() .. '/' .. sha, 'bad\n')
+  local warnings = {}
+  local original = vim.notify
+  vim.notify = function(msg, level) table.insert(warnings, { msg = msg, level = level }) end
+  local ok, err = pcall(function()
+    a:run(snapshots.get, sha)
+    a:run(snapshots.get, sha)
+    assert.length(warnings, 1, 'twice in A: warned once')
+    b:run(snapshots.get, sha)
+    assert.length(warnings, 2, 'in B: warned once more')
+  end)
+  vim.notify = original
+  if not ok then error(err, 0) end
+end)
+
 config.options.storage_file = original_file
 config.options.storage_dir = original_dir
 snapshots._clear_cache()

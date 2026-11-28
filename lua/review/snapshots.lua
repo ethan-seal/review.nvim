@@ -30,13 +30,13 @@ local state = require('review.store.state')
 
 local uv = vim.uv or vim.loop
 
--- Snapshots read recently, most recent last: { path, lines }. Keyed by path,
--- so a snapshot of another project's dir is never served after :cd.
+-- Per store (state.slot; a new store starts empty, as a restarted Neovim
+-- does): `cache`, the snapshots read recently, most recent last:
+-- { path, lines }, keyed by path so a snapshot of another project's dir is
+-- never served after :cd; and `warned`, the corrupt snapshot paths already
+-- warned about, so a redraw loop warns once.
 local CACHE_SIZE = 8
-local cache = {}
-
--- Warned-about corrupt snapshot paths, so a redraw loop warns once
-local warned = {}
+local slot = state.slot('snapshots', function() return { cache = {}, warned = {} } end)
 
 local function canonical(lines)
   local out = {}
@@ -58,6 +58,7 @@ local function is_sha(sha)
 end
 
 local function cache_get(path)
+  local cache = slot().cache
   for i, entry in ipairs(cache) do
     if entry.path == path then
       table.remove(cache, i)
@@ -68,6 +69,7 @@ local function cache_get(path)
 end
 
 local function cache_put(path, lines)
+  local cache = slot().cache
   table.insert(cache, { path = path, lines = lines })
   if #cache > CACHE_SIZE then table.remove(cache, 1) end
 end
@@ -134,6 +136,7 @@ function M.get(sha)
   if not content then return nil end
 
   if content:sub(-1) ~= '\n' or vim.fn.sha256(content) ~= sha:lower() then
+    local warned = slot().warned
     if not warned[path] then
       warned[path] = true
       vim.notify('review: snapshot ' .. path .. ' is corrupt (content does not match its hash); ignoring it',
@@ -148,10 +151,12 @@ function M.get(sha)
   return vim.list_extend({}, lines)
 end
 
--- Forget the cached snapshots (for tests)
+-- Forget the current store's cached snapshots and warnings (for tests),
+-- emptying the tables in place
 function M._clear_cache()
-  cache = {}
-  warned = {}
+  local s = slot()
+  for k in pairs(s.cache) do s.cache[k] = nil end
+  for k in pairs(s.warned) do s.warned[k] = nil end
 end
 
 return M
