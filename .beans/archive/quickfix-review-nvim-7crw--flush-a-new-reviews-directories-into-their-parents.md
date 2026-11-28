@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-7crw
 title: Flush a new review's directories into their parents
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-11-22T21:01:14Z
-updated_at: 2026-11-22T22:14:34Z
+updated_at: 2026-11-28T04:41:46Z
 parent: quickfix-review-nvim-dl1m
 ---
 
