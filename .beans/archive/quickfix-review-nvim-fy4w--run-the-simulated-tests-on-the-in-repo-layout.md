@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-fy4w
 title: Run the simulated tests on the in-repo layout
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-22T20:51:54Z
-updated_at: 2026-11-22T22:14:34Z
+updated_at: 2026-11-28T23:31:22Z
 parent: quickfix-review-nvim-dl1m
 ---
 
