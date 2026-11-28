@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-kjcc
 title: Break a pid-less lock whose time lies ahead of the clock
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-11-22T21:45:59Z
-updated_at: 2026-11-22T22:14:34Z
+updated_at: 2026-11-28T23:34:53Z
 parent: quickfix-review-nvim-dl1m
 ---
 
