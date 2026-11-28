@@ -3,21 +3,23 @@
 title: Simulate clock jumps, freezes and power cuts in the crash tests
 status: todo
 type: epic
+priority: normal
 created_at: 2026-11-22T22:14:34Z
-updated_at: 2026-11-22T22:14:34Z
+updated_at: 2026-11-28T21:14:55Z
 ---
 
 ## Review
 
-**Decision: Grow the crash tests from kills to the other ways a real machine misbehaves: clock jumps, frozen processes and power cuts, on the default layout.**
+**Decision: Grow the crash tests from kills to clock jumps, frozen processes and power cuts, with the review kept in the repo, the default.**
+- The other ways a real machine misbehaves, not only a killed Neovim.
 
-- Deterministic simulation testing: seeded runs of the plugin's own store code on a fake disk, each replayable with `QFR_SEED=<n>`.
+- Deterministic simulation testing: repeatable runs of the plugin's own save and load code against a fake disk, each replayable with `QFR_SEED=<n>`.
 - Tests only, except where a run finds a real fault: the two bugs below were found while planning it and are fixed first.
-- Follows quickfix-review-nvim-lmmg, which built the simulator, two writers, the journal properties and kills.
+- Follows quickfix-review-nvim-lmmg, which built the fake disk and the tests where two Neovims save to one review at once, or one is killed mid-save.
 
 **Breaks or can't be undone:** nothing.
 
-**Not in this epic:** crashes during snapshot writes and `qfr.lua adopt`, which need those parts on the shared path to disk first, quickfix-review-nvim-r0oe; a disk that lies about flushes, not planned.
+**Not in this epic:** crashes while saving a snapshot (the copy of a commented file) or running `qfr.lua adopt`, which need those parts to save through the path the tests already fake, quickfix-review-nvim-r0oe; a disk that reports data saved before it is, not planned.
 
 **My choices, unconfirmed:** none beyond each bean's own.
 
@@ -30,10 +32,11 @@ updated_at: 2026-11-22T22:14:34Z
 | Bean | What | Blast radius | Workable now |
 |---|---|---|---|
 | quickfix-review-nvim-fy4w | Run the simulated tests on the in-repo layout | tests | yes |
-| quickfix-review-nvim-6ttv | Wait on the simulated clock and skip idle time | tests | yes |
-| quickfix-review-nvim-kjcc (bug) | Break a pid-less lock whose time lies ahead of the clock | every add after a crash and a clock set back | yes |
-| quickfix-review-nvim-7crw (bug) | Flush a new review's directories into their parents | the first add in a new project | yes |
-| quickfix-review-nvim-ypnq | Step the simulated wall clock | tests | after 6ttv, kjcc |
+| quickfix-review-nvim-6ttv | Make the tests' waits use fake time so they run fast | tests | yes |
+| quickfix-review-nvim-kjcc (bug) | Stop adds timing out after a Neovim crashed taking the lock and the clock was then set back | every add after a crash and a clock set back | yes |
+| quickfix-review-nvim-7crw (bug) | Keep a new project's first review after a power cut | the first add in a new project | yes |
+| quickfix-review-nvim-bccp (finding) | Whether a crash or a full disk while taking the lock can make every later add time out until the lock folder is deleted | every add after such a crash, if it can happen | yes; blocks no other bean |
+| quickfix-review-nvim-ypnq | Let the tests set the clock forward or back | tests | after 6ttv, kjcc |
 | quickfix-review-nvim-8dkr | Freeze a simulated Neovim or suspend the machine | tests | after 6ttv, ypnq |
 | quickfix-review-nvim-djkn | Cut the power at any step of a seeded run | tests | after 6ttv, ypnq, fy4w, 7crw |
 

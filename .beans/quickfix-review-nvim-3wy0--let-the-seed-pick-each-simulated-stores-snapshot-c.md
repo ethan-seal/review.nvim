@@ -1,10 +1,11 @@
 ---
 # quickfix-review-nvim-3wy0
 title: Let the seed pick each simulated store's snapshot cache size, 0 included
-status: draft
+status: todo
 type: task
+priority: normal
 created_at: 2026-11-24T17:17:38Z
-updated_at: 2026-11-24T17:17:38Z
+updated_at: 2026-11-28T21:20:38Z
 parent: quickfix-review-nvim-r0oe
 blocked_by:
     - quickfix-review-nvim-sctl

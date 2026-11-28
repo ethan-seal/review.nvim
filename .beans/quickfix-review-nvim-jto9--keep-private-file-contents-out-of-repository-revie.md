@@ -5,7 +5,7 @@ status: todo
 type: epic
 priority: normal
 created_at: 2026-11-21T14:31:33Z
-updated_at: 2026-11-22T01:40:51Z
+updated_at: 2026-11-28T22:12:24Z
 ---
 
 ## Review
@@ -16,14 +16,14 @@ updated_at: 2026-11-22T01:40:51Z
 
 | Bean | Scope | Workable after |
 |---|---|---|
-| quickfix-review-nvim-tsfm | Check file eligibility when adding a comment | No dependency |
-| quickfix-review-nvim-misy | Share snapshot capture across add, save and re-anchor | No dependency |
-| quickfix-review-nvim-25nl | Skip snapshots on save and re-anchor when a file is ineligible | quickfix-review-nvim-tsfm, quickfix-review-nvim-misy |
-| quickfix-review-nvim-fm32 | Check the journal before adopting it into a repository | quickfix-review-nvim-tsfm, quickfix-review-nvim-25nl |
-| quickfix-review-nvim-rl68 | Copy only snapshots referenced by adopted events | No dependency |
+| quickfix-review-nvim-tsfm | Refuse a new comment on a file Git ignores or that is outside the repository | No dependency |
+| quickfix-review-nvim-misy | Copy files into snapshots/ the same way when you add a comment, save a file or run `:ReviewReanchor` (no visible change) | No dependency |
+| quickfix-review-nvim-25nl | Save and `:ReviewReanchor` copy no file that Git ignores or that is outside the repository | quickfix-review-nvim-tsfm, quickfix-review-nvim-misy |
+| quickfix-review-nvim-fm32 | `qfr.lua adopt` into a repository refuses a review with a comment on a file Git ignores or that is outside the repository, naming the file | quickfix-review-nvim-tsfm, quickfix-review-nvim-25nl |
+| quickfix-review-nvim-rl68 | `qfr.lua adopt` copies only the snapshots that the adopted comments use | No dependency |
 
 ## Acceptance
 
-- Add, save and re-anchor use the same Git eligibility rule for repository reviews.
-- Adoption checks the copied journal and only copies snapshots referenced by its events.
+- Adding a comment, saving a file and `:ReviewReanchor` all apply the same test, whether Git ignores the file or it is outside the repository, to reviews stored in the repository.
+- `qfr.lua adopt` into a repository refuses such a review, and copies only the snapshots that the adopted comments use.
 - Existing review data is left in place.

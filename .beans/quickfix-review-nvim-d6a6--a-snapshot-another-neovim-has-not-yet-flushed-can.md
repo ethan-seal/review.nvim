@@ -7,14 +7,14 @@ priority: normal
 tags:
     - finding
 created_at: 2026-11-23T23:33:51Z
-updated_at: 2026-11-28T03:26:23Z
-parent: quickfix-review-nvim-dl1m
+updated_at: 2026-11-28T21:14:41Z
+parent: quickfix-review-nvim-r0oe
 blocked_by:
     - quickfix-review-nvim-djkn
     - quickfix-review-nvim-a5sn
 ---
 
-**Claim: a power cut can lose the snapshot of a comment reported saved, when another Neovim had renamed that snapshot into place but not yet flushed its folder: `snapshots.put` takes the file as saved without flushing it [E1][E2][E3][E4].**
+**Claim: a power cut can lose the snapshot of a comment reported saved, when another Neovim had renamed that snapshot into place but not yet flushed its folder: `snapshots.put` takes the file as saved without fsyncing its folder [E1][E2][E3][E4].**
 
 **Found by:** the review round of quickfix-review-nvim-deq9, 2026-11-23. **If true:** after the cut the comment is listed but its snapshot is gone, so it is anchored by its lines alone. A new snapshots folder never flushed into its parent is quickfix-review-nvim-7crw's, not this.
 
@@ -43,5 +43,5 @@ Can a power cut lose a snapshot that an acknowledged add or anchor update names,
 
 ## Then
 
-- If yes: a task bean, "Flush an existing snapshot before an add names it", blocking quickfix-review-nvim-deq9.
+- If yes: a task bean, "Fsync an existing snapshot's folder before an add names it", blocking quickfix-review-nvim-deq9.
 - If no: scrap this bean, with the answer as the reason, and unblock quickfix-review-nvim-deq9.

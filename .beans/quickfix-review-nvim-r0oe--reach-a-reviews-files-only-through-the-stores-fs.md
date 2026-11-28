@@ -5,7 +5,7 @@ status: todo
 type: epic
 priority: normal
 created_at: 2026-11-22T21:34:30Z
-updated_at: 2026-11-23T23:45:03Z
+updated_at: 2026-11-28T21:14:41Z
 ---
 
 ## Review
@@ -20,7 +20,7 @@ updated_at: 2026-11-23T23:45:03Z
 
 **Not in this epic:** the files you comment on, which are not review storage, not planned; the file you export to, which is written as now.
 
-**My choices, unconfirmed:** one task per part (snapshots, temp cleanup, adopt, :ReviewHistory), plus one for the shared atomic write, each changing only how that part reaches disk.
+**My choices, unconfirmed:** one task per part (snapshots, temp cleanup, adopt, :ReviewHistory), plus one for the all-or-nothing file write that snapshots and your export file share (a reader sees the old file or the new one, never half of it), each changing only how that part reaches disk.
 
 ## Background
 
@@ -43,9 +43,13 @@ Direct calls left on review storage, by module:
 | quickfix-review-nvim-iwmx `atomic_write` takes an fs; `file.disk` gains `realpath`, `fchmod` | snapshot and export writes | yes |
 | quickfix-review-nvim-y13m The temp sweep through the store's fs (adds `lstat`, `rmtree`) | the startup sweep only | yes |
 | quickfix-review-nvim-14e9 `:ReviewHistory`'s listing, reads and stat through the store's fs (`log.read` takes an fs) | the history view | yes |
-| quickfix-review-nvim-a5sn Snapshots through the store's fs | every comment add, save and re-anchor | after quickfix-review-nvim-7crw and quickfix-review-nvim-iwmx |
+| quickfix-review-nvim-sctl The snapshot cache kept in the store, not the module | snapshot reads; tests | yes |
+| quickfix-review-nvim-b14i Adopt copies each snapshot through a temp (bug) | `qfr.lua adopt` outside Git only | yes (quickfix-review-nvim-gbg3 is completed) |
+| quickfix-review-nvim-a5sn Snapshots through the store's fs | every comment add, save and re-anchor | after quickfix-review-nvim-7crw, quickfix-review-nvim-iwmx and quickfix-review-nvim-sctl |
 | quickfix-review-nvim-koc9 `qfr.lua adopt` through the store's fs (adds `entries`) | `qfr.lua adopt` only | after quickfix-review-nvim-rl68, quickfix-review-nvim-fm32, quickfix-review-nvim-iwmx, quickfix-review-nvim-y13m and quickfix-review-nvim-14e9 |
-| quickfix-review-nvim-deq9 Simulated kills and power cuts during snapshot writes and adopt | tests only | after quickfix-review-nvim-a5sn, quickfix-review-nvim-koc9, quickfix-review-nvim-djkn, and the findings quickfix-review-nvim-gbg3 and quickfix-review-nvim-d6a6 |
+| quickfix-review-nvim-d6a6 A snapshot another Neovim has not yet flushed can be taken as saved (bug) | every comment add | after quickfix-review-nvim-a5sn and quickfix-review-nvim-djkn |
+| quickfix-review-nvim-deq9 Simulated kills and power cuts during snapshot writes and adopt | tests only | after quickfix-review-nvim-a5sn, quickfix-review-nvim-koc9, quickfix-review-nvim-djkn, quickfix-review-nvim-sctl, quickfix-review-nvim-b14i, and the findings quickfix-review-nvim-gbg3 and quickfix-review-nvim-d6a6 |
+| quickfix-review-nvim-3wy0 (draft) The seed picks each simulated store's snapshot cache size, 0 included | tests only | after quickfix-review-nvim-sctl, quickfix-review-nvim-deq9 and quickfix-review-nvim-djkn |
 
 ## Shared hazards
 
