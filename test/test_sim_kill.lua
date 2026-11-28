@@ -19,6 +19,7 @@ local journal = require('review.store.journal')
 local lock = require('review.store.lock')
 local log = require('review.log')
 local segment = require('review.store.segment')
+local location = require('review.store.location')
 local store = require('review.store')
 local sync = require('review.store.sync')
 
@@ -26,6 +27,19 @@ local LOC = sim_fs.LOC
 local EVENTS = LOC.events
 local PID_FILE = LOC.lock .. '/pid'
 local LOCK_EX_NB = 6
+
+-- The temp of the segment a store of pid `pid` creates: in the review's
+-- local/tmp, never beside the events dir
+local function seg_tmp(pid) return LOC.tmp .. '/events.tmp.' .. pid end
+-- The marker files an in-repo review gets on first use, and what each holds
+local GITIGNORE, GITATTRIBUTES = LOC.dir .. '/local/.gitignore', EVENTS .. '/.gitattributes'
+local MARKERS = { [GITIGNORE] = '*\n', [GITATTRIBUTES] = '*.jsonl merge=union\n' }
+-- The marker a write to `path` is to the temp of, for a store of pid `pid`
+local function marker_of_temp(path, pid)
+  for marker in pairs(MARKERS) do
+    if path == LOC.tmp .. '/' .. vim.fn.fnamemodify(marker, ':t') .. '.tmp.' .. pid then return marker end
+  end
+end
 
 -- The path a pending fs call is about: its own, or its fd's
 local function path_of(S, call)
@@ -51,7 +65,7 @@ local function ts(t) return string.format('%d.%09d', t.sec, t.nsec) end
 -- Returns S, and the call it was killed at
 local function kill_one(at, bytes, setup)
   local S = sim_fs.new(gen.rng(1))
-  S.mkdirs('/sim')
+  S.mkdirs(sim_fs.ROOT)
   if setup then setup(S) end
   local st = S.new_store(gen.rng(2), 1001)
   local killed
@@ -128,7 +142,7 @@ assert.run_test('sim kill: killed after the pid file\'s open, before its write l
 end)
 
 assert.run_test('sim kill: killed between a segment\'s link and its temp\'s removal: a later removal of the temp changes the segment\'s ctime', function()
-  local seg1, tmp = segment.path(EVENTS, 1), EVENTS .. '.tmp.1001'
+  local seg1, tmp = segment.path(EVENTS, 1), seg_tmp(1001)
   local S = kill_one(function(call, S)
     return call.op == 'unlink' and call.path == tmp and S.paths[tmp] ~= nil and S.paths[tmp] == S.paths[seg1]
   end)
@@ -142,7 +156,7 @@ assert.run_test('sim kill: killed between a segment\'s link and its temp\'s remo
 end)
 
 assert.run_test('sim kill: killed at a link or a rename: it is not done', function()
-  local seg1, tmp = segment.path(EVENTS, 1), EVENTS .. '.tmp.1001'
+  local seg1, tmp = segment.path(EVENTS, 1), seg_tmp(1001)
   local S = kill_one(function(call) return call.op == 'link' and call.to == seg1 end)
   assert.falsy(S.paths[seg1], 'the link is not done')
   assert.truthy(data_of(S, tmp):match('^[^\n]+\n$'), 'the temp holds its whole header')
@@ -171,20 +185,23 @@ local C_PID = 1003
 local EARLIER_PID = 999
 -- Where a kill is aimed: the first fs call of that kind (see kinds_of) the
 -- victim parks at once it has parked at `after` calls; 'any': that call
-local TARGETS = { 'pid_open', 'pid_write', 'pid_write', 'locked', 'append', 'temp_write', 'linked', 'seal', 'break',
-  'any', 'any' }
+local TARGETS = { 'pid_open', 'pid_write', 'pid_write', 'locked', 'append', 'temp_write', 'marker_write', 'linked',
+  'seal', 'break', 'any', 'any' }
 -- What the default seeds must cover: kills landing in each kind (locked:
 -- leaving a lock directory the next lock attempt alone finds; pid_write_live:
--- a pid file torn to a prefix naming a live store), C and a third store on
--- the dead pid, a store on it writing a torn temp anew, and a store that
--- timed C out taking the lock, or dying
-local COVERAGE = { 'pid_open', 'pid_write_live', 'locked', 'append', 'temp_write', 'linked', 'seal', 'break',
-  'reuse_C', 'reuse_D', 'temp_rewritten', 'blocker_takes', 'blocker_dies' }
+-- a pid file torn to a prefix naming a live store; marker_missing: a marker
+-- temp torn before any change made the marker), C and a third store on
+-- the dead pid, a store on it writing a torn temp anew (a segment's, a
+-- marker's), and a store that timed C out taking the lock, or dying
+local COVERAGE = { 'pid_open', 'pid_write_live', 'locked', 'append', 'temp_write', 'marker_write', 'marker_missing',
+  'linked', 'seal', 'break', 'reuse_C', 'reuse_D', 'temp_rewritten', 'marker_rewritten', 'blocker_takes',
+  'blocker_dies' }
 
 -- The kinds of the pending fs call `call` of the actor `name`, whose pid is
 -- `pid`: pid_open (opening the lock's pid file: between the lock's mkdir
 -- and the pid write), pid_write, append (a write to a segment), temp_write
--- (to its new segment's temp), linked (removing its temp, already linked to
+-- (to its new segment's temp), marker_write (to the temp of a marker file),
+-- linked (removing its temp, already linked to
 -- a segment), locked (in the locked function: both locks held), seal (in
 -- the creation of segment 2 or later), break (moving a stale lock aside,
 -- or removing it there)
@@ -192,11 +209,12 @@ local function kinds_of(S, ctx, name, pid, call)
   local k = {}
   if not call then return k end
   local path = path_of(S, call)
-  local tmp = EVENTS .. '.tmp.' .. pid
+  local tmp = seg_tmp(pid)
   if call.op == 'open' and path == PID_FILE and call.flags == 'w' then k.pid_open = true end
   if call.op == 'write' then
     if path == PID_FILE then k.pid_write = true end
     if path == tmp then k.temp_write = true end
+    if path and marker_of_temp(path, pid) then k.marker_write = true end
     if path and path:match('^' .. vim.pesc(EVENTS) .. '/%d+%.jsonl$') then k.append = true end
   end
   if call.op == 'unlink' and path == tmp and S.paths[tmp] then
@@ -279,11 +297,13 @@ local function run(seed)
   local survivor = victim == 'one' and 'two' or 'one'
   local target = plan:pick(TARGETS)
   local after = target == 'break' and 0 or plan:int(0, 150)
+  -- Half the marker kills come before any marker is made
+  if target == 'marker_write' and plan:int(1, 2) == 1 then after = 0 end
   local reuse = plan:pick({ 'none', 'C', 'D', 'D syncing only' })
   local dead = PIDS[victim]
   table.insert(S.trace, string.format('plan: kill %s at %s after %d calls; on its pid: %s', victim, target, after,
     reuse == 'none' and 'no store' or reuse))
-  S.mkdirs('/sim')
+  S.mkdirs(sim_fs.ROOT)
   if target == 'break' or plan:int(1, 4) == 1 then
     S.mkdirs(LOC.lock)
     S.bind(PID_FILE, EARLIER_PID .. '\n')
@@ -384,7 +404,16 @@ local function run(seed)
 
   -- Instruments: the lock attempts, the locked functions, the segments
   -- created and the appends
-  local orig = { with_lock = lock.with_lock, create = segment.create, append = log.append }
+  local orig = { with_lock = lock.with_lock, create = segment.create, append = log.append,
+    seed_markers = location.seed_markers }
+  -- A store on the dead pid seeding markers rewrites the temps of its name
+  location.seed_markers = function(loc, fs)
+    local me = S.actor
+    if ctx.killed and me and me ~= victim and stores[me] and stores[me].services.pid() == dead then
+      ctx.seeded_dead = true
+    end
+    return orig.seed_markers(loc, fs)
+  end
   lock.with_lock = function(loc, fn, st, fs)
     local me = S.actor
     if not me or ctx.inside[me] then return orig.with_lock(loc, fn, st, fs) end
@@ -460,7 +489,18 @@ local function run(seed)
     if k.temp_write then
       ctx.torn = { tmp = path_of(S, call), ino = S.handles[call.fd].ino, n = ctx.creating[victim] }
     end
+    local marker = k.marker_write and marker_of_temp(path_of(S, call), dead)
+    local marker_ino = marker and S.paths[marker]
+    if marker then
+      ctx.torn_marker = { marker = marker, tmp = path_of(S, call), ino = S.handles[call.fd].ino }
+      if not marker_ino then res.covered.marker_missing = true end
+    end
     S.kill(victim)
+    -- A kill mid-write of a marker's temp leaves the marker as it was: there
+    -- only if an earlier change made it
+    if marker and S.paths[marker] ~= marker_ino then
+      error('the kill mid-write of the temp of ' .. marker .. ' changed the marker', 0)
+    end
     ctx.killed, ctx.inflight, ctx.killed_locked = true, inflight, k.locked
     if inflight and inflight.write then inflight.write.n = #S.files[inflight.write.ino].data - inflight.write.at end
     if third then
@@ -468,7 +508,7 @@ local function run(seed)
       stores.three, ctx.by_pid[dead] = third.store, 'three'
       res.covered.reuse_D = true
     end
-    for _, kind in ipairs({ 'pid_open', 'append', 'temp_write', 'linked', 'seal', 'break' }) do
+    for _, kind in ipairs({ 'pid_open', 'append', 'temp_write', 'marker_write', 'linked', 'seal', 'break' }) do
       if k[kind] then res.covered[kind] = true end
     end
     local torn_pid = k.pid_write and tonumber((data_of(S, PID_FILE) or ''):match('^%d+'))
@@ -545,8 +585,34 @@ local function run(seed)
     if ctx.torn and S.paths[segment.path(EVENTS, ctx.torn.n)] == ctx.torn.ino then
       error('the torn temp of segment ' .. ctx.torn.n .. ' reached its name', 0)
     end
+    -- Every temp is under local/tmp, and both markers are whole: the next
+    -- change made them
+    for path in pairs(S.paths) do
+      if path:find('.tmp.', 1, true) and path:sub(1, #LOC.tmp + 1) ~= LOC.tmp .. '/' then
+        error('a temp outside local/tmp: ' .. path, 0)
+      end
+    end
+    for marker, want in pairs(MARKERS) do
+      if data_of(S, marker) ~= want then
+        error(string.format('%s holds %s, not %s', marker, vim.inspect(data_of(S, marker)), vim.inspect(want)), 0)
+      end
+    end
+    -- A torn marker temp never reaches its name, and stays in local/tmp
+    -- unless a store given the dead pid wrote its own
+    local tm = ctx.torn_marker
+    if tm then
+      if S.paths[tm.marker] == tm.ino then error('the torn temp of ' .. tm.marker .. ' reached its name', 0) end
+      local stays = S.paths[tm.tmp] == tm.ino
+      if ctx.seeded_dead then
+        if stays then error('a store on the dead pid left its torn temp ' .. tm.tmp, 0) end
+        res.covered.marker_rewritten = true
+      elseif not stays then
+        error('the dead pid\'s torn temp ' .. tm.tmp .. ' did not stay', 0)
+      end
+    end
   end)
   lock.with_lock, segment.create, log.append = orig.with_lock, orig.create, orig.append
+  location.seed_markers = orig.seed_markers
   config.options.segment_max_bytes = saved_max
   vim.notify = notify
   S.on_step, S.only = nil, nil

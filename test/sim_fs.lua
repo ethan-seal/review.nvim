@@ -27,17 +27,18 @@
 -- - Processes: a store's pid is alive from S.new_store until S.kill kills
 --   its actor; any other pid is dead.
 -- - Stores (S.new_store): production stores (store/state.lua) on the
---   review M.LOC, every service of theirs the simulation's.
+--   review M.LOC (the in-repo review of the repo M.ROOT), every service of
+--   theirs the simulation's.
 local M = {}
 
 local state = require('review.store.state')
 
--- The review the simulated stores work on, laid out as a storage_file's
-local FILE = '/sim/review.json'
-M.LOC = {
-  dir = '/sim', lock = FILE .. '.lock', flock = FILE .. '.journal.lock',
-  events = FILE .. '.events', snapshots = FILE .. '.snapshots', tmp = nil,
-}
+-- The review the simulated stores work on, laid out as an in-repo review
+-- (the default for a Git toplevel): M.ROOT is the repo, the only directory
+-- a run starts with made; the plugin creates the review's directories and
+-- markers itself
+M.ROOT = '/sim/repo'
+M.LOC = require('review.store.location').repo_location(M.ROOT .. '/.review')
 
 local LOCK_EX_NB, LOCK_UN = 6, 8
 -- EWOULDBLOCK (EAGAIN on Linux, 11; 35 on macOS and the BSDs), as lock.lua
@@ -492,7 +493,8 @@ function M.new(rng)
   -- - Rule 1, torn at a write only. A real kernel makes each rename, link,
   --   mkdir, rmdir or unlink of a killed process atomic, and a call never
   --   made leaves nothing. Every byte write a store makes on the fs is a
-  --   segment append, a new segment's temp or the pid file, so the torn
+  --   segment append, a new segment's temp, a marker file's temp
+  --   (local/.gitignore, events/.gitattributes) or the pid file, so the torn
   --   bytes a reader can meet are a segment's tail and a pid file; a torn
   --   temp never reaches its name.
   -- - Rule 2, one clock. Every timestamp the lock's staleness and the

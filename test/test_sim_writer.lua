@@ -32,7 +32,7 @@ local function run(seed, opts)
   opts = opts or {}
   local rng = gen.rng(seed * 13 + 1)
   local S = sim_fs.new(rng)
-  S.mkdirs('/sim')
+  S.mkdirs(sim_fs.ROOT)
   local stores = { S.new_store(gen.rng(seed * 13 + 2), 1001), S.new_store(gen.rng(seed * 13 + 3), 1002) }
   local added, done = {}, {}
   local function actor(k)
@@ -156,7 +156,7 @@ end)
 -- A simulated store with its folder made, and its fs
 local function sim_store()
   local S = sim_fs.new(gen.rng(1))
-  S.mkdirs('/sim')
+  S.mkdirs(sim_fs.ROOT)
   return S, S.new_store(gen.rng(2), 1001)
 end
 

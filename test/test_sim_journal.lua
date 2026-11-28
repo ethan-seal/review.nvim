@@ -374,7 +374,7 @@ local function run(seed, opts)
   opts = opts or {}
   local rng = gen.rng(seed * 17 + 1)
   local S = sim_fs.new(rng)
-  S.mkdirs('/sim')
+  S.mkdirs(sim_fs.ROOT)
   local ctx = {
     stores = { S.new_store(gen.rng(seed * 17 + 2), 1001), S.new_store(gen.rng(seed * 17 + 3), 1002) },
     index = {}, reads = { {}, {} }, reloads = { 0, 0 }, counter = 0, stores_done = 0, compared = 0,
@@ -639,7 +639,7 @@ end)
 
 assert.run_test('a same-size in-place simulated write changes the path\'s stat identity', function()
   local S = sim_fs.new(gen.rng(1))
-  S.mkdirs('/sim')
+  S.mkdirs(sim_fs.ROOT)
   S.bind('/sim/f', 'abcdef')
   local before = file.stat_id('/sim/f', S.fs)
   write_at(S, '/sim/f', 2, 'z')
@@ -656,7 +656,7 @@ end)
 -- (segment_max_bytes: max)
 local function one_store(n, max)
   local S = sim_fs.new(gen.rng(5))
-  S.mkdirs('/sim')
+  S.mkdirs(sim_fs.ROOT)
   local st = S.new_store(gen.rng(6), 1001)
   local ctx = { stores = { st }, regions = { tail = 0, behind = 0, sealed = 0 }, counter = 0 }
   local saved = config.options.segment_max_bytes
