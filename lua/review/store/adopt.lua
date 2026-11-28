@@ -119,9 +119,10 @@ local function copy_file(src, dst)
 end
 
 -- Copy the snapshots in `from` that `to` lacks (snapshots are named by the
--- sha of their content, so an existing one is the same). With `tmp_dir`
--- (in the repo) each is copied there and then linked into `to`, so no
--- partial file is ever left under a sha name in snapshots/.
+-- sha of their content, so an existing one is the same). Each is written to
+-- a temp (in `tmp_dir`, the in-repo review's local/tmp, else beside it) and
+-- then given its name, so in every layout no partial file is ever left
+-- under a sha name in snapshots/.
 -- Returns: ok, err
 local function copy_snapshots(from, to, tmp_dir)
   local handle = uv.fs_scandir(from)
@@ -133,20 +134,13 @@ local function copy_snapshots(from, to, tmp_dir)
     local name, kind = uv.fs_scandir_next(handle)
     if not name then break end
     if kind == 'file' and name:match('^%x+$') and not uv.fs_stat(to .. '/' .. name) then
-      if tmp_dir then
-        local tmp = segment.tmp_for(to .. '/' .. name, tmp_dir)
-        os.remove(tmp)
-        local ok, err = copy_file(from .. '/' .. name, tmp)
-        if not ok then return false, err end
-        local linked, lerr, lname = uv.fs_link(tmp, to .. '/' .. name)
-        os.remove(tmp)
-        if not linked and lname ~= 'EEXIST' then
-          return false, 'Could not create ' .. to .. '/' .. name .. ': ' .. tostring(lerr)
-        end
-      else
-        local ok, err = copy_file(from .. '/' .. name, to .. '/' .. name)
-        if not ok then return false, err end
-      end
+      local src = from .. '/' .. name
+      local st = uv.fs_stat(src)
+      local data = location.read_bytes(src)
+      if not st or not data then return false, 'Could not read ' .. src end
+      local dst = to .. '/' .. name
+      local res, err = segment.create_file(dst, data, bit.band(st.mode, 511), segment.tmp_for(dst, tmp_dir))
+      if not res then return false, err end
     end
   end
   segment.fsync_dir(to)

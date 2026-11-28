@@ -1011,6 +1011,50 @@ storage_test('qfr.lua adopt refuses when the current project already has a revie
   assert.equals(all[1].body, 'in b', 'its own')
 end)
 
+storage_test('qfr.lua adopt killed mid snapshot copy outside Git leaves no corrupt snapshot', function()
+  local a, file_a = make_plain('killsrc')
+  cd(a)
+  restart()
+  note(file_a, 'with a snapshot')
+  local sha = require('review.snapshots').put({ 'snapshot line 1', 'snapshot line 2' })
+  assert.truthy(sha, 'a snapshot to adopt')
+  local old = stdpath_dir(a)
+  local bytes = read_bytes(old .. '/snapshots/' .. sha)
+  assert.truthy(bytes, 'the old snapshot is on disk')
+  local b = make_plain('killdst')
+  cd(b)
+  restart()
+  local _, store = mods()
+  local new = store.dir()
+  assert.not_equals(new, old, 'adopting into another dir')
+  -- A kill mid-write: half of the snapshot's bytes reach the disk, then the
+  -- process is gone (here: an error). Only the snapshot's own write is cut
+  -- short; the segment copies and the journal's writes go through the same call.
+  local real_write = vim.uv.fs_write
+  local cut = false
+  vim.uv.fs_write = function(fd, data, ...)
+    if data == bytes then
+      cut = true
+      real_write(fd, data:sub(1, math.floor(#data / 2)), ...)
+      error('simulated kill mid snapshot copy', 0)
+    end
+    return real_write(fd, data, ...)
+  end
+  local ok, res = pcall(adopt_review, old)
+  vim.uv.fs_write = real_write
+  assert.truthy(cut, 'the snapshot copy was reached')
+  assert.falsy(ok and res, 'the cut adopt did not succeed')
+  local dir = new .. '/snapshots'
+  for _, name in ipairs(vim.fn.isdirectory(dir) == 1 and vim.fn.readdir(dir) or {}) do
+    if name:match('^%x+$') and #name == 64 then
+      assert.equals(vim.fn.sha256(read_bytes(dir .. '/' .. name)), name, name .. ' hashes to its name')
+    end
+  end
+  local ok2, reason = adopt_review(old)
+  assert.falsy(ok2, 'a second adopt is refused')
+  assert.truthy(tostring(reason):find('already has a review', 1, true), 'saying why: ' .. tostring(reason))
+end)
+
 storage_test('qfr.lua adopt refuses its own dir, a dir with no review, and a storage_file setup', function()
   local a = make_plain('omega')
   local empty = vim.fn.tempname() .. '-empty'
