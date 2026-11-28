@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-8dkr
 title: Freeze a simulated Neovim or suspend the machine in a seeded run
-status: draft
+status: todo
 type: task
 priority: normal
 created_at: 2026-11-22T20:51:54Z
-updated_at: 2026-11-22T22:14:35Z
+updated_at: 2026-11-28T03:32:50Z
 parent: quickfix-review-nvim-dl1m
 blocked_by:
     - quickfix-review-nvim-6ttv
