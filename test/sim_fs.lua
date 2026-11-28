@@ -34,6 +34,8 @@
 -- - Stores (S.new_store): production stores (store/state.lua) on the
 --   review M.LOC (the in-repo review of the repo M.ROOT), every service of
 --   theirs the simulation's.
+-- - Durable state: beside what processes see, the disk keeps what a power
+--   cut would leave (S.durable, cut by S.power_loss).
 local M = {}
 
 local state = require('review.store.state')
@@ -77,7 +79,8 @@ end
 function M.new(rng)
   local S = { files = {}, paths = {}, dirs = { [''] = true, ['/'] = true }, handles = {}, locks = {}, trace = {},
     now_ns = 0, offset_ns = 0, next_ino = 1, next_fd = 3, actor = nil, flock_failed = {}, contended = 0,
-    alive = {}, pending = {}, calls = {}, actors = {}, activity = 0, picks = 0, clock_plan = {}, stepped = {} }
+    alive = {}, pending = {}, calls = {}, actors = {}, activity = 0, picks = 0, clock_plan = {}, stepped = {},
+    all_dirs = {}, durable = { files = {}, dirs = { [0] = { entries = {}, saved = {}, log = {} } } } }
 
   -- The simulated clocks.
   --
@@ -183,10 +186,61 @@ function M.new(rng)
     local d = S.dirs[path or '']
     if type(d) == 'table' then d.mtime, d.ctime = t, t end
   end
-  local function new_dir(path, t)
-    S.dirs[path] = { ino = S.next_ino, mtime = t, ctime = t }
-    S.next_ino = S.next_ino + 1
+
+  -- Durable state (see S.power_loss), by inode, never by path: a file's
+  -- bytes as of its last fsync and the writes since ({ at, data } or
+  -- { trunc }); a directory's (the roots are inode 0) entries now, as of its
+  -- last fsync, and the changes since. An entry is { file = ino } or
+  -- { dir = ino }; a change is the list of { name, entry } one operation
+  -- makes in that directory (entry nil: removed), so a rename within a
+  -- directory is one.
+  local dur = S.durable
+  local function sorted(t)
+    local keys = {}
+    for k in pairs(t) do table.insert(keys, k) end
+    table.sort(keys)
+    return keys
+  end
+  -- The inode of the directory `path` (0 for a root), or nil
+  local function dir_ino(path)
+    local d = S.dirs[path or '']
+    if d == true then return 0 end
+    return type(d) == 'table' and d.ino or nil
+  end
+  local function dir_change(path, sets)
+    local ino = dir_ino(path)
+    local d = ino and dur.dirs[ino]
+    if not d then return end
+    for _, s in ipairs(sets) do d.entries[s[1]] = s[2] end
+    table.insert(d.log, sets)
+  end
+  local function file_change(ino, change)
+    local f = dur.files[ino]
+    if f then table.insert(f.log, change) end
+  end
+  local function sync_file(ino)
+    local f, cur = dur.files[ino], S.files[ino]
+    if f and cur then f.saved, f.log = cur.data, {} end
+  end
+  local function sync_dir(ino)
+    local d = ino and dur.dirs[ino]
+    if d then d.saved, d.log = vim.deepcopy(d.entries), {} end
+  end
+  -- `data` with `bytes` written at `at` (zero-filled up to it)
+  local function apply(data, at, bytes)
+    if #data < at then data = data .. string.rep('\0', at - #data) end
+    return data:sub(1, at) .. bytes .. data:sub(at + #bytes + 1)
+  end
+  -- `saved`: made durable at once (state made before the run)
+  local function new_dir(path, t, saved)
+    local ino = S.next_ino
+    S.dirs[path] = { ino = ino, mtime = t, ctime = t }
+    S.all_dirs[ino] = S.dirs[path]
+    S.next_ino = ino + 1
+    dur.dirs[ino] = { entries = {}, saved = {}, log = {} }
     dir_changed(parent(path), t)
+    dir_change(parent(path), { { name(path), { dir = ino } } })
+    if saved then sync_dir(dir_ino(parent(path))) end
   end
   -- The paths under `dir`, files and directories
   local function under(dir)
@@ -202,8 +256,10 @@ function M.new(rng)
   end
 
   -- Bind `path` to a new file holding `data`, as one step: the file and its
-  -- directory stamped, and the ctime of a file it replaces
-  function S.bind(path, data)
+  -- directory stamped, and the ctime of a file it replaces. Durable at once,
+  -- as state made before the run is, unless `unsaved` (fs.open's create):
+  -- then its bytes and its entry are changes since the last fsync.
+  function S.bind(path, data, unsaved)
     local t = tick()
     local old = S.paths[path]
     if old then S.files[old].ctime = t end
@@ -211,15 +267,19 @@ function M.new(rng)
     S.next_ino = S.next_ino + 1
     S.files[f.ino] = f
     S.paths[path] = f.ino
+    dur.files[f.ino] = { saved = unsaved and '' or data, log = {} }
+    if unsaved and data ~= '' then file_change(f.ino, { at = 0, data = data }) end
     dir_changed(parent(path), t)
+    dir_change(parent(path), { { name(path), { file = f.ino } } })
+    if not unsaved then sync_dir(dir_ino(parent(path))) end
     return f
   end
 
-  -- Make the directory `path` and its parents, as one step
+  -- Make the directory `path` and its parents, as one step each, durable
   function S.mkdirs(path)
     if path == '' or is_dir(path) then return end
     S.mkdirs(parent(path) or '')
-    new_dir(path, tick())
+    new_dir(path, tick(), true)
   end
 
   -- Yield to the scheduler before an fs call, when run by an actor (LuaJIT:
@@ -260,8 +320,8 @@ function M.new(rng)
   local function put(h, data, offset)
     local f = S.files[h.ino]
     local at = (h.append or offset == nil) and #f.data or offset
-    if #f.data < at then f.data = f.data .. string.rep('\0', at - #f.data) end
-    f.data = f.data:sub(1, at) .. data .. f.data:sub(at + #data + 1)
+    f.data = apply(f.data, at, data)
+    file_change(h.ino, { at = at, data = data })
     local t = tick()
     f.mtime, f.ctime = t, t
     return at
@@ -297,7 +357,7 @@ function M.new(rng)
     if is_dir(path) then
       if flags ~= 'r' then return fail('EISDIR', path) end
       S.next_fd = fd + 1
-      S.handles[fd] = { path = path, dir = true, owner = S.actor }
+      S.handles[fd] = { path = path, dir = true, dino = dir_ino(path), owner = S.actor }
       note(string.format('open %s -> fd %d (dir)', name(path), fd))
       return fd
     end
@@ -311,13 +371,14 @@ function M.new(rng)
         note('open ' .. name(path) .. ' -> ENOENT')
         return fail('ENOENT', path)
       end
-      local f = S.bind(path, '')
+      local f = S.bind(path, '', true)
       f.mode = mode or 420
       ino = f.ino
     elseif flags == 'w' then
       local f = S.files[ino]
       local t = tick()
       f.data, f.mtime, f.ctime = '', t, t
+      file_change(ino, { trunc = true })
     end
     S.next_fd = fd + 1
     S.handles[fd] = { ino = ino, path = path, append = flags:sub(1, 1) == 'a', owner = S.actor }
@@ -354,8 +415,12 @@ function M.new(rng)
     return #data
   end
 
+  -- Makes the handle's inode durable: a file's bytes, or a directory's
+  -- entries (not the entries' files' bytes)
   function fs.fsync(fd)
     turn({ op = 'fsync', fd = fd })
+    local h = S.handles[fd]
+    if h and h.dir then sync_dir(h.dino) elseif h then sync_file(h.ino) end
     note(string.format('fsync fd %d', fd))
     return true
   end
@@ -405,6 +470,7 @@ function M.new(rng)
     local t = tick()
     S.files[ino].ctime = t
     dir_changed(parent(to), t)
+    dir_change(parent(to), { { name(to), { file = ino } } })
     note(string.format('link %s %s (ino %d)', name(from), name(to), ino))
     return true
   end
@@ -418,6 +484,7 @@ function M.new(rng)
     local t = tick()
     S.files[ino].ctime = t
     dir_changed(parent(path), t)
+    dir_change(parent(path), { { name(path) } })
     note('unlink ' .. name(path))
     return true
   end
@@ -444,6 +511,7 @@ function M.new(rng)
     end
     S.dirs[path] = nil
     dir_changed(parent(path), tick())
+    dir_change(parent(path), { { name(path) } })
     note('rmdir ' .. name(path))
     return true
   end
@@ -478,6 +546,13 @@ function M.new(rng)
       end
       S.dirs[to], S.dirs[from] = S.dirs[from], nil
       S.dirs[to].ctime = t
+    end
+    local entry = S.paths[to] and { file = S.paths[to] } or { dir = S.dirs[to].ino }
+    if (parent(from) or '') == (parent(to) or '') then
+      dir_change(parent(from), { { name(from) }, { name(to), entry } })
+    else
+      dir_change(parent(to), { { name(to), entry } })
+      dir_change(parent(from), { { name(from) } })
     end
     dir_changed(parent(from), t)
     dir_changed(parent(to), t)
@@ -634,6 +709,148 @@ function M.new(rng)
     if pid then S.alive[pid] = nil end
     table.insert(S.trace, string.format('kill %s at %s; fds closed: %s%s', victim, at,
       #fds > 0 and table.concat(fds, ',') or 'none', pid and ('; pid ' .. pid .. ' dead') or ''))
+  end
+
+  -- Power loss: cut the power between two scheduler picks. Every live actor
+  -- ends as S.kill ends it; then the visible fs becomes what the disk
+  -- holds, and the machine reboots. `boot_ms` (default 1) is how long the
+  -- wall clock runs before the reboot's first read. Returns the report of
+  -- what the cut left: files and dirs ({ path, kept, of }: kept of the of
+  -- changes since the inode's last fsync), and gone, the paths missing
+  -- that stood in a directory that is still there.
+  --
+  -- Property. After a cut, the files hold what a POSIX disk may keep, so
+  -- the checks against them judge the plugin's fsync discipline, not the
+  -- simulator.
+  -- - Rule P1, only fsync promises. A change survives for certain only once
+  --   fsynced: bytes by their inode's fsync, an entry by its directory
+  --   inode's (a directory descriptor records its inode when opened), so
+  --   a hard link or a rename keeps what was promised. Of the changes
+  --   since, each file and each directory keeps a seeded oldest-first
+  --   prefix: every later change may be lost, from the first unflushed one
+  --   of its file or directory on. A file no kept entry names is gone, and
+  --   a directory with it and all under it. State made before the run
+  --   (S.new, S.mkdirs, a test's S.bind) is durable. An inode keeps the
+  --   times and mode it last held.
+  -- - Rule P2, a reboot forgets processes. No description or flock
+  --   remains, no pid is alive, and the monotonic clock restarts at 0
+  --   while the wall clock goes on; the lock's directory and pid file are
+  --   files, so they stay as Rule P1 leaves them.
+  -- Not covered: a disk that acknowledges a flush it did not do, or tears
+  -- a sector (a write is kept whole or not at all); a filesystem that
+  -- reorders directory changes across directories in ways an in-order
+  -- prefix per directory cannot show (a rename between two directories is
+  -- one change in each); a failed fsync (the simulated one always succeeds).
+  function S.power_loss(boot_ms)
+    assert(S.actor == nil, 'the power is cut between scheduler picks')
+    local live = {}
+    for who, a in pairs(S.actors) do
+      if not a.killed and coroutine.status(a.co) ~= 'dead' then table.insert(live, who) end
+    end
+    table.sort(live)
+    for _, who in ipairs(live) do S.kill(who) end
+
+    local file_path, dir_path, before = {}, {}, {}
+    for _, p in ipairs(sorted(S.paths)) do
+      before[p] = true
+      file_path[S.paths[p]] = file_path[S.paths[p]] or p
+    end
+    for _, p in ipairs(sorted(S.dirs)) do
+      local d = S.dirs[p]
+      if type(d) == 'table' then
+        before[p] = true
+        dir_path[d.ino] = dir_path[d.ino] or p
+      end
+    end
+    local report = { files = {}, dirs = {}, gone = {} }
+    local function say(fmt, ...) table.insert(S.trace, 'power loss: ' .. string.format(fmt, ...)) end
+    say('the power is cut')
+
+    -- What each inode keeps: its saved state and a seeded prefix of its changes
+    for _, ino in ipairs(sorted(dur.files)) do
+      local f = dur.files[ino]
+      local n = #f.log
+      local k = n > 0 and rng:int(0, n) or 0
+      local data = f.saved
+      for i = 1, k do
+        local ch = f.log[i]
+        data = ch.trunc and '' or apply(data, ch.at, ch.data)
+      end
+      S.files[ino].data = data
+      if n > 0 then
+        local p = file_path[ino] or ('ino ' .. ino)
+        table.insert(report.files, { path = p, kept = k, of = n })
+        say('%s keeps %d of %d writes since its fsync', p, k, n)
+      end
+    end
+    local kept = {}
+    for _, ino in ipairs(sorted(dur.dirs)) do
+      local d = dur.dirs[ino]
+      local n = #d.log
+      local k = n > 0 and rng:int(0, n) or 0
+      local entries = vim.deepcopy(d.saved)
+      for i = 1, k do
+        for _, s in ipairs(d.log[i]) do entries[s[1]] = s[2] end
+      end
+      kept[ino] = entries
+      if n > 0 then
+        local p = ino == 0 and '/' or dir_path[ino] or ('dir ino ' .. ino)
+        table.insert(report.dirs, { path = p, kept = k, of = n })
+        say('dir %s keeps %d of %d changes since its fsync', p, k, n)
+      end
+    end
+
+    -- The tree the kept entries name, from the roots down: every directory
+    -- ever made, so one whose removal was not kept comes back with its
+    -- inode and times
+    local tables = S.all_dirs
+    for p in pairs(S.paths) do S.paths[p] = nil end
+    for p in pairs(S.dirs) do S.dirs[p] = nil end
+    S.dirs[''], S.dirs['/'] = true, true
+    local files, dirs = {}, { [0] = true }
+    local function walk(ino, prefix)
+      for _, nm in ipairs(sorted(kept[ino])) do
+        local e, path = kept[ino][nm], prefix .. '/' .. nm
+        if e.file then
+          S.paths[path] = e.file
+          files[e.file] = true
+        elseif tables[e.dir] and not dirs[e.dir] then
+          dirs[e.dir] = true
+          S.dirs[path] = tables[e.dir]
+          walk(e.dir, path)
+        end
+      end
+    end
+    walk(0, '')
+    for ino in pairs(S.files) do
+      if not files[ino] then S.files[ino], dur.files[ino] = nil, nil end
+    end
+    for ino in pairs(dur.dirs) do
+      if not dirs[ino] then dur.dirs[ino], S.all_dirs[ino] = nil, nil end
+    end
+    -- What the disk holds is now all saved
+    for ino, f in pairs(dur.files) do f.saved, f.log = S.files[ino].data, {} end
+    for ino, d in pairs(dur.dirs) do d.entries, d.saved, d.log = kept[ino], vim.deepcopy(kept[ino]), {} end
+    for _, p in ipairs(sorted(before)) do
+      if not (S.paths[p] or type(S.dirs[p]) == 'table') and S.dirs[parent(p) or ''] ~= nil then
+        table.insert(report.gone, p)
+        say('%s is gone', p)
+      end
+    end
+
+    -- The reboot
+    for fd in pairs(S.handles) do S.handles[fd] = nil end
+    for ino in pairs(S.locks) do S.locks[ino] = nil end
+    for pid in pairs(S.alive) do S.alive[pid] = nil end
+    for who in pairs(S.pending) do S.pending[who] = nil end
+    for who in pairs(S.flock_failed) do S.flock_failed[who] = nil end
+    for who in pairs(S.actors) do S.actors[who] = nil end
+    S.only = nil
+    boot_ms = boot_ms or 1
+    S.offset_ns = S.offset_ns + S.now_ns + math.floor(boot_ms * 1e6 + 0.5)
+    S.now_ns = 0
+    say('rebooted after %g ms', boot_ms)
+    return report
   end
 
   -- The scheduler: the seed picks the next live actor ({ name, co, store

@@ -68,6 +68,8 @@ local default_files = {
   'test/test_sim_journal.lua',
   -- Neovims killed mid-save
   'test/test_sim_kill.lua',
+  -- Power cut on the simulated fs, and the review after it
+  'test/test_sim_power.lua',
   -- Log rotation and legacy migration
   'test/test_sealing.lua',
   -- Directories fsynced into their parents
