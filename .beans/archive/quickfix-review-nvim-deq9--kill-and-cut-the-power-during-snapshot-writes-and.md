@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-deq9
 title: Kill and cut the power during snapshot writes and adopt in the simulator
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-23T23:10:27Z
-updated_at: 2026-11-29T02:37:29Z
+updated_at: 2026-11-29T04:08:24Z
 parent: quickfix-review-nvim-r0oe
 blocked_by:
     - quickfix-review-nvim-a5sn
