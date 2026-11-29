@@ -8,6 +8,7 @@ local store = require('review.store')
 local context = require('review.context')
 local jump = require('review.jump')
 local fixes = require('review.fixes')
+local compose = require('review.compose')
 
 -- State for comment type cycling
 local cycle_state = {
@@ -79,17 +80,6 @@ end
 function M.add_comment_cycle()
   local current_type = get_current_cycle_type()
   M.add_comment(current_type)
-end
-
--- The reason given for a refused change that names none
-local UNCHANGED = 'the review could not be changed'
-
--- Keep text the user typed for a change that failed: in the unnamed
--- register, and in the input history, so it can be pasted or recalled with
--- <Up>
-local function keep_typed(text)
-  vim.fn.setreg('"', text)
-  vim.fn.histadd('input', text)
 end
 
 -- Text typed at an add prompt that was cancelled, or whose add was refused,
@@ -183,7 +173,7 @@ function M.add_comment(comment_type, range)
   if cancelled then
     if text ~= '' then
       drafts[key] = text
-      keep_typed(text)
+      compose.keep(text)
       vim.notify('review: ' .. comment_type:upper() .. ' comment not added (cancelled); '
         .. 'the text is kept for the next comment on this line, and in register "', vim.log.levels.WARN)
     end
@@ -212,9 +202,7 @@ function M.add_comment(comment_type, range)
     end)
     if not added then
       drafts[key] = text
-      keep_typed(text)
-      vim.notify('review: ' .. comment_type:upper() .. ' comment was not added ('
-        .. (err or UNCHANGED) .. '); the text is in register "', vim.log.levels.WARN)
+      compose.keep_and_warn(comment_type:upper() .. ' comment', 'added', text, err)
       return
     end
     drafts[key] = nil
@@ -520,146 +508,25 @@ end
 -- The name of the editor buffer for the comment with this id
 local EDITOR_PREFIX = 'review://edit/'
 
--- The editor float's title: the type it will save
-local function editor_title(kind)
-  return ' ' .. tostring(kind or '?'):upper() .. ' '
-end
-
--- The editor float's footer: its keys, the type keys only when mapped
-local function editor_footer()
-  local keymaps = config.options.keymaps or {}
-  local cycle = {}
-  if keymaps.cycle_next then table.insert(cycle, keymaps.cycle_next) end
-  if keymaps.cycle_previous then table.insert(cycle, keymaps.cycle_previous) end
-  local footer = ' <CR> save · q cancel '
-  if #cycle > 0 then footer = footer .. '· ' .. table.concat(cycle, '/') .. ' type ' end
-  return footer
-end
-
 -- Edit the comment with this id (`comment` as read before opening: its body
--- and kind) in an entered scratch float holding its body, one buffer line per
--- line. <CR> or :w saves the text and the type the float's title shows (one
--- update, nothing when neither changed); q or <Esc> closes it without
--- saving. The cycle keys step the type shown, without touching the cycle of
--- the type <leader>ca adds. A failed save keeps the float open.
+-- and kind) in the compose float holding its body. <CR> or :w saves the text
+-- and the type the float's title shows (one update, nothing when neither
+-- changed). A failed save keeps the float open.
 local function open_editor(id, comment)
-  -- One float at a time: the view float goes
-  jump.close_float()
-
-  local name = EDITOR_PREFIX .. id
-  -- By exact name: bufnr() would also take a unique partial match
-  local existing
-  for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_get_name(b) == name then existing = b break end
-  end
-  if existing then
-    -- Already being edited (left with <C-w>p): go back to it
-    local existing_win = vim.fn.bufwinid(existing)
-    if existing_win ~= -1 then
-      vim.api.nvim_set_current_win(existing_win)
-      return
-    end
-    vim.api.nvim_buf_delete(existing, { force = true })
-  end
-
-  local lines = vim.split(comment.body or '', '\n', { plain = true })
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = 'wipe'
-  vim.bo[buf].buftype = 'acwrite'
-  vim.api.nvim_buf_set_name(buf, name)
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modified = false
-
-  local pending_kind = comment.kind
-  local win = vim.api.nvim_open_win(buf, true, {
-    relative = 'cursor', row = 1, col = 0,
-    width = math.min(80, vim.o.columns - 4),
-    height = math.max(3, math.min(15, #lines)),
-    style = 'minimal', border = 'rounded',
-    title = editor_title(pending_kind),
-    footer = editor_footer(),
+  compose.open({
+    name = EDITOR_PREFIX .. id,
+    lines = vim.split(comment.body or '', '\n', { plain = true }),
+    kind = comment.kind,
+    subject = 'the comment',
+    verb = 'edited',
+    write = function(text, kind)
+      local result, err = store.edit(id, text, kind)
+      if result == 'edited' then return 'saved', 'Comment edited' end
+      if result == 'missing' then return 'gone', 'Comment no longer exists' end
+      if result == nil then return nil, err end
+      return result
+    end,
   })
-  vim.wo[win].wrap = true
-
-  local function close()
-    if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end
-  end
-
-  -- Save the float's text and pending type. Returns the message to give once
-  -- the float is closed ('' for none), or nil when the float must stay open.
-  local function save()
-    local text_lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-    while #text_lines > 0 and text_lines[#text_lines]:match('^%s*$') do
-      table.remove(text_lines)
-    end
-    if #text_lines == 0 then
-      print('Comment text is empty (q to cancel)')
-      return nil
-    end
-    local text = table.concat(text_lines, '\n')
-    local result, err = store.edit(id, text, pending_kind)
-    if result == nil then
-      -- The float stays open: with the register, the only copy of the text
-      keep_typed(text)
-      vim.notify('review: the comment was not edited (' .. (err or UNCHANGED)
-        .. '); the text is in register "', vim.log.levels.WARN)
-      return nil
-    end
-    vim.bo[buf].modified = false
-    if result == 'missing' then return 'Comment no longer exists' end
-    if result == 'edited' then return 'Comment edited' end
-    return ''
-  end
-
-  -- <CR>: save and close now
-  local function save_and_close()
-    local msg = save()
-    if msg == nil then return end
-    close()
-    if msg ~= '' then print(msg) end
-  end
-
-  -- :w (and :wq, :x): the write is still running, and :wq/:x quit the current
-  -- window once it returns. Closing the float here would make that the code
-  -- window, so the close waits until the write is done; after :wq/:x the
-  -- float is already gone and it does nothing.
-  local function save_on_write()
-    local msg = save()
-    if msg == nil then return end
-    if msg ~= '' then print(msg) end
-    vim.schedule(close)
-  end
-
-  -- Step the pending type through the configured ones. A kind no longer
-  -- configured sits just before the first: next goes to the first type,
-  -- previous to the last.
-  local function step(dir)
-    local types = utils.get_comment_types()
-    if #types == 0 then return end
-    local idx = 0
-    for i, t in ipairs(types) do
-      if t == pending_kind then idx = i break end
-    end
-    if dir > 0 then
-      pending_kind = types[idx % #types + 1]
-    else
-      pending_kind = types[idx <= 1 and #types or idx - 1]
-    end
-    -- Title only: a full config round-trip would re-anchor the float to the
-    -- cursor inside it
-    vim.api.nvim_win_set_config(win, { title = editor_title(pending_kind) })
-  end
-
-  vim.api.nvim_create_autocmd('BufWriteCmd', { buffer = buf, callback = save_on_write })
-  local function map(lhs, fn, desc)
-    vim.keymap.set('n', lhs, fn, { buffer = buf, nowait = true, silent = true, desc = desc })
-  end
-  map('<CR>', save_and_close, 'Save the comment')
-  map('q', close, 'Close without saving')
-  map('<Esc>', close, 'Close without saving')
-  local keymaps = config.options.keymaps or {}
-  if keymaps.cycle_next then map(keymaps.cycle_next, function() step(1) end, 'Next comment type') end
-  if keymaps.cycle_previous then map(keymaps.cycle_previous, function() step(-1) end, 'Previous comment type') end
 end
 
 -- Edit the text and type of a comment: the one covering the cursor line

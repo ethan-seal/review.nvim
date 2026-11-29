@@ -1006,7 +1006,7 @@ end)
 
 local edit_mod = require('review.edit')
 
--- The editor float (edit.lua's open_editor), when it is the current window:
+-- The editor float (compose.lua's, opened by edit.lua), when it is the current window:
 -- its window and buffer
 local function editor()
   local buf = vim.api.nvim_get_current_buf()
@@ -1951,6 +1951,44 @@ assert.run_test('an empty add prompt stays silent, cancelled or not', function()
   calls = prompt_add('<CR>', 6)
   assert.equals(#calls, 0, 'no notify on an empty <CR>')
   assert.length(qf.comments(), 0, 'nothing added')
+end)
+
+local compose = require('review.compose')
+
+assert.run_test('compose.submit closes after a save and keeps the text after a refusal', function()
+  local function target(...)
+    local ret = { ... }
+    return {
+      subject = 'the reply', verb = 'saved',
+      write = function() return unpack(ret, 1, 2) end,
+    }
+  end
+  local printed, warned = {}, {}
+  local real_print, real_notify = _G.print, vim.notify
+  _G.print = function(m) table.insert(printed, m) end
+  vim.notify = function(m) table.insert(warned, m) end
+  local ok, results = pcall(function()
+    local r = {}
+    r.saved = compose.submit(target('saved', 'Reply saved'), 'text')
+    r.unchanged = compose.submit(target('unchanged'), 'text')
+    r.boom = compose.submit(target(nil, 'boom'), 'kept text')
+    local boom_reg = vim.fn.getreg('"')
+    r.bare = compose.submit(target(nil), 'bare text')
+    r.boom_reg = boom_reg
+    return r
+  end)
+  _G.print, vim.notify = real_print, real_notify
+  assert.truthy(ok, tostring(results))
+  assert.equals(results.saved, true, 'a save may close')
+  same(printed, { 'Reply saved' }, 'only the save prints')
+  assert.equals(results.unchanged, true, 'unchanged may close')
+  assert.equals(results.boom, false, 'a refusal keeps the float')
+  assert.equals(results.boom_reg, 'kept text', 'the text is in register "')
+  assert.equals(results.bare, false, 'a refusal without a reason keeps the float')
+  assert.equals(warned[1], 'review: the reply was not saved (boom); the text is in register "', 'reason warned')
+  assert.equals(warned[2], 'review: the reply was not saved (the review could not be changed); the text is in register "',
+    'fallback reason')
+  assert.equals(vim.fn.getreg('"'), 'bare text', 'the last refusal is in register "')
 end)
 
 test_helper.cleanup_test_environment()
