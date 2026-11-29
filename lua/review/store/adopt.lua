@@ -123,13 +123,25 @@ local function copy_file(src, dst)
   return true, nil
 end
 
--- Copy the snapshots in `from` that `to` lacks (snapshots are named by the
--- sha of their content, so an existing one is the same). Each is written to
--- a temp (in `tmp_dir`, the in-repo review's local/tmp, else beside it) and
--- then given its name, so in every layout no partial file is ever left
+-- A 64-hex run: a snapshot's name (the sha256 of its content)
+local SHA_RUN = '%f[%x]' .. ('%x'):rep(64) .. '%f[^%x]'
+
+-- Add to `set` the snapshot names the lines of `data` after its first (the
+-- segment header) name
+local function add_refs(set, data)
+  local nl = data:find('\n', 1, true)
+  if not nl then return end
+  for sha in data:sub(nl + 1):gmatch(SHA_RUN) do set[sha:lower()] = true end
+end
+
+-- Copy the snapshots in `from` named in `names` (a set) that `to` lacks
+-- (snapshots are named by the sha of their content, so an existing one is
+-- the same). One no event names (an orphan) is not copied. Each is written
+-- to a temp (in `tmp_dir`, the in-repo review's local/tmp, else beside it)
+-- and then given its name, so in every layout no partial file is ever left
 -- under a sha name in snapshots/.
 -- Returns: ok, err
-local function copy_snapshots(from, to, tmp_dir)
+local function copy_snapshots(from, to, tmp_dir, names)
   local handle = uv.fs_scandir(from)
   if not handle then return true, nil end
   if vim.fn.isdirectory(to) == 0 and not pcall(vim.fn.mkdir, to, 'p') then
@@ -138,7 +150,7 @@ local function copy_snapshots(from, to, tmp_dir)
   while true do
     local name, kind = uv.fs_scandir_next(handle)
     if not name then break end
-    if kind == 'file' and name:match('^%x+$') and not uv.fs_stat(to .. '/' .. name) then
+    if kind == 'file' and name:match('^%x+$') and names[name:lower()] and not uv.fs_stat(to .. '/' .. name) then
       local src = from .. '/' .. name
       local st = uv.fs_stat(src)
       local data = location.read_bytes(src)
@@ -263,15 +275,20 @@ end
 -- marker; then move it to `loc.events`, an empty journal (`replace`) aside.
 -- A failure leaves `staging` for the caller to delete; the repo's marker,
 -- moved into it, is put back here.
+-- `refs` (a set) is filled with the snapshot names the staged segments name,
+-- read from the staged bytes before the move.
 -- Returns: true and the path an empty journal was moved aside to (or nil), or
 -- false and a reason
-local function stage_and_move(loc, old, info, replace, from_root, staging_dir, tmp_dir, staging)
+local function stage_and_move(loc, old, info, replace, from_root, staging_dir, tmp_dir, staging, refs)
   if not pcall(vim.fn.mkdir, staging, 'p') or vim.fn.isdirectory(staging) == 0 then
     return false, 'Could not create ' .. staging
   end
   for _, n in ipairs(info.segs) do
     local cp, cerr = copy_file(segment.path(old.events, n), segment.path(staging, n))
     if not cp then return false, cerr end
+    local staged = location.read_bytes(segment.path(staging, n))
+    if not staged then return false, 'Could not read ' .. segment.path(staging, n) end
+    add_refs(refs, staged)
   end
   if loc.in_repo then
     local why = uncommittable(loc, staging, info.segs, from_root)
@@ -372,7 +389,8 @@ function M.adopt(old_dir)
       local staging_dir = tmp_dir or loc.dir
       local staging = staging_dir .. '/events.adopt-' .. state.pid()
       vim.fn.delete(staging, 'rf')
-      local moved, aside = stage_and_move(loc, old, info, replace, from_root, staging_dir, tmp_dir, staging)
+      local refs = {}
+      local moved, aside = stage_and_move(loc, old, info, replace, from_root, staging_dir, tmp_dir, staging, refs)
       if not moved then
         vim.fn.delete(staging, 'rf')
         return false, aside
@@ -380,7 +398,7 @@ function M.adopt(old_dir)
       segment.fsync_dir(loc.dir)
       if tmp_dir then segment.fsync_dir(tmp_dir) end
       if aside then vim.fn.delete(aside, 'rf') end
-      local sok, serr = copy_snapshots(old.snapshots, loc.snapshots, tmp_dir)
+      local sok, serr = copy_snapshots(old.snapshots, loc.snapshots, tmp_dir, refs)
       if not sok then
         vim.notify('review: adopted the review, but not all of its snapshots: ' .. tostring(serr),
           vim.log.levels.WARN)

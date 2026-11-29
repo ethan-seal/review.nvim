@@ -946,10 +946,16 @@ storage_test('qfr.lua adopt after moving the project: the comment is at the same
   cd(a)
   restart()
   local _, store = mods()
-  assert.truthy(store.add({ filename = file, lnum = 2, kind = 'issue', body = 'moved' }), 'added')
+  local own = require('review.snapshots').put({ 'line 1', 'line 2', 'line 3' })
+  assert.truthy(own, 'a snapshot for the comment')
+  assert.truthy(store.add({
+    filename = file, lnum = 2, kind = 'issue', body = 'moved', anchor = { sha = own, lnum = 2, end_lnum = 2 },
+  }), 'added')
   local old = stdpath_dir(a)
   assert.equals(store.dir(), old, 'in the default dir')
-  -- A snapshot, to check it is copied along
+  -- A snapshot no event names, to check it is not copied, beside the
+  -- comment's own
+  assert.truthy(vim.uv.fs_stat(old .. '/snapshots/' .. own), 'the comment has a snapshot')
   local sha = ('ab'):rep(32)
   vim.fn.mkdir(old .. '/snapshots', 'p')
   vim.fn.writefile({ 'snap' }, old .. '/snapshots/' .. sha)
@@ -979,7 +985,8 @@ storage_test('qfr.lua adopt after moving the project: the comment is at the same
     assert.equals(read_bytes(new .. '/events/' .. name), read_bytes(old .. '/events/' .. name), name .. ' bytes')
     assert.not_equals(ino(new .. '/events/' .. name), ino(old .. '/events/' .. name), name .. ' is a copy')
   end
-  assert.truthy(vim.uv.fs_stat(new .. '/snapshots/' .. sha), 'snapshots copied')
+  assert.truthy(vim.uv.fs_stat(new .. '/snapshots/' .. own), 'snapshots copied')
+  assert.falsy(vim.uv.fs_stat(new .. '/snapshots/' .. sha), 'a snapshot no event names is not copied')
   -- Writes go to the adopted copy only
   local before = read_bytes(old .. '/events/' .. names[#names])
   note(moved .. '/mu.txt', 'after adopt')
@@ -1015,9 +1022,12 @@ storage_test('qfr.lua adopt killed mid snapshot copy outside Git leaves no corru
   local a, file_a = make_plain('killsrc')
   cd(a)
   restart()
-  note(file_a, 'with a snapshot')
   local sha = require('review.snapshots').put({ 'snapshot line 1', 'snapshot line 2' })
   assert.truthy(sha, 'a snapshot to adopt')
+  local _, store0 = mods()
+  assert.truthy(store0.add({
+    filename = file_a, lnum = 1, kind = 'note', body = 'with a snapshot', anchor = { sha = sha, lnum = 1, end_lnum = 1 },
+  }), 'added')
   local old = stdpath_dir(a)
   local bytes = read_bytes(old .. '/snapshots/' .. sha)
   assert.truthy(bytes, 'the old snapshot is on disk')
