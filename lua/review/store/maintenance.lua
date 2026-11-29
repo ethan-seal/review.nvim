@@ -11,7 +11,9 @@ local state = require('review.store.state')
 -- Temp files (<name>.tmp.<pid>) a crashed writer left behind: those of
 -- storage.atomic_write in snapshots/, of an older version's `.refs` writes in events/,
 -- and the segment.create temps beside events/; in the repo, every temp file and adopt's staging
--- dirs (events.adopt-<pid>, events.replaced-<pid>) in local/tmp. Swept once
+-- dirs (events.adopt-<pid>, events.replaced-<pid>) in local/tmp; and the
+-- folders a killed lock taker left beside the lock (<lock>.<8 hex>.tmp.<pid>,
+-- removed whole, in the lock's own folder, which may be a user's). Swept once
 -- a session (no lock: a dead pid has no writer), when the writer's pid is
 -- dead and the file is older than TMP_MAX_AGE; a live (or reused) pid's
 -- file is kept, as another Neovim may be mid-write. In the review's own dir,
@@ -45,6 +47,10 @@ function M.sweep_tmp(loc)
     local base, pid = name:match('^(.+)%.tmp%.(%d+)$')
     return base == events_name and pid or nil
   end)
+  local lock_name = vim.pesc(vim.fn.fnamemodify(loc.lock, ':t'))
+  sweep(vim.fn.fnamemodify(loc.lock, ':h'), function(name)
+    return name:match('^' .. lock_name .. '%.%x%x%x%x%x%x%x%x%.tmp%.(%d+)$')
+  end, true)
   if loc.tmp then
     sweep(loc.tmp, function(name)
       return name:match('^.+%.tmp%.(%d+)$') or name:match('^events%.adopt%-(%d+)$')

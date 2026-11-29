@@ -307,6 +307,49 @@ assert.run_test('sweep: adopt staging dirs of dead pids in local/tmp are removed
   vim.fn.delete(outside, 'rf')
 end)
 
+assert.run_test('sweep: a dead pid\'s lock folder beside the lock, an hour old, is removed whole; a live pid\'s, a fresh one and a near-miss name stay', function()
+  local log = require('review.log')
+  local location = require('review.store.location')
+  local day_ago, half_hour_ago = os.time() - 25 * 3600, os.time() - 1800
+  local function layout(name)
+    if name == 'repo' then return repo_review() end
+    local root = vim.fn.tempname() .. '-sweepstd'
+    local loc = location.stdpath_location(root)
+    vim.fn.mkdir(loc.events, 'p')
+    vim.fn.mkdir(loc.snapshots, 'p')
+    return root, loc, require('review.store.state').new({ review = function() return loc end })
+  end
+  for _, name in ipairs({ 'repo', 'stdpath' }) do
+    local root, loc, st = layout(name)
+    local dead = dead_pids(1)
+    assert.falsy(log.pid_alive(dead), name .. ': a dead pid')
+    -- A folder with a pid file in it, as a taker killed before its rename leaves it
+    local function folder(path, t)
+      vim.fn.mkdir(path, 'p')
+      write_bytes(path .. '/pid', '123\n')
+      vim.uv.fs_utime(path, t, t)
+      return path
+    end
+    vim.fn.mkdir(vim.fn.fnamemodify(loc.lock, ':h'), 'p')
+    local gone = folder(loc.lock .. '.0a1b2c3d.tmp.' .. dead, day_ago)
+    local live = folder(loc.lock .. '.0a1b2c3e.tmp.' .. vim.uv.os_getpid(), day_ago)
+    local fresh = folder(loc.lock .. '.0a1b2c3f.tmp.' .. dead, half_hour_ago)
+    local near = {
+      folder(loc.lock .. '.0a1b2c3.tmp.' .. dead, day_ago), -- 7 hex
+      folder(loc.lock .. '.0a1b2c3g.tmp.' .. dead, day_ago), -- not hex
+      folder(loc.lock .. 'x.0a1b2c3d.tmp.' .. dead, day_ago), -- another name
+      folder(loc.lock .. '.0a1b2c3d.tmp.' .. dead .. 'x', day_ago), -- no pid
+      folder(loc.lock .. '.0a1b2c3d.stale.' .. dead, day_ago), -- not .tmp.
+    }
+    st:run(store.sweep_tmp)
+    assert.falsy(vim.uv.fs_stat(gone), name .. ': dead pid\'s folder: removed whole')
+    assert.truthy(vim.uv.fs_stat(live .. '/pid'), name .. ': a running process\'s: kept')
+    assert.truthy(vim.uv.fs_stat(fresh .. '/pid'), name .. ': under an hour old: kept')
+    for _, path in ipairs(near) do assert.truthy(vim.uv.fs_stat(path .. '/pid'), name .. ': kept: ' .. path) end
+    vim.fn.delete(root, 'rf')
+  end
+end)
+
 assert.run_test('sweep: an in-repo review with no snapshots/ dir sweeps events/ and local/tmp without error', function()
   local root, loc, st = repo_review(true)
   local dead = dead_pids(1)
