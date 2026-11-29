@@ -161,7 +161,7 @@ beyond libc.
   rendering. x5ft already moved rendering out.
 - **Release is automatic.** The kernel releases the lock when the process
   exits or crashes. The mkdir lock taken inside it (below) still relies on
-  its pid file, `stale()` and `STALE_SECONDS`.
+  its pid file and `stale()`.
 - **Not reentrant across fds.** flock is per open file description. Keep one
   fd per lock file per process, plus the existing `lock_held` guard, and key
   that guard by lock path. That also fixes the Opus finding that a single
@@ -174,14 +174,56 @@ beyond libc.
   running pre-flock code, or a process whose flock failed and fell back
   (below), is excluded by it. The usual mkdir rules apply to `loc.lock`: one
   naming a dead pid (`log.pid_alive` false) or this process's own pid, or
-  with no pid and older than `STALE_SECONDS`, is broken through break_lock;
-  one naming a live pid is waited on (up to 1 s, on top of up to 1 s on the
-  flock) and never removed. Trade-off: after a crash under the flock,
-  recovery now also depends on pid liveness for `loc.lock`; if the dead
-  holder's pid is reused by a live process, writes time out until the dir is
-  removed. Restarting every Neovim
-  after updating is still advised (README), since older versions' own rules
-  are not changed by this.
+  recording no pid (see below), is broken through break_lock; one naming a
+  live pid is waited on (up to 1 s, on top of up to 1 s on the flock) and
+  never removed. Trade-off: after a crash under the flock, recovery now also
+  depends on pid liveness for `loc.lock`; if the dead holder's pid is reused
+  by a live process, writes time out until the dir is removed.
+- **The mkdir lock is published, not made.** `take` makes a private folder
+  beside the lock (mode 0700, `<lock>.<8 hex>.tmp.<pid>`), writes `<pid>\n`
+  into its `pid` file, and renames it onto the lock path in one step: a
+  rename onto an empty folder replaces it, onto one holding a file it fails
+  (EEXIST or ENOTEMPTY), so a lock another process holds is never replaced.
+  A lock therefore never exists without its whole pid. `take` returns `'ok'`
+  only after reading its own pid back. A failed rename is `busy` while a
+  folder is at the lock path, else `lost` (Windows cannot rename onto a
+  folder, and its error for that is unverified). A Neovim killed before the
+  rename leaves only the private folder, which a later startup sweeps once
+  its pid is dead and it is an hour old (`maintenance.sweep_tmp`).
+- **No age rule.** `read_pid` is the single judge of a pid file: a pid for
+  data matching `^(%d+)\n`; `missing` for an open that failed with `ENOENT`;
+  `torn` for any other data; `unreadable` for any other failure, one with no
+  error name included. `stale` breaks a missing or torn lock at once, whatever
+  the folder's mtime or the clock, never an unreadable one (EMFILE or EIO on a
+  live holder's pid file times out instead), and a pid by its liveness.
+  `break_lock` reads again first: missing is acted on only by `rmdir`, which
+  fails on a lock published since (never empty); the same pid, or torn again,
+  is renamed aside (`<lock>.<8 hex>.tmp.<pid>`) and removed; anything else is
+  left alone. Not covered: a dead lock judged by two breakers, the first
+  removing it and a taker publishing between the second's re-read and its
+  rename; a pid reused after a reboot.
+- **Older versions.** An older version makes the lock folder, then writes its
+  pid. A newer Neovim finding it in between reads no pid and clears it at once,
+  where the old rule waited 10 s. Under the flock the flock excludes them; with
+  the mkdir lock alone (no FFI, Windows, a filesystem refusing flock), two
+  Neovims can write. Restart every Neovim after updating (README).
+- **No fsync before the publish.** A lock only matters to running processes,
+  which share the page cache: there the rename is atomic and the pid is whole
+  before it. A power cut kills every holder, so any lock on disk afterwards is
+  stale. Without an fsync the filesystem may keep the rename but not the pid
+  file inside it (ext4 can commit a rename before the new file's data; POSIX
+  orders nothing unsynced; `test/sim_fs.lua` models each change as lost until
+  fsynced). Every outcome is cleared:
+
+  | What survives the cut | What the next add sees | Result |
+  |---|---|---|
+  | Nothing | No lock | Takes it |
+  | The private folder, not renamed | No lock, a leftover folder | Takes it; a later startup sweeps the folder |
+  | The rename, the pid file missing or empty | A lock recording no Neovim | Clears it at once, then takes it |
+  | The rename and the whole pid | A lock naming a dead pid | Clears it, then takes it |
+
+  An fsync would only turn the third row into the fourth, at the cost of an
+  fsync on every add.
 - **flock errors are not contention.** Only EWOULDBLOCK/EAGAIN (11 on Linux,
   35 on macOS/BSD) and EINTR are retried. Any other errno (ENOLCK,
   EOPNOTSUPP on some NFS/FUSE mounts) falls back (iv2p's decision) to the

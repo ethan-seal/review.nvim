@@ -88,38 +88,43 @@ end
 
 -- The mkdir lock: the fallback where flock isn't available
 
-local STALE_SECONDS = 10
-
 local function hex(bytes)
   return (bytes:gsub('.', function(c) return string.format('%02x', c:byte()) end))
 end
 
--- The pid in the lock `lockdir`, or nil
+-- The one judge of the pid file in the lock `lockdir`. Returns:
+-- 'pid' and the pid, for data starting with its digits and a newline;
+-- 'missing', for an open that failed with ENOENT;
+-- 'torn', for any other data (empty, a prefix of a pid line, garbage);
+-- 'unreadable', for any other failure, one with no error name included: a
+--   file that can't be read says nothing about its holder
 local function read_pid(lockdir, fs)
-  local snap = file.read(lockdir .. '/pid', nil, nil, fs)
-  return snap and tonumber(snap.data:match('^[^\n]*')) or nil
+  local snap, _, name = file.read(lockdir .. '/pid', nil, nil, fs)
+  if not snap then return name == 'ENOENT' and 'missing' or 'unreadable' end
+  local digits = snap.data:match('^(%d+)\n')
+  if digits then return 'pid', tonumber(digits) end
+  return 'torn'
 end
 
 -- A lock left by a process that is gone. A lock naming a live process is
 -- never stale, however old: its holder may be slow or paused, and breaking
--- it would let two writers in. Age is only used for a lock with no pid,
--- whose holder crashed between its mkdir and writing the pid (one taken
--- under STALE_SECONDS before or after now is a holder about to write it: a
--- clock set back leaves a crashed holder's lock taken in the future, so a
--- time ahead counts as age too, but a small step back must not break a live
--- holder's). A lock naming this process is stale: a
--- nested call on a held lock never reaches take (held[]), so it is left by a
--- crash or an earlier process with a reused pid.
--- Returns: stale (boolean), and the pid it was judged by (nil when there
--- was none, and it was judged by age)
+-- it would let two writers in. A lock is published with its whole pid (see
+-- take), so one whose pid file is missing or torn was left by a crash, a
+-- power cut, or an older version: it is stale at once, whatever the clock.
+-- An unreadable one is not: its holder may be alive. A lock naming this
+-- process is stale: a nested call on a held lock never reaches take
+-- (held[]), so it is left by a crash or an earlier process with a reused
+-- pid.
+-- Returns: stale (boolean), and what read_pid judged it by: its kind and
+-- the pid
 local function stale(store, lockdir, fs)
   local svc = store.services
-  local stat = fs.stat(lockdir)
-  if not stat then return false end
-  local pid = read_pid(lockdir, fs)
-  if not pid then return math.abs(svc.time() - stat.mtime.sec) > STALE_SECONDS, nil end
-  if pid == svc.pid() then return true, pid end
-  return not svc.pid_alive(pid), pid
+  if not fs.stat(lockdir) then return false end
+  local kind, pid = read_pid(lockdir, fs)
+  if kind == 'missing' or kind == 'torn' then return true, kind end
+  if kind == 'unreadable' then return false, kind end
+  if pid == svc.pid() then return true, kind, pid end
+  return not svc.pid_alive(pid), kind, pid
 end
 
 local function unlock(lockdir, fs)
@@ -132,7 +137,8 @@ end
 -- now, which is left alone. The check and the removal are not atomic, which
 -- narrows, but does not close, that window.
 local function release(store, lockdir, fs)
-  if read_pid(lockdir, fs) == store.services.pid() then unlock(lockdir, fs) end
+  local kind, pid = read_pid(lockdir, fs)
+  if kind == 'pid' and pid == store.services.pid() then unlock(lockdir, fs) end
 end
 
 -- A private folder name beside `lockdir`, for a lock being taken or a
@@ -143,25 +149,54 @@ local function private_name(store, lockdir)
   return string.format('%s.%s.tmp.%d', lockdir, hex(svc.random(4)), svc.pid())
 end
 
--- Break a stale lock: rename it aside, then remove it. Of two processes
--- that both judged it stale, only one rename succeeds, so the other never
--- removes a lock taken since. `judged` is the pid stale() judged it by: the
--- lock is left alone if its pid has changed since (it was broken and taken
--- again meanwhile), which narrows, but does not close, the window in which
--- a fresh lock could be broken; take() recovers from that ('lost').
-local function break_lock(store, lockdir, judged, fs)
-  if read_pid(lockdir, fs) ~= judged then return end
+-- Break a stale lock `stale` judged by `kind` and `judged` (the pid, for
+-- 'pid'), after reading its pid file again:
+-- - missing again: rmdir of the lock path, never a rename. It fails on a
+--   lock published since, which is never empty, so a release and a publish
+--   between the judging and now are not undone.
+-- - the same pid, or torn again: rename it aside, then remove it. Of two
+--   processes that both judged it stale, only one rename succeeds, so the
+--   other never removes a lock taken since. A folder holding a file cannot
+--   be published over, so a lock that reads the same is the same folder
+--   unless another breaker removed it meanwhile, which narrows, but does
+--   not close, the window in which a fresh lock could be broken; take()
+--   recovers from that ('lost').
+-- - anything else: the lock was broken and taken again meanwhile: left alone.
+local function break_lock(store, lockdir, kind, judged, fs)
+  local now, pid = read_pid(lockdir, fs)
+  if kind == 'missing' then
+    if now == 'missing' then fs.rmdir(lockdir) end
+    return
+  end
+  if now ~= kind or (kind == 'pid' and pid ~= judged) then return end
   local aside = private_name(store, lockdir)
   if fs.rename(lockdir, aside) then unlock(aside, fs) end
 end
 
--- Take `lockdir` by publishing it: a private folder beside it, mode 0700,
--- gets `store`'s pid file (whole), then is renamed onto `lockdir` in one
--- step, so the lock never exists without its pid: a Neovim killed, or a
--- machine cut, before the rename leaves the private folder (swept at a later
--- startup) and no lock. A rename onto a folder holding a file fails, so a lock
--- another process holds is never replaced; onto an empty one it replaces it.
--- The pid is then read back, in case a breaker moved the folder away meanwhile.
+-- Take `lockdir`. Property: a lock is never broken while the Neovim that
+-- took it is running. It holds because:
+-- - A lock is whole once published. The lock path only ever receives a
+--   folder holding a whole pid file, by one atomic rename: `store` makes a
+--   private folder beside it (mode 0700, `<lockdir>.<8 hex>.tmp.<pid>`),
+--   writes its pid line into it, and renames it onto `lockdir`. A failed
+--   open or short write never renames. Only then is the pid read back
+--   ('ok' only if it is its own), so a running holder's lock always reads
+--   as its pid.
+-- - A lock is removed only as judged. A missing pid file (a release
+--   half-way, a crash, an older version) is acted on only by rmdir, which
+--   fails on a lock published since, never empty; a pid or torn file is
+--   read again before the rename aside, and a folder holding a file cannot
+--   be published over, so a lock that reads the same is the same folder
+--   unless another breaker removed it meanwhile (see break_lock).
+-- - An unreadable lock is held. A failure other than ENOENT never reads as
+--   missing or torn, so EMFILE or EIO on a live holder's pid file times
+--   out instead of breaking it.
+-- Not covered: a dead lock judged by two breakers, the first removing it
+-- and a taker publishing between the second's re-read and its rename.
+-- A Neovim killed before the rename leaves its private folder, and no lock:
+-- the next startup sweeps it once its pid is dead (store/maintenance.lua).
+-- A rename onto an empty folder replaces it; onto one holding a file it
+-- fails, so a lock another process holds is never replaced.
 -- Returns: 'ok', 'busy' (a folder is at `lockdir`), 'lost' (not published,
 -- or someone else's now), or nil and an error
 local function take(store, lockdir, fs)
@@ -183,7 +218,8 @@ local function take(store, lockdir, fs)
     -- unverified: any folder there is busy, whatever the error
     return fs.stat(lockdir) and 'busy' or 'lost'
   end
-  return read_pid(lockdir, fs) == me and 'ok' or 'lost'
+  local kind, pid = read_pid(lockdir, fs)
+  return kind == 'pid' and pid == me and 'ok' or 'lost'
 end
 
 -- Run fn with `lockdir` held by `store`: published with its pid inside. A
@@ -196,10 +232,10 @@ local function with_mkdir(store, lockdir, fn, fs)
     local got, err = take(store, lockdir, fs)
     if got == 'ok' then break end
     if not got then return false, err end
-    local is_stale, judged = false, nil
-    if got == 'busy' then is_stale, judged = stale(store, lockdir, fs) end
+    local is_stale, kind, judged = false, nil, nil
+    if got == 'busy' then is_stale, kind, judged = stale(store, lockdir, fs) end
     if is_stale then
-      break_lock(store, lockdir, judged, fs)
+      break_lock(store, lockdir, kind, judged, fs)
       -- A lock that can't be broken (its rename keeps failing) is not
       -- retried forever
       if svc.hrtime() > deadline then return timed_out(lockdir) end

@@ -15,9 +15,8 @@ local storage = require('review.storage')
 
 local LOC = sim_fs.LOC
 
--- store/lock.lua's STALE_SECONDS and WAIT_MS: today's behaviour, which the
--- lock checks expect
-M.STALE_SECONDS, M.WAIT_NS = 10, 1000 * 1e6
+-- store/lock.lua's WAIT_MS: today's behaviour, which the lock checks expect
+M.WAIT_NS = 1000 * 1e6
 
 -- The error of a lock attempt that timed out on the lock of the review `loc`
 function M.timed_out(loc) return 'Timed out waiting for the lock ' .. loc.lock end
@@ -193,66 +192,42 @@ function M.snapshot_kinds(ctx, name, pid, call, path, k)
 end
 
 -- What a taker `st` meets in the lock of the review `loc` (default M.LOC's):
--- no lock directory, or one naming no pid (a missing pid file: `empty`, or
--- an empty one, or one torn before any digit), the taker's pid, a live
--- store's or a dead one (its leading digits)
+-- no lock directory, or one naming no pid (a missing pid file, or one that
+-- is not a pid and a newline: empty, or torn), the taker's pid, a live
+-- store's or a dead one (the digits before the first newline: the rule of
+-- store/lock.lua read_pid)
 function M.lock_state(S, st, loc)
   loc = loc or LOC
-  local d = S.dirs[loc.lock]
-  if not d then return { kind = 'free' } end
+  if not S.dirs[loc.lock] then return { kind = 'free' } end
   local data = M.data_of(S, loc.lock .. '/pid')
-  local p = data and tonumber(data:match('^%d+'))
-  if not p then return { kind = 'no pid', mtime = d.mtime.sec, empty = data == nil } end
+  local p = data and tonumber(data:match('^(%d+)\n'))
+  if not p then return { kind = 'no pid' } end
   if p == st.services.pid() then return { kind = 'own pid', pid = p } end
   return { kind = S.alive[p] and 'live pid' or 'dead pid', pid = p }
 end
 
--- A no-pid lock's age in the wall clock now: the one reader's seconds
--- less the directory's mtime
-local function lock_age(S, before) return (S.wall()) - before.mtime end
-
--- Record that lock's age from now to the call of the returned function:
--- now, at every scheduler pick, either side of every clock step (a step
--- inside the attempt sets covered.step_in_attempt). Returns the ages
--- (appended to as the run goes) and the function, which records the last
--- one and stops watching.
-function M.watch_ages(S, before, covered)
-  local ages = { lock_age(S, before) }
-  local on_step, step = S.on_step, S.step
-  local function note() table.insert(ages, lock_age(S, before)) end
-  S.on_step = function()
-    note()
-    if on_step then on_step() end
-  end
+-- Record that a clock step lands inside the attempt (covered.step_in_attempt)
+-- from now to the call of the returned function, which stops watching
+function M.watch_steps(S, covered)
+  local step = S.step
   S.step = function(ms)
     covered.step_in_attempt = true
-    note()
     step(ms)
-    note()
   end
-  return ages, function()
-    note()
-    S.on_step, S.step = on_step, step
-  end
+  return function() S.step = step end
 end
 
 -- A lock attempt made alone by `me` after `label` (e.g. 'the kill'), against
 -- today's behaviour (store/lock.lua stale, docs/journal.md): it succeeds
--- within its deadline, but times out on a lock naming a live store other
--- than the taker (a reused pid, or a torn pid file naming one). It succeeds
--- on an empty lock folder (the taker publishes over it), and on one holding
--- a pid file naming no pid while its age is within STALE_SECONDS either way at every
--- pick of the attempt, a step inside it included. It succeeds on one whose
--- age is beyond at every pick, and either happens otherwise: a step out and
--- back between two of the store's age checks goes unseen (Rule C2,
--- test/sim_fs.lua).
+-- within its deadline, whatever the clock does inside it, but times out on a
+-- lock naming a live store other than the taker (a reused pid).
 -- `before` is lock_state's, `t0` the monotonic time at the attempt's start,
--- `r` the packed results of the attempt (pcall's first), `ages` those of
--- watch_ages, `loc` the review whose lock it takes (default M.LOC's).
+-- `r` the packed results of the attempt (pcall's first), `loc` the review
+-- whose lock it takes (default M.LOC's).
 -- ctx.by_pid (store names by pid) is read; ctx.blocker is set to
 -- the store a timed-out attempt met, ctx.lock_done to whether it succeeded.
 -- Raises the trace line and why on a mismatch.
-function M.check_attempt(S, ctx, label, me, before, t0, r, ages, loc)
+function M.check_attempt(S, ctx, label, me, before, t0, r, loc)
   if not r[1] then return end
   local t1 = S.now_ns
   local ok, err = r[2] == true, r[2] ~= true and r[3] or nil
@@ -262,28 +237,6 @@ function M.check_attempt(S, ctx, label, me, before, t0, r, ages, loc)
   if before.kind == 'live pid' then
     if not timed_out then why = 'expected ' .. timed_out_err end
     ctx.blocker = ctx.by_pid[before.pid]
-  elseif before.kind == 'no pid' and before.empty then
-    if not ok then
-      why = 'expected success on an empty lock folder'
-    elseif t1 - t0 > M.WAIT_NS then
-      why = 'succeeded after its deadline'
-    end
-  elseif before.kind == 'no pid' then
-    local within, beyond = true, true
-    for _, age in ipairs(ages) do
-      if math.abs(age) <= M.STALE_SECONDS then beyond = false else within = false end
-    end
-    if within then
-      if not timed_out then
-        why = 'expected ' .. timed_out_err .. ', the directory within ' .. M.STALE_SECONDS .. ' s of now throughout'
-      elseif t1 - t0 <= M.WAIT_NS then
-        why = 'timed out before its deadline'
-      end
-    elseif beyond and not ok then
-      why = 'expected success, the directory more than ' .. M.STALE_SECONDS .. ' s from now throughout'
-    elseif not ok and not timed_out then
-      why = 'expected success or ' .. timed_out_err
-    end
   elseif not ok then
     why = 'expected success'
   elseif t1 - t0 > M.WAIT_NS then

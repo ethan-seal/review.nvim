@@ -39,7 +39,7 @@
 --   cut would leave (S.durable, cut by S.power_loss).
 -- - A failing seed: a seed that breaks a property on today's code is a
 --   plugin bug until shown otherwise. No check is weakened to make it
---   pass, nor any Rule of the clocks (C1-C3), the kill (1-2) or the power
+--   pass, nor any Rule of the clocks (C1-C2), the kill (1-2) or the power
 --   cut (P1-P2): the work stops as blocked with the seed and the steps
 --   that ran, and the plugin's fix is filed first.
 local M = {}
@@ -91,21 +91,14 @@ function M.new(rng)
   -- The simulated clocks.
   --
   -- Property. A simulated run sees the clocks a machine gives, but one
-  -- repeated stamp: the wall clock jumps, the monotonic one does not, and
-  -- the checks judge the store by the ages it could have seen.
+  -- repeated stamp: the wall clock jumps, the monotonic one does not.
   -- - Rule C1, one reader per clock. Every simulated wall-clock read
-  --   (the stamps, time, gettimeofday, the checks' lock ages) goes through
+  --   (the stamps, time, gettimeofday) goes through
   --   S.wall, which adds the offset; hrtime, wake times and the checks'
   --   own elapsed times and orderings (S.now_ns) read the monotonic clock
   --   alone. No store deadline reads the wall clock, so a step never fires
   --   one early or late.
-  -- - Rule C2, the check sees every age. A check of a lock's age (see
-  --   test_sim_kill.lua check_attempt) records it at every pick of its
-  --   attempt, a step's two sides included: a timeout is expected only if
-  --   the age was within STALE_SECONDS either way at every one, a success
-  --   only if it was beyond at every one, and either otherwise, since a
-  --   step out and back between two of the store's age checks goes unseen.
-  -- - Rule C3, no stamp twice. The reader (store/reader.lua) assumes a
+  -- - Rule C2, no stamp twice. The reader (store/reader.lua) assumes a
   --   rewrite changes size, inode or ctime; a step back could hand a
   --   same-size rewrite an earlier ctime, so tick never hands out a stamp
   --   twice, but moves on to the next unused nanosecond. Not covered: a
@@ -728,11 +721,10 @@ function M.new(rng)
   --   rename), the rebase appended to the last one, or the staged marker's
   --   temp. So the torn bytes a reader can meet are a segment's tail and a
   --   pid file; a torn temp, or a torn staged file, never reaches its name.
-  -- - Rule 2, the clocks the stores read. Every timestamp the lock's
-  --   staleness and the reader's stat identity read is on the wall clock
-  --   the stores read (S.wall), and every lock wait's deadline on the
-  --   monotonic one (S.now_ns): a lock directory's mtime moves when its pid
-  --   file is created, and a segment's ctime when its temp name is removed.
+  -- - Rule 2, the clocks the stores read. Every timestamp the reader's
+  --   stat identity reads is on the wall clock the stores read (S.wall),
+  --   and every lock wait's deadline on the monotonic one (S.now_ns): a
+  --   segment's ctime moves when its temp name is removed.
   -- Not covered: the wait for the parent to reap: the pid is dead at once,
   -- as a parent that reaps at once would make it; a slow reaper only delays
   -- the break.
@@ -786,7 +778,8 @@ function M.new(rng)
   -- - Rule F2, suspend moves only the wall clock (S.suspend). The
   --   monotonic clock does not count a suspend, so lock deadlines, wake
   --   times and every thaw time resume where they were, while a lock
-  --   directory's age, read on the wall clock, has jumped.
+  --   directory's age, read on the wall clock, has jumped (no store reads
+  --   it).
   -- Not covered: a stall inside the plugin's own code between two reads
   -- that make no fs call.
   function S.freeze(victim, ms, when)

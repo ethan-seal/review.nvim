@@ -664,16 +664,114 @@ local fallback_ok, fallback_err = pcall(function()
     assert.equals(vim.fn.isdirectory(dir), 0, 'released')
   end)
 
-  run_test('an empty lock folder is taken, whatever its mtime', function()
+  run_test('a lock whose pid file is missing, empty, torn or not a pid is broken at once, whatever its mtime', function()
     local dir = vim.fn.tempname() .. '-lock'
-    for _, at in ipairs({ os.time(), os.time() - 20, os.time() + 3600 }) do
-      vim.fn.mkdir(dir, 'p')
-      uv.fs_utime(dir, at, at)
+    local now = os.time()
+    for _, content in ipairs({ false, '', '1', 'x\n', '12', '1\n2' }) do
+      for _, at in ipairs({ now, now - 20, now + 3600 }) do
+        vim.fn.mkdir(dir, 'p')
+        if content then write_bytes(dir .. '/pid', content) end
+        uv.fs_utime(dir, at, at)
+        local label = string.format('%s, mtime %+d s', vim.inspect(content), at - now)
+        local ran = false
+        local start = uv.hrtime()
+        local ok, err = with_lock(dir, function() ran = true end)
+        local waited = (uv.hrtime() - start) / 1e6
+        local left = vim.fn.isdirectory(dir)
+        vim.fn.delete(dir, 'rf')
+        if content == '1\n2' then
+          -- a whole pid line (pid 1, another user's: alive) followed by more
+          assert.falsy(ok, label .. ': kept')
+          assert.equals(left, 1, label .. ': the folder is left')
+        else
+          assert.truthy(ok, label .. ': taken: ' .. tostring(err))
+          assert.truthy(ran, label .. ': ran')
+          assert.truthy(waited < 500, label .. ': at once, got ' .. waited .. 'ms')
+          assert.equals(left, 0, label .. ': released')
+        end
+        assert.length(vim.fn.glob(dir .. '.*.tmp.*', true, true), 0, label .. ': no private folder left')
+      end
+    end
+  end)
+
+  run_test('a lock with an unreadable pid file is waited on and kept, however it fails but ENOENT', function()
+    local dir = vim.fn.tempname() .. '-lock'
+    local child = vim.system({ 'true' })
+    child:wait()
+    local disk = require('review.file').disk
+    local fs_open = disk.open
+    for _, case in ipairs({
+      { 'EMFILE', 'EMFILE: too many open files' },
+      { 'EIO', 'EIO: i/o error' },
+      { nil, 'unnamed failure' },
+    }) do
+      seed_lock(dir, child.pid)
+      disk.open = function(path, flags, mode)
+        if path == dir .. '/pid' and flags == 'r' then return nil, case[2], case[1] end
+        return fs_open(path, flags, mode)
+      end
       local ran = false
-      assert.truthy(with_lock(dir, function() ran = true end), 'taken, mtime ' .. at)
-      assert.truthy(ran, 'ran, mtime ' .. at)
-      assert.equals(vim.fn.isdirectory(dir), 0, 'released, mtime ' .. at)
-      assert.length(vim.fn.glob(dir .. '.*.tmp.*', true, true), 0, 'no private folder left, mtime ' .. at)
+      local start = uv.hrtime()
+      local ok, err = pcall(with_lock, dir, function() ran = true end)
+      local waited = (uv.hrtime() - start) / 1e6
+      disk.open = fs_open
+      local left = vim.fn.isdirectory(dir)
+      local pid = read_pid_of(dir)
+      vim.fn.delete(dir, 'rf')
+      local label = tostring(case[1])
+      assert.truthy(ok, label .. ': no error raised')
+      assert.falsy(ran, label .. ': fn not run')
+      assert.equals(err, false, label .. ': not taken')
+      assert.truthy(waited >= 900, label .. ': waited about a second, got ' .. waited .. 'ms')
+      assert.equals(left, 1, label .. ': the folder is kept')
+      assert.equals(pid, child.pid, label .. ': with its pid')
+      assert.length(vim.fn.glob(dir .. '.*.tmp.*', true, true), 0, label .. ': no private folder left')
+    end
+  end)
+
+  run_test('a lock judged missing, then released and published by another taker, is kept and nothing is moved aside', function()
+    local disk = require('review.file').disk
+    local fs_open, fs_rmdir, fs_rename = disk.open, disk.rmdir, disk.rename
+    for _, at in ipairs({ 'the re-read', 'the rmdir' }) do
+      local dir = vim.fn.tempname() .. '-lock'
+      local holder = sleeper()
+      -- A folder with no pid file that isn't empty, so it can't be published over
+      vim.fn.mkdir(dir, 'p')
+      write_bytes(dir .. '/other', 'x')
+      local reads, hooked, renamed_from_lock = 0, false, false
+      -- Another taker's release and publish: its lock replaces the folder
+      local function republish()
+        hooked = true
+        vim.fn.delete(dir, 'rf')
+        seed_lock(dir, holder.pid)
+      end
+      disk.open = function(path, flags, mode)
+        if path == dir .. '/pid' and flags == 'r' then
+          reads = reads + 1
+          -- the read that judged it missing, or the one that confirms it
+          if at == 'the re-read' and reads == 2 and not hooked then republish() end
+        end
+        return fs_open(path, flags, mode)
+      end
+      disk.rmdir = function(path)
+        if at == 'the rmdir' and path == dir and not hooked then republish() end
+        return fs_rmdir(path)
+      end
+      disk.rename = function(from, to)
+        if from == dir then renamed_from_lock = true end
+        return fs_rename(from, to)
+      end
+      local ok, taken = pcall(with_lock, dir, function() error('must not run') end)
+      disk.open, disk.rmdir, disk.rename = fs_open, fs_rmdir, fs_rename
+      local pid = read_pid_of(dir)
+      local private = vim.fn.glob(dir .. '.*.tmp.*', true, true)
+      vim.fn.delete(dir, 'rf')
+      assert.truthy(ok, at .. ': no error raised: ' .. tostring(taken))
+      assert.truthy(hooked, at .. ': the lock was replaced')
+      assert.falsy(taken, at .. ': not taken')
+      assert.equals(pid, holder.pid, at .. ': the published lock is kept')
+      assert.falsy(renamed_from_lock, at .. ': never renamed aside')
+      assert.length(private, 0, at .. ': nothing moved aside, no private folder left')
     end
   end)
 

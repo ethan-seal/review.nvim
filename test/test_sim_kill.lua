@@ -380,7 +380,7 @@ local function run(seed)
     local me = S.actor
     if not me or ctx.inside[me] then return orig.with_lock(loc, fn, st, fs) end
     local checked = ctx.killed and not ctx.lock_done and (me == survivor or me == 'C')
-    local before, t0, ages, stop
+    local before, t0, stop
     if checked then
       -- Alone: once no other live actor is in the lock, with no other
       -- resumed until it returns
@@ -388,7 +388,7 @@ local function run(seed)
       S.only = me
       before, t0 = check.lock_state(S, st), S.now_ns
       if before.kind == 'no pid' then
-        ages, stop = check.watch_ages(S, before, res.covered)
+        stop = check.watch_steps(S, res.covered)
         -- In one attempt in two a step lands inside it
         if clock:int(1, 2) == 1 then
           local ms = clock:int(1, 4) == 1 and -3600000 or clock:pick({ -1, 1 }) * clock:int(1, 30000)
@@ -409,7 +409,7 @@ local function run(seed)
       if stop then stop() end
       S.only = nil
       if r[1] and ctx.killed_locked and before.pid == dead then res.covered.locked = true end
-      check.check_attempt(S, ctx, 'after the kill', me, before, t0, r, ages)
+      check.check_attempt(S, ctx, 'after the kill', me, before, t0, r)
     end
     if not r[1] then error(r[2], 0) end
     return unpack(r, 2, r.n)

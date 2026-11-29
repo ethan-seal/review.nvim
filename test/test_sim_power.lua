@@ -428,12 +428,12 @@ local function run(seed)
     local me = S.actor
     if not me or ctx.inside[me] then return orig.with_lock(loc, fn, st, fs) end
     local checked = ctx.cut and me == 'C' and not ctx.lock_done
-    local before, t0, ages, stop
+    local before, t0, stop
     if checked then
       S.only = me
       before, t0 = check.lock_state(S, st), S.now_ns
       if before.kind == 'no pid' then
-        ages, stop = check.watch_ages(S, before, res.covered)
+        stop = check.watch_steps(S, res.covered)
         -- In one attempt in two a step lands inside it
         if clock:int(1, 2) == 1 then
           local ms = clock:int(1, 4) == 1 and -3600000 or clock:pick({ -1, 1 }) * clock:int(1, 30000)
@@ -454,7 +454,7 @@ local function run(seed)
       if stop then stop() end
       S.only = nil
       if r[1] then res.covered[(before.kind:gsub(' ', '_'))] = true end
-      check.check_attempt(S, ctx, 'after the reboot', me, before, t0, r, ages)
+      check.check_attempt(S, ctx, 'after the reboot', me, before, t0, r)
     end
     if not r[1] then error(r[2], 0) end
     return unpack(r, 2, r.n)
@@ -515,7 +515,7 @@ local function run(seed)
     -- After the reboot: C (on the pid the lock names, or not) adds until a
     -- lock attempt alone has succeeded; a live store D the lock names takes
     -- the lock, or exits, once a timed-out attempt has met it
-    local lock_pid = tonumber((data_of(S, PID_FILE) or ''):match('^%d+'))
+    local lock_pid = tonumber((data_of(S, PID_FILE) or ''):match('^(%d+)\n'))
     local c_pid = (c_mode == 'own' and lock_pid) or C_PID
     stores.C = S.new_store(gen.rng(seed * 23 + 9), c_pid, nil, cache_size())
     alone('C', stores.C, function() check.check_gets(S, ctx, 'C', stores.C) end)
