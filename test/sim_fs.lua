@@ -177,6 +177,8 @@ function M.new(rng)
   local function fail(code, path)
     return nil, code .. ': ' .. path, code
   end
+  -- The failure of a path that is not there
+  local function missing(path) return fail('ENOENT', path) end
   local function is_dir(path) return S.dirs[path] ~= nil end
   local function exists(path) return S.paths[path] ~= nil or is_dir(path) end
   -- An entry was created in or removed from the directory `path`, at `t`
@@ -345,7 +347,7 @@ function M.new(rng)
     end
     local ino = S.paths[path]
     note(op .. ' ' .. name(path) .. ' -> ' .. (ino and ('ino ' .. ino) or 'ENOENT'))
-    if not ino then return fail('ENOENT', path) end
+    if not ino then return missing(path) end
     return stat_of(S.files[ino])
   end
 
@@ -373,7 +375,7 @@ function M.new(rng)
     if not ino then
       if flags == 'r' or not is_dir(parent(path) or '') then
         note('open ' .. name(path) .. ' -> ENOENT')
-        return fail('ENOENT', path)
+        return missing(path)
       end
       local f = S.bind(path, '', true)
       f.mode = mode or 420
@@ -464,12 +466,12 @@ function M.new(rng)
   function fs.link(from, to)
     turn({ op = 'link', from = from, to = to })
     local ino = S.paths[from]
-    if not ino then return fail('ENOENT', from) end
+    if not ino then return missing(from) end
     if exists(to) then
       note('link ' .. name(from) .. ' ' .. name(to) .. ' -> EEXIST')
       return fail('EEXIST', to)
     end
-    if not is_dir(parent(to) or '') then return fail('ENOENT', to) end
+    if not is_dir(parent(to) or '') then return missing(to) end
     S.paths[to] = ino
     local t = tick()
     S.files[ino].ctime = t
@@ -483,7 +485,7 @@ function M.new(rng)
     turn({ op = 'unlink', path = path })
     if is_dir(path) then return fail('EISDIR', path) end
     local ino = S.paths[path]
-    if not ino then return fail('ENOENT', path) end
+    if not ino then return missing(path) end
     S.paths[path] = nil
     local t = tick()
     S.files[ino].ctime = t
@@ -499,7 +501,7 @@ function M.new(rng)
       note('mkdir ' .. name(path) .. ' -> EEXIST')
       return fail('EEXIST', path)
     end
-    if not is_dir(parent(path) or '') then return fail('ENOENT', path) end
+    if not is_dir(parent(path) or '') then return missing(path) end
     new_dir(path, tick())
     note('mkdir ' .. name(path))
     return true
@@ -508,7 +510,7 @@ function M.new(rng)
   function fs.rmdir(path)
     turn({ op = 'rmdir', path = path })
     if S.paths[path] then return fail('ENOTDIR', path) end
-    if not is_dir(path) then return fail('ENOENT', path) end
+    if not is_dir(path) then return missing(path) end
     if #under(path) > 0 then
       note('rmdir ' .. name(path) .. ' -> ENOTEMPTY')
       return fail('ENOTEMPTY', path)
@@ -522,8 +524,8 @@ function M.new(rng)
 
   function fs.rename(from, to)
     turn({ op = 'rename', from = from, to = to })
-    if not exists(from) then return fail('ENOENT', from) end
-    if not is_dir(parent(to) or '') then return fail('ENOENT', to) end
+    if not exists(from) then return missing(from) end
+    if not is_dir(parent(to) or '') then return missing(to) end
     if from == to then return true end
     local t
     if S.paths[from] then
@@ -572,7 +574,7 @@ function M.new(rng)
     if real == '' and path ~= '' then real = '/' end
     if not exists(real) then
       note('realpath ' .. name(path) .. ' -> ENOENT')
-      return fail('ENOENT', path)
+      return missing(path)
     end
     return real
   end
@@ -603,7 +605,7 @@ function M.new(rng)
 
   function fs.list(dir)
     turn({ op = 'list', path = dir })
-    if not is_dir(dir) then return fail('ENOENT', dir) end
+    if not is_dir(dir) then return missing(dir) end
     local out, prefix = {}, dir .. '/'
     for _, p in ipairs(under(dir)) do
       local rest = p:sub(#prefix + 1)
@@ -616,7 +618,7 @@ function M.new(rng)
   -- `directory` (the simulator has no other kind)
   function fs.entries(dir)
     turn({ op = 'entries', path = dir })
-    if not is_dir(dir) then return fail('ENOENT', dir) end
+    if not is_dir(dir) then return missing(dir) end
     local out, prefix = {}, dir .. '/'
     for _, p in ipairs(under(dir)) do
       local rest = p:sub(#prefix + 1)
