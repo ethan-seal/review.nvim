@@ -14,12 +14,14 @@ local context = require('review.context')
 local storage = require('review.storage')
 
 local LOC = sim_fs.LOC
-local PID_FILE = LOC.lock .. '/pid'
 
 -- store/lock.lua's STALE_SECONDS and WAIT_MS: today's behaviour, which the
 -- lock checks expect
 M.STALE_SECONDS, M.WAIT_NS = 10, 1000 * 1e6
-M.TIMED_OUT = 'Timed out waiting for the lock ' .. LOC.lock
+
+-- The error of a lock attempt that timed out on the lock of the review `loc`
+function M.timed_out(loc) return 'Timed out waiting for the lock ' .. loc.lock end
+M.TIMED_OUT = M.timed_out(LOC)
 
 -- The bytes of the file at `path` in `S`, or nil
 function M.data_of(S, path)
@@ -27,14 +29,15 @@ function M.data_of(S, path)
   return ino and S.files[ino].data
 end
 
--- The comments gen.oracle folds from the simulated journal's segments, as
--- they are now (written to a scratch dir)
-function M.oracle(S)
+-- The comments gen.oracle folds from the segments of the simulated review
+-- `loc` (default M.LOC's), as they are now (written to a scratch dir)
+function M.oracle(S, loc)
+  loc = loc or LOC
   local dir = vim.fn.tempname() .. '-oracle'
   vim.fn.mkdir(dir, 'p')
-  for _, n in ipairs(segment.list(LOC.events, S.fs)) do
+  for _, n in ipairs(segment.list(loc.events, S.fs)) do
     local fh = io.open(segment.path(dir, n), 'wb')
-    fh:write(M.data_of(S, segment.path(LOC.events, n)))
+    fh:write(M.data_of(S, segment.path(loc.events, n)))
     fh:close()
   end
   local got = gen.oracle(dir)
@@ -98,9 +101,10 @@ end
 -- every acknowledged add anchored in a snapshot (ctx.acked_snaps) finds it
 -- in the snapshots folder, holding its lines in canonical form (as
 -- snapshots.get reads them), and every snapshot there hashes to its name.
+-- All of the review ctx.loc (default M.LOC's).
 -- Returns: the oracle's comments
 function M.check_acked(S, ctx)
-  local want_list = M.oracle(S)
+  local want_list = M.oracle(S, ctx.loc)
   local bodies = {}
   for _, c in ipairs(want_list) do bodies[c.body] = true end
   for _, body in ipairs(ctx.acked) do
@@ -109,7 +113,7 @@ function M.check_acked(S, ctx)
     end
   end
   for _, a in ipairs(ctx.acked_snaps or {}) do
-    local data = M.data_of(S, LOC.snapshots .. '/' .. a.sha)
+    local data = M.data_of(S, (ctx.loc or LOC).snapshots .. '/' .. a.sha)
     if not data then
       error('the add of "' .. a.body .. '" returned success, but its snapshot ' .. a.sha .. ' is missing', 0)
     elseif data ~= snapshots.canonical(a.lines) then
@@ -117,7 +121,7 @@ function M.check_acked(S, ctx)
         .. ' holds ' .. vim.inspect(data) .. ', not its lines', 0)
     end
   end
-  M.check_snapshots(S, LOC.snapshots)
+  M.check_snapshots(S, (ctx.loc or LOC).snapshots)
   return want_list
 end
 
@@ -129,7 +133,8 @@ function M.track_snapshot_writes(S, ctx)
   ctx.snap_atomic = {}
   storage.atomic_write = function(path, ...)
     local me = S.actor
-    local mine = me and path:sub(1, #LOC.snapshots + 1) == LOC.snapshots .. '/'
+    local snaps = (ctx.loc or LOC).snapshots
+    local mine = me and path:sub(1, #snaps + 1) == snaps .. '/'
     if mine then ctx.snap_atomic[me] = true end
     local r = vim.F.pack_len(orig(path, ...))
     if mine then ctx.snap_atomic[me] = nil end
@@ -141,24 +146,28 @@ end
 -- Set in `k` the snapshot kinds of the pending call `call` (about `path`) of
 -- the actor `name`, whose pid is `pid`: snap_write (a write to the temp of a
 -- snapshot) and snap_renamed (the folder open for the fsync after its
--- temp's rename, the snapshot named but not flushed)
+-- temp's rename, the snapshot named but not flushed). Of the review
+-- ctx.loc (default M.LOC's).
 function M.snapshot_kinds(ctx, name, pid, call, path, k)
-  local sha = call.op == 'write' and path and path:match('^' .. vim.pesc(LOC.tmp) .. '/(%x+)%.tmp%.' .. pid .. '$')
+  local loc = ctx.loc or LOC
+  local sha = call.op == 'write' and path and path:match('^' .. vim.pesc(loc.tmp) .. '/(%x+)%.tmp%.' .. pid .. '$')
   if sha and #sha == 64 then
     k.snap_write = true
   end
-  if call.op == 'open' and path == LOC.snapshots and ctx.snap_atomic and ctx.snap_atomic[name] then
+  if call.op == 'open' and path == loc.snapshots and ctx.snap_atomic and ctx.snap_atomic[name] then
     k.snap_renamed = true
   end
 end
 
--- What a taker `st` meets: no lock directory, or one naming no pid (a
--- missing or empty pid file, or one torn before any digit), the taker's
--- pid, a live store's or a dead one (its leading digits)
-function M.lock_state(S, st)
-  local d = S.dirs[LOC.lock]
+-- What a taker `st` meets in the lock of the review `loc` (default M.LOC's):
+-- no lock directory, or one naming no pid (a missing or empty pid file, or
+-- one torn before any digit), the taker's pid, a live store's or a dead
+-- one (its leading digits)
+function M.lock_state(S, st, loc)
+  loc = loc or LOC
+  local d = S.dirs[loc.lock]
   if not d then return { kind = 'free' } end
-  local data = M.data_of(S, PID_FILE)
+  local data = M.data_of(S, loc.lock .. '/pid')
   local p = data and tonumber(data:match('^%d+'))
   if not p then return { kind = 'no pid', mtime = d.mtime.sec } end
   if p == st.services.pid() then return { kind = 'own pid', pid = p } end
@@ -205,17 +214,19 @@ end
 -- test/sim_fs.lua).
 -- `before` is lock_state's, `t0` the monotonic time at the attempt's start,
 -- `r` the packed results of the attempt (pcall's first), `ages` those of
--- watch_ages. ctx.by_pid (store names by pid) is read; ctx.blocker is set to
+-- watch_ages, `loc` the review whose lock it takes (default M.LOC's).
+-- ctx.by_pid (store names by pid) is read; ctx.blocker is set to
 -- the store a timed-out attempt met, ctx.lock_done to whether it succeeded.
 -- Raises the trace line and why on a mismatch.
-function M.check_attempt(S, ctx, label, me, before, t0, r, ages)
+function M.check_attempt(S, ctx, label, me, before, t0, r, ages, loc)
   if not r[1] then return end
   local t1 = S.now_ns
   local ok, err = r[2] == true, r[2] ~= true and r[3] or nil
-  local timed_out = not ok and err == M.TIMED_OUT
+  local timed_out_err = M.timed_out(loc or LOC)
+  local timed_out = not ok and err == timed_out_err
   local why
   if before.kind == 'live pid' then
-    if not timed_out then why = 'expected ' .. M.TIMED_OUT end
+    if not timed_out then why = 'expected ' .. timed_out_err end
     ctx.blocker = ctx.by_pid[before.pid]
   elseif before.kind == 'no pid' then
     local within, beyond = true, true
@@ -224,14 +235,14 @@ function M.check_attempt(S, ctx, label, me, before, t0, r, ages)
     end
     if within then
       if not timed_out then
-        why = 'expected ' .. M.TIMED_OUT .. ', the directory within ' .. M.STALE_SECONDS .. ' s of now throughout'
+        why = 'expected ' .. timed_out_err .. ', the directory within ' .. M.STALE_SECONDS .. ' s of now throughout'
       elseif t1 - t0 <= M.WAIT_NS then
         why = 'timed out before its deadline'
       end
     elseif beyond and not ok then
       why = 'expected success, the directory more than ' .. M.STALE_SECONDS .. ' s from now throughout'
     elseif not ok and not timed_out then
-      why = 'expected success or ' .. M.TIMED_OUT
+      why = 'expected success or ' .. timed_out_err
     end
   elseif not ok then
     why = 'expected success'

@@ -83,6 +83,29 @@ assert.run_test('adopt on a simulated store reads and writes only the simulated 
   assert.equals(uv.fs_stat('/sim'), nil, '/sim is still not on the disk')
 end)
 
+assert.run_test('S.new_store: a store given a per-project location adds under its events folder, one given none under M.LOC\'s', function()
+  local S = sim_fs.new(gen.rng(1))
+  S.mkdirs(sim_fs.ROOT)
+  local review = require('review.store')
+  local segment = require('review.store.segment')
+  local abs = vim.fn.fnamemodify(test_helper.create_test_file('line 1\n'), ':p')
+
+  local loc = location.stdpath_location('/sim/new')
+  loc.per_project, loc.root = true, '/sim/project'
+  local given = S.new_store(gen.rng(2), 1001, loc)
+  local none = S.new_store(gen.rng(3), 1002)
+
+  assert.truthy(given:run(review.add, { filename = abs, lnum = 1, kind = 'note', body = 'to the given one' }),
+    'the add of the store with a location succeeded')
+  assert.truthy(data_of(S, segment.path(loc.events, 1)), 'its add is under its location\'s events folder')
+  assert.equals(data_of(S, segment.path(sim_fs.LOC.events, 1)), nil, 'and not under M.LOC\'s')
+
+  assert.truthy(none:run(review.add, { filename = abs, lnum = 1, kind = 'note', body = 'to the default one' }),
+    'the add of the store with none succeeded')
+  assert.truthy(data_of(S, segment.path(sim_fs.LOC.events, 1)), 'its add is under M.LOC\'s events folder')
+  assert.falsy(data_of(S, segment.path(loc.events, 1)):find('to the default one', 1, true), 'not in the other\'s')
+end)
+
 assert.run_test('fs.entries lists names with their kinds, on the disk', function()
   local dir = vim.fn.tempname() .. '-entries'
   vim.fn.mkdir(dir .. '/folder', 'p')
