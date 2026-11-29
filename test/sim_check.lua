@@ -9,6 +9,9 @@ local root = vim.env.QFR_TEST_ROOT
 local gen = dofile(root .. '/test/gen_journal.lua')
 local sim_fs = dofile(root .. '/test/sim_fs.lua')
 local segment = require('review.store.segment')
+local snapshots = require('review.snapshots')
+local context = require('review.context')
+local storage = require('review.storage')
 
 local LOC = sim_fs.LOC
 local PID_FILE = LOC.lock .. '/pid'
@@ -39,18 +42,62 @@ function M.oracle(S)
   return got
 end
 
+-- Lines a snapshot is seeded from: drawn with repeats, so stores put the same
+-- snapshot; two end in a CR and one holds a NUL, which the canonical form
+-- strips or escapes (a plain join would not)
+local SNAP_POOL = { 'line 1', 'line 2', 'local x = 1', 'end', 'tab\there', 'cr line\r', 'two crs\r\r', 'nul\0line' }
+
+-- 1 to 3 seeded lines for a snapshot
+function M.snapshot_lines(rng)
+  local lines = {}
+  for i = 1, rng:int(1, 3) do lines[i] = rng:pick(SNAP_POOL) end
+  return lines
+end
+
 -- Add a note on the file `abs` as the actor `name`, with `body`, tracing it:
--- the body of one that returned success is pushed onto ctx.acked
+-- the body of one that returned success is pushed onto ctx.acked. With
+-- ctx.snap_rng (a gen.rng), the note is first anchored in a snapshot of
+-- seeded lines, put as an add does (context.anchor, a valid line so the
+-- anchor is kept); the body, the sha and the lines of an acknowledged one
+-- are pushed onto ctx.acked_snaps.
 function M.add(S, ctx, abs, name, body)
   table.insert(S.trace, name .. ' add ' .. body)
-  if require('review.store').add({ filename = abs, lnum = 1, kind = 'note', body = body }) then
+  local item = { filename = abs, lnum = 1, kind = 'note', body = body }
+  local lines, sha
+  if ctx.snap_rng then
+    lines = M.snapshot_lines(ctx.snap_rng)
+    sha = snapshots.put(lines)
+    if sha then
+      item.anchor = context.anchor(1, 1, { lines = lines, sha = sha })
+      table.insert(S.trace, name .. ' snapshot ' .. sha:sub(1, 8))
+    end
+  end
+  if require('review.store').add(item) then
     table.insert(ctx.acked, body)
+    if sha then
+      ctx.acked_snaps = ctx.acked_snaps or {}
+      table.insert(ctx.acked_snaps, { body = body, sha = sha, lines = lines })
+    end
     table.insert(S.trace, name .. ' added ' .. body)
   end
 end
 
+-- Raise unless every file in the snapshots folder `dir` named by 64 hex
+-- digits hashes to its name, reading the simulator's bytes
+function M.check_snapshots(S, dir)
+  for path, ino in pairs(S.paths) do
+    local name = path:sub(1, #dir + 1) == dir .. '/' and path:sub(#dir + 2)
+    if name and #name == 64 and name:match('^%x+$') and vim.fn.sha256(S.files[ino].data) ~= name then
+      error('the snapshot ' .. path .. ' does not hash to its name', 0)
+    end
+  end
+end
+
 -- Raise unless every body in ctx.acked (the adds that returned success) is
--- among the comments the simulated journal's files hold (oracle's).
+-- among the comments the simulated journal's files hold (oracle's), and
+-- every acknowledged add anchored in a snapshot (ctx.acked_snaps) finds it
+-- in the snapshots folder, holding its lines in canonical form (as
+-- snapshots.get reads them), and every snapshot there hashes to its name.
 -- Returns: the oracle's comments
 function M.check_acked(S, ctx)
   local want_list = M.oracle(S)
@@ -61,7 +108,48 @@ function M.check_acked(S, ctx)
       error('the add of "' .. body .. '" returned success, but the files do not hold it', 0)
     end
   end
+  for _, a in ipairs(ctx.acked_snaps or {}) do
+    local data = M.data_of(S, LOC.snapshots .. '/' .. a.sha)
+    if not data then
+      error('the add of "' .. a.body .. '" returned success, but its snapshot ' .. a.sha .. ' is missing', 0)
+    elseif data ~= snapshots.canonical(a.lines) then
+      error('the add of "' .. a.body .. '" returned success, but its snapshot ' .. a.sha
+        .. ' holds ' .. vim.inspect(data) .. ', not its lines', 0)
+    end
+  end
+  M.check_snapshots(S, LOC.snapshots)
   return want_list
+end
+
+-- Track, in ctx.snap_atomic (actor name -> true), the actors inside a
+-- storage.atomic_write of a snapshot, so snapshot_kinds can tell the folder
+-- fsync after its rename from any other. Returns: the function that undoes it
+function M.track_snapshot_writes(S, ctx)
+  local orig = storage.atomic_write
+  ctx.snap_atomic = {}
+  storage.atomic_write = function(path, ...)
+    local me = S.actor
+    local mine = me and path:sub(1, #LOC.snapshots + 1) == LOC.snapshots .. '/'
+    if mine then ctx.snap_atomic[me] = true end
+    local r = vim.F.pack_len(orig(path, ...))
+    if mine then ctx.snap_atomic[me] = nil end
+    return unpack(r, 1, r.n)
+  end
+  return function() storage.atomic_write = orig end
+end
+
+-- Set in `k` the snapshot kinds of the pending call `call` (about `path`) of
+-- the actor `name`, whose pid is `pid`: snap_write (a write to the temp of a
+-- snapshot) and snap_renamed (the folder open for the fsync after its
+-- temp's rename, the snapshot named but not flushed)
+function M.snapshot_kinds(ctx, name, pid, call, path, k)
+  local sha = call.op == 'write' and path and path:match('^' .. vim.pesc(LOC.tmp) .. '/(%x+)%.tmp%.' .. pid .. '$')
+  if sha and #sha == 64 then
+    k.snap_write = true
+  end
+  if call.op == 'open' and path == LOC.snapshots and ctx.snap_atomic and ctx.snap_atomic[name] then
+    k.snap_renamed = true
+  end
 end
 
 -- What a taker `st` meets: no lock directory, or one naming no pid (a

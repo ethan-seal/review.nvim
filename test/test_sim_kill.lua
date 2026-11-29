@@ -182,8 +182,8 @@ local C_PID = 1003
 local EARLIER_PID = 999
 -- Where a kill is aimed: the first fs call of that kind (see kinds_of) the
 -- victim parks at once it has parked at `after` calls; 'any': that call
-local TARGETS = { 'pid_open', 'pid_write', 'pid_write', 'locked', 'append', 'temp_write', 'marker_write', 'linked',
-  'seal', 'break', 'any', 'any' }
+local TARGETS = { 'pid_open', 'pid_write', 'pid_write', 'locked', 'append', 'temp_write', 'marker_write', 'snap_write',
+  'snap_renamed', 'linked', 'seal', 'break', 'any', 'any' }
 -- What the default seeds must cover: kills landing in each kind (locked:
 -- leaving a lock directory the next lock attempt alone finds; pid_write_live:
 -- a pid file torn to a prefix naming a live store; marker_missing: a marker
@@ -192,17 +192,18 @@ local TARGETS = { 'pid_open', 'pid_write', 'pid_write', 'locked', 'append', 'tem
 -- marker's), a store that timed C out taking the lock, or dying, and a
 -- clock step inside a lock attempt
 local COVERAGE = { 'pid_open', 'pid_write_live', 'locked', 'append', 'temp_write', 'marker_write', 'marker_missing',
-  'linked', 'seal', 'break', 'reuse_C', 'reuse_D', 'temp_rewritten', 'marker_rewritten', 'blocker_takes',
-  'blocker_dies', 'step_in_attempt' }
+  'snap_write', 'snap_renamed', 'linked', 'seal', 'break', 'reuse_C', 'reuse_D', 'temp_rewritten', 'marker_rewritten',
+  'blocker_takes', 'blocker_dies', 'step_in_attempt' }
 
 -- The kinds of the pending fs call `call` of the actor `name`, whose pid is
 -- `pid`: pid_open (opening the lock's pid file: between the lock's mkdir
 -- and the pid write), pid_write, append (a write to a segment), temp_write
 -- (to its new segment's temp), marker_write (to the temp of a marker file),
--- linked (removing its temp, already linked to
--- a segment), locked (in the locked function: both locks held), seal (in
--- the creation of segment 2 or later), break (moving a stale lock aside,
--- or removing it there)
+-- snap_write (to the temp of a snapshot), snap_renamed (a snapshot renamed
+-- to its name, its folder not yet fsync'ed), linked (removing its temp,
+-- already linked to a segment), locked (in the locked function: both locks
+-- held), seal (in the creation of segment 2 or later), break (moving a stale
+-- lock aside, or removing it there)
 local function kinds_of(S, ctx, name, pid, call)
   local k = {}
   if not call then return k end
@@ -220,6 +221,7 @@ local function kinds_of(S, ctx, name, pid, call)
       if p ~= tmp and ino == S.paths[tmp] then k.linked = true end
     end
   end
+  check.snapshot_kinds(ctx, name, pid, call, path, k)
   if ctx.in_fn[name] then k.locked = true end
   if (ctx.creating[name] or 0) >= 2 then k.seal = true end
   local aside = LOC.lock .. '.stale-'
@@ -303,7 +305,8 @@ local function run(seed)
   -- appending: the lines each appends; acked: the bodies of the adds that
   -- returned success; lock_done: an attempt alone after the kill succeeded
   local ctx = { by_pid = { [PIDS.one] = 'one', [PIDS.two] = 'two' }, inside = {}, in_fn = {}, creating = {},
-    appending = {}, acked = {}, killed = false, lock_done = false }
+    appending = {}, acked = {}, snap_rng = gen.rng(seed * 19 + 13), killed = false, lock_done = false }
+  local untrack = check.track_snapshot_writes(S, ctx)
 
   local function add(name, body) check.add(S, ctx, abs, name, body) end
   local function steps(name, my, syncs_only)
@@ -446,7 +449,8 @@ local function run(seed)
       stores.three, ctx.by_pid[dead] = third.store, 'three'
       res.covered.reuse_D = true
     end
-    for _, kind in ipairs({ 'pid_open', 'append', 'temp_write', 'marker_write', 'linked', 'seal', 'break' }) do
+    for _, kind in ipairs({ 'pid_open', 'append', 'temp_write', 'marker_write', 'snap_write', 'snap_renamed', 'linked',
+      'seal', 'break' }) do
       if k[kind] then res.covered[kind] = true end
     end
     local torn_pid = k.pid_write and tonumber((data_of(S, PID_FILE) or ''):match('^%d+'))
@@ -544,6 +548,7 @@ local function run(seed)
   end)
   lock.with_lock, segment.create, log.append = orig.with_lock, orig.create, orig.append
   location.seed_markers = orig.seed_markers
+  untrack()
   config.options.segment_max_bytes = saved_max
   vim.notify = notify
   S.on_step, S.only = nil, nil

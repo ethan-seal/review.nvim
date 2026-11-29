@@ -315,11 +315,12 @@ local C_PID = 1003
 -- of that kind (see kinds_of), once the actors have parked at `after`
 -- calls; 'any': at any call
 local TARGETS = { 'append', 'append', 'append_done', 'linked', 'mkdir', 'mkdir', 'dirsync', 'locked', 'pid_write',
-  'pid_open', 'any', 'any' }
+  'pid_open', 'snap_write', 'snap_renamed', 'any', 'any' }
 -- What the default seeds must cover: cuts in each kind, the lock each
 -- attempt after the reboot meets, a cut that loses entries, one that loses
 -- bytes, one that takes the whole review, and a live store the lock names
 local COVERAGE = { 'append', 'append_done', 'linked', 'mkdir', 'dirsync', 'locked', 'pid_write', 'pid_open',
+  'snap_write', 'snap_renamed',
   'free', 'no_pid', 'own_pid', 'live_pid', 'dead_pid', 'lost_entries', 'lost_bytes', 'review_gone',
   'step_in_attempt', 'blocker_takes', 'blocker_exits' }
 
@@ -329,7 +330,9 @@ local COVERAGE = { 'append', 'append_done', 'linked', 'mkdir', 'dirsync', 'locke
 -- to its name: between the link and its directory's fsync), mkdir (making
 -- a directory but the lock's), dirsync (an fsync of a directory), locked
 -- (in the locked function: both locks held), pid_open (opening the lock's
--- pid file: between the lock's mkdir and the pid write), pid_write
+-- pid file: between the lock's mkdir and the pid write), snap_write (a
+-- write to the temp of a snapshot), snap_renamed (a snapshot renamed to its
+-- name, its folder not yet fsync'ed), pid_write
 local function kinds_of(S, ctx, name, call)
   local k = {}
   if not call then return k end
@@ -343,6 +346,7 @@ local function kinds_of(S, ctx, name, call)
   end
   if call.op == 'open' and path == PID_FILE and call.flags == 'w' then k.pid_open = true end
   if call.op == 'close' and segment_path and ctx.appending[name] then k.append_done = true end
+  check.snapshot_kinds(ctx, name, PIDS[name], call, path, k)
   if call.op == 'unlink' and path == tmp and S.paths[tmp] then
     for p, ino in pairs(S.paths) do
       if p ~= tmp and ino == S.paths[tmp] then k.linked = true end
@@ -379,7 +383,9 @@ local function run(seed)
   -- in_fn: in its locked function; appending: the actors in log.append;
   -- acked: the bodies of the adds that returned success; lock_done: an
   -- attempt alone after the reboot succeeded
-  local ctx = { by_pid = {}, inside = {}, in_fn = {}, appending = {}, acked = {}, cut = false, lock_done = false }
+  local ctx = { by_pid = {}, inside = {}, in_fn = {}, appending = {}, acked = {}, snap_rng = gen.rng(seed * 23 + 13),
+    cut = false, lock_done = false }
+  local untrack = check.track_snapshot_writes(S, ctx)
 
   local function add(name, body) check.add(S, ctx, abs, name, body) end
   local function steps(name, my)
@@ -534,6 +540,7 @@ local function run(seed)
     if got ~= want then error('C holds ' .. got .. '\nthe files hold ' .. want, 0) end
   end)
   lock.with_lock, log.append = orig.with_lock, orig.append
+  untrack()
   config.options.segment_max_bytes = saved_max
   vim.notify = notify
   S.on_step, S.only = nil, nil
