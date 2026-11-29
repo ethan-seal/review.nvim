@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-f0lq
 title: Check git and copy the commented lines before the comment prompt opens
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-28T15:00:39Z
-updated_at: 2026-11-29T17:24:07Z
+updated_at: 2026-11-29T17:43:28Z
 parent: quickfix-review-nvim-2upo
 blocked_by:
     - quickfix-review-nvim-misy
