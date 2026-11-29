@@ -1995,6 +1995,41 @@ storage_test('adopting into a marker-only in-repo dir works and keeps the marker
   assert.length(temps_under(dir), 0, 'no temp left')
 end)
 
+storage_test('adopt undoes its moves when the journal cannot be moved in', function()
+  local plain, file = make_plain('undo')
+  cd(plain)
+  restart()
+  note(file, 'from plain')
+  local old = stdpath_dir(plain)
+  local a = make_repo('undodst')
+  local dir = repo_dir(a)
+  -- An in-repo review holding the marker and an empty journal (a header only)
+  local log = require('review.log')
+  vim.fn.mkdir(dir .. '/events', 'p')
+  vim.fn.writefile({ '*.jsonl merge=union', '# mine' }, dir .. '/events/.gitattributes')
+  vim.fn.writefile({ vim.json.encode(log.segment_header(log.new_journal_id(), 1)) }, dir .. '/events/000001.jsonl')
+  local before = tree(dir .. '/events')
+  cd(a)
+  restart()
+  local real_rename = vim.uv.fs_rename
+  local staging
+  vim.uv.fs_rename = function(from, to, ...)
+    if to == dir .. '/events' and from:match('events%.adopt%-') then
+      staging = from
+      return nil, 'EIO: simulated'
+    end
+    return real_rename(from, to, ...)
+  end
+  local ok, aok, res = pcall(adopt_review, old)
+  vim.uv.fs_rename = real_rename
+  if not ok then error(aok, 0) end
+  assert.falsy(aok, 'not adopted')
+  assert.truthy(staging, 'the move into place was attempted')
+  assert.equals(res, 'Could not move ' .. staging .. ' to ' .. dir .. '/events: EIO: simulated', 'the reason')
+  assert.truthy(vim.deep_equal(tree(dir .. '/events'), before), 'the marker and events/ are back, byte for byte')
+  assert.length(temps_under(dir), 0, 'no staging or aside dir left')
+end)
+
 storage_test('adopting from a marker-only dir is refused', function()
   local a = make_repo('mkonly')
   local src = repo_dir(a)
