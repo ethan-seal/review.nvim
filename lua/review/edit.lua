@@ -165,6 +165,15 @@ function M.add_comment(comment_type, range)
     end_line = start_line
   end
 
+  -- The commented lines and their git context as they are now, before the
+  -- prompt: a git failure stops the add before anything is typed
+  local bufnr = vim.api.nvim_get_current_buf()
+  local selection, git_err = context.selection(file, start_line, end_line, bufnr)
+  if not selection then
+    vim.notify('review: cannot add a comment here: ' .. git_err, vim.log.levels.ERROR)
+    return
+  end
+
   local prompt = comment_type .. ' comment'
   if start_line ~= end_line then
     prompt = prompt .. ' (L' .. start_line .. '-' .. end_line .. ')'
@@ -182,18 +191,10 @@ function M.add_comment(comment_type, range)
   end
 
   if text ~= '' then
-    local bufnr = vim.api.nvim_get_current_buf()
     -- One location for the anchor's snapshot and the add event naming it.
-    -- The git context is captured first, so the one add event holds it;
-    -- when git fails nothing is written
-    local git_failed = false
+    -- The snapshot is stored only now, so a cancelled comment leaves none
     local added, err = store.with_location(function()
-      local ctx, git_err = context.capture(file, start_line, end_line, bufnr)
-      if not ctx then
-        git_failed = true
-        return false, git_err
-      end
-      local snap, snap_err = context.snapshot_buffer(bufnr)
+      local snap, snap_err = context.snapshot_lines(selection.lines)
       if snap_err then
         vim.notify('review: snapshot not saved, the comment is anchored by its lines only: '
           .. tostring(snap_err), vim.log.levels.WARN)
@@ -204,8 +205,8 @@ function M.add_comment(comment_type, range)
         body = text,
         lnum = start_line,
         end_lnum = end_line,
-        anchor = context.anchor(start_line, end_line, snap),
-        context = ctx,
+        anchor = context.anchor(selection.start_line, selection.end_line, snap),
+        context = selection.context,
         created_at = os.time(),
       })
     end)
@@ -213,8 +214,7 @@ function M.add_comment(comment_type, range)
       drafts[key] = text
       keep_typed(text)
       vim.notify('review: ' .. comment_type:upper() .. ' comment was not added ('
-        .. (err or UNCHANGED) .. '); the text is in register "',
-        git_failed and vim.log.levels.ERROR or vim.log.levels.WARN)
+        .. (err or UNCHANGED) .. '); the text is in register "', vim.log.levels.WARN)
       return
     end
     drafts[key] = nil

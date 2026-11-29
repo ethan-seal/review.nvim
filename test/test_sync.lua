@@ -490,10 +490,23 @@ local function with_git_stub(match, run, fn)
   if not ok then error(err, 0) end
 end
 
--- add_comment('ISSUE') timed, with what it printed and notified
+-- How many times the comment prompt opened in the current add
+local prompts = 0
+
+-- add_comment('ISSUE') timed, with what it printed and notified; register "
+-- is set first, and `prompts` counts the prompts opened
 local function timed_add()
+  vim.fn.setreg('"', 'untouched')
+  prompts = 0
+  local input = vim.fn.input
+  vim.fn.input = function(...)
+    prompts = prompts + 1
+    return input(...)
+  end
   local t0 = vim.uv.hrtime()
-  local printed, notified = capture(function() qf.add_comment('ISSUE') end)
+  local ok, printed, notified = pcall(capture, function() qf.add_comment('ISSUE') end)
+  vim.fn.input = input
+  if not ok then error(printed, 0) end
   return (vim.uv.hrtime() - t0) / 1e6, printed, notified
 end
 
@@ -503,16 +516,17 @@ local function events_logged()
   return #test_helper.log_records(log_file)
 end
 
--- The add was refused by git: nothing logged, one ERROR naming `step` and
--- `why`, the text kept in register "
+-- The add was refused by git before its prompt: no prompt, nothing logged,
+-- one ERROR naming `step` and `why`, register " untouched
 local function assert_refused(notified, step, why)
+  assert.equals(prompts, 0, 'the prompt was never opened')
   assert.length(qf.comments(), 0, 'nothing added')
   assert.equals(events_logged(), 0, 'no event logged')
   assert.length(notified, 1, 'one message')
   assert.equals(notified[1].level, vim.log.levels.ERROR, 'an ERROR')
-  assert.equals(notified[1].msg, 'review: ISSUE comment was not added (' .. step .. ': ' .. why
-    .. '); the text is in register "', 'naming the git step and why')
-  assert.equals(vim.fn.getreg('"'), 'Test comment', 'the text is in register "')
+  assert.equals(notified[1].msg, 'review: cannot add a comment here: ' .. step .. ': ' .. why,
+    'naming the git step and why')
+  assert.equals(vim.fn.getreg('"'), 'untouched', 'register " untouched')
 end
 
 assert.run_test('a comment added just before Neovim quits keeps its commit and diff snippet', function()
@@ -549,16 +563,11 @@ assert.run_test('an add whose git rev-parse HEAD hangs is refused within the tim
       assert.truthy(ms < 1000, 'returns in under 1 s, took ' .. ms)
       assert_refused(notified, 'git rev-parse HEAD', 'timed out after 0.5 s')
     end)
-    local offered
-    local input = vim.fn.input
-    vim.fn.input = function(opts)
-      offered = opts.default
-      return ''
-    end
-    local ok, err = pcall(qf.add_comment, 'ISSUE')
-    vim.fn.input = input
-    if not ok then error(err, 0) end
-    assert.equals(offered, 'Test comment', 'the next prompt on that line offers the text')
+    local ms, _, notified = timed_add()
+    assert.truthy(ms < 1000, 'returns in under 1 s, took ' .. ms)
+    assert.equals(prompts, 1, 'with git working again the prompt opens')
+    assert.length(notified, 0, 'no message')
+    assert.length(qf.comments(), 1, 'and the comment is added')
   end)
   reset()
 end)
@@ -593,7 +602,7 @@ assert.run_test('an add whose repository lookup hangs is refused, and so is the 
     assert.truthy(ms < 100, 'the second add is refused at once, took ' .. ms)
     assert.length(notified, 1, 'one message')
     assert.equals(notified[1].level, vim.log.levels.ERROR, 'an ERROR')
-    assert.truthy(notified[1].msg:find('(git rev-parse --show-toplevel: ', 1, true),
+    assert.truthy(notified[1].msg:find('cannot add a comment here: git rev-parse --show-toplevel: ', 1, true),
       'naming the lookup: ' .. notified[1].msg)
     assert.equals(events_logged(), 0, 'no event logged')
   end)

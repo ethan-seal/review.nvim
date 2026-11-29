@@ -53,18 +53,15 @@ local function diff_args(rel, base)
   return { 'diff', '--no-color', '--unified=3', base, '--', rel }, { GIT_LITERAL_PATHSPECS = '1' }
 end
 
--- Snippet from the commenting buffer, so it always matches the commented
--- lines even when the buffer has unsaved edits.
-local function buffer_snippet(bufnr, start_line, end_line)
-  if not vim.api.nvim_buf_is_valid(bufnr) then return { '<unable to read buffer>' } end
+-- Snippet from the commenting buffer's `lines` (nil: unreadable), so it
+-- always matches the commented lines even when the buffer has unsaved edits.
+local function buffer_snippet(lines, start_line, end_line)
+  if not lines then return { '<unable to read buffer>' } end
   local from = math.max(1, start_line - SNIPPET_PAD)
-  local to = math.min(end_line + SNIPPET_PAD, vim.api.nvim_buf_line_count(bufnr))
+  local to = math.min(end_line + SNIPPET_PAD, #lines)
   local snippet = {}
-  if from <= to then
-    local lines = vim.api.nvim_buf_get_lines(bufnr, from - 1, to, false)
-    for i, line in ipairs(lines) do
-      table.insert(snippet, string.format('%4d  %s', from + i - 1, line))
-    end
+  for i = from, to do
+    table.insert(snippet, string.format('%4d  %s', i, lines[i]))
   end
   if #snippet == 0 then table.insert(snippet, '<no content>') end
   return snippet
@@ -94,22 +91,29 @@ local function with_git(base, commit, snippet)
   return ctx
 end
 
+-- Read `bufnr` (nil or 0: the current buffer) once.
+-- Returns: bufnr, its lines (nil when invalid), whether it is modified
+local function read_buffer(bufnr)
+  bufnr = (bufnr == nil or bufnr == 0) and vim.api.nvim_get_current_buf() or bufnr
+  if not vim.api.nvim_buf_is_valid(bufnr) then return bufnr, nil, false end
+  return bufnr, vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), vim.bo[bufnr].modified
+end
+
 -- Capture git context for `file` (absolute or cwd-relative) lines
--- start_line..end_line. `bufnr` is the buffer the comment is made from
--- (default: current). git runs in the file's own repo, never nvim's cwd,
--- and all of it within CAPTURE_TIMEOUT_MS. Outside git, without git, or in
--- a repo with no commit, the context has no commit and the buffer snippet.
+-- start_line..end_line of `lines`, the contents of buffer `bufnr` (nil when
+-- unreadable) whose modified flag is `buffer_modified`. git runs in the
+-- file's own repo, never nvim's cwd, and all of it within
+-- CAPTURE_TIMEOUT_MS. Outside git, without git, or in a repo with no
+-- commit, the context has no commit and the buffer snippet.
 -- Returns: the context; or nil and `<git step>: <why>` when git failed or
 -- ran out of time
-function M.capture(file, start_line, end_line, bufnr)
+local function capture_lines(file, start_line, end_line, bufnr, lines, buffer_modified)
   local deadline = vim.uv.hrtime() + CAPTURE_TIMEOUT_MS * 1e6
   local function left() return math.floor((deadline - vim.uv.hrtime()) / 1e6) end
   local timed_out = string.format('timed out after %g s', CAPTURE_TIMEOUT_MS / 1000)
 
-  bufnr = (bufnr == nil or bufnr == 0) and vim.api.nvim_get_current_buf() or bufnr
-  local buffer_modified = vim.api.nvim_buf_is_valid(bufnr) and vim.bo[bufnr].modified or false
   local base = {
-    snippet = buffer_snippet(bufnr, start_line, end_line),
+    snippet = buffer_snippet(lines, start_line, end_line),
     snippet_source = 'buffer',
   }
   if buffer_modified then base.buffer_modified = true end
@@ -161,6 +165,25 @@ function M.capture(file, start_line, end_line, bufnr)
     end
   end
   return with_git(base, commit, snippet)
+end
+
+-- Capture git context for `file` lines start_line..end_line of buffer
+-- `bufnr` (default: current); see capture_lines.
+function M.capture(file, start_line, end_line, bufnr)
+  local bnr, lines, modified = read_buffer(bufnr)
+  return capture_lines(file, start_line, end_line, bnr, lines, modified)
+end
+
+-- The commented lines `file` start_line..end_line as buffer `bufnr`
+-- (default: current) shows them now: its lines, read once, the range and
+-- the git context (see capture_lines) of that same read.
+-- Returns: { lines, start_line, end_line, context }; or nil and capture's
+-- reason when git failed or ran out of time
+function M.selection(file, start_line, end_line, bufnr)
+  local bnr, lines, modified = read_buffer(bufnr)
+  local ctx, err = capture_lines(file, start_line, end_line, bnr, lines, modified)
+  if not ctx then return nil, err end
+  return { lines = lines or {}, start_line = start_line, end_line = end_line, context = ctx }
 end
 
 -- Lines first..last of `all` (clamped to it), each without a trailing CR,

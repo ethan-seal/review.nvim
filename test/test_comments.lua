@@ -950,6 +950,44 @@ assert.run_test('a buffer with unsaved edits is anchored to the buffer, not disk
   if not ok then error(err, 0) end
 end)
 
+assert.run_test('lines inserted while the prompt is open leave the anchor on the line as it was', function()
+  qf.clear_review()
+  local input = vim.fn.input
+  vim.fn.input = function()
+    vim.api.nvim_buf_set_lines(file_buf, 0, 0, false, { 'new a', 'new b' })
+    return 'Test comment'
+  end
+  local ok, err = pcall(qf.add_comment, 'ISSUE', { 5, 5 })
+  vim.fn.input = input
+  local c = ok and qf.comments()[1]
+  local pos = c and store.pos(c)
+  vim.cmd('edit!')
+  if not ok then qf.clear_review(); error(err, 0) end
+  local a = c.anchor
+  assert.equals(a.lnum, 5, 'anchored at the line it was')
+  same(a.lines, { 'line 5' }, 'with the line as it was')
+  same(a.before, { 'line 3', 'line 4' }, 'and its neighbours as they were')
+  assert.equals(pos.lnum, 7, 'shown two lines lower')
+  assert.truthy(pos.state ~= 'outdated', 'and not outdated, was ' .. tostring(pos.state))
+  qf.clear_review()
+end)
+
+assert.run_test('a cancelled prompt stores no snapshot', function()
+  qf.clear_review()
+  vim.api.nvim_buf_set_lines(file_buf, 0, 1, false, { 'content no snapshot holds yet' })
+  local sha = snapshots.hash(vim.api.nvim_buf_get_lines(file_buf, 0, -1, false))
+  assert.equals(snapshots.get(sha), nil, 'no snapshot of it to start')
+  local input = vim.fn.input
+  vim.fn.input = function() return '' end
+  local ok, err = pcall(qf.add_comment, 'ISSUE', { 2, 2 })
+  vim.fn.input = input
+  vim.cmd('edit!')
+  if not ok then error(err, 0) end
+  assert.equals(snapshots.get(sha), nil, 'still none after the cancelled prompt')
+  assert.length(qf.comments(), 0, 'no comment')
+  qf.clear_review()
+end)
+
 assert.run_test('a snapshot that cannot be saved warns and still adds the comment', function()
   qf.clear_review()
   local put = snapshots.put
