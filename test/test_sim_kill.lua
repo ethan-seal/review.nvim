@@ -704,7 +704,7 @@ assert.run_test('sim clock step: a lock with no pid is broken at once, with or w
 end)
 
 assert.run_test('sim clock step: a step back of an hour inside a lock wait: the deadline is the monotonic clock\'s, one second', function()
-  local S, ok, err, took = take_after(0, {}, 1001, { 30, -3600000 })
+  local S, ok, err, took = take_after(0, {}, 1001, { 32, -3600000 })
   assert.equals(#S.stepped, 1, 'the step was taken')
   assert.truthy(S.stepped[1].waiting, 'inside a wait')
   assert.falsy(ok, 'the lock a live store holds is not taken')

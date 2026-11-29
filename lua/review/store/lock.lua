@@ -222,15 +222,29 @@ local function take(store, lockdir, fs)
   return kind == 'pid' and pid == me and 'ok' or 'lost'
 end
 
+-- The error for an entry at `lockdir` that is not a folder, or nil. Judged
+-- by lstat, never stat: a link to a folder would read as a folder, and
+-- break_lock would move the link and delete its target's pid file. Never
+-- waited on, judged stale or touched: moving a user's file is not ours.
+local function not_a_folder(lockdir, fs)
+  local entry = fs.lstat(lockdir)
+  if not entry or entry.type == 'directory' then return nil end
+  local kind = entry.type == 'link' and 'a symbolic link' or 'a file'
+  return "The review's lock " .. lockdir .. ' is ' .. kind .. ', not a folder. Remove it and try again.'
+end
+
 -- Run fn with `lockdir` held by `store`: published with its pid inside. A
 -- stale lock (see stale) is broken; one whose holder is alive, however old,
--- is waited on for up to a second.
+-- is waited on for up to a second. A file or link at `lockdir` is refused
+-- at once (see not_a_folder).
 local function with_mkdir(store, lockdir, fn, fs)
   local svc, S = store.services, st(store)
   local deadline = svc.hrtime() + WAIT_MS * 1e6
   while true do
     local got, err = take(store, lockdir, fs)
     if got == 'ok' then break end
+    local refusal = not_a_folder(lockdir, fs)
+    if refusal then return false, refusal end
     if not got then return false, err end
     local is_stale, kind, judged = false, nil, nil
     if got == 'busy' then is_stale, kind, judged = stale(store, lockdir, fs) end

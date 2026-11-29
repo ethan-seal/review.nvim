@@ -202,6 +202,18 @@ beyond libc.
   left alone. Not covered: a dead lock judged by two breakers, the first
   removing it and a taker publishing between the second's re-read and its
   rename; a pid reused after a reboot.
+- **A file or link at the lock path is refused, never moved.** After any
+  attempt that did not take the lock, `with_mkdir` lstats the lock path. An
+  entry that is not a folder (a file, or a symbolic link, even one to a
+  folder) returns at once with `The review's lock <path> is a file, not a
+  folder. Remove it and try again.` (`a symbolic link` for a link): it is
+  not waited on, judged stale or renamed aside, because a blocked path
+  cannot be waited out and moving the user's file is not the plugin's to do.
+  lstat, never stat: a link to a folder would read as a folder, and
+  `break_lock` would then move the link and `unlock` delete its target's pid
+  file. Every change to the comments refuses until the entry is removed;
+  opening and showing comments work as before. A path gone by the next
+  look is retried as usual.
 - **Older versions.** An older version makes the lock folder, then writes its
   pid. A newer Neovim finding it in between reads no pid and clears it at once,
   where the old rule waited 10 s. Under the flock the flock excludes them; with

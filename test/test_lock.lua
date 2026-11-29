@@ -251,6 +251,66 @@ run_test('under the flock, a mkdir lock naming this process is broken', function
   remove_lock_files(loc)
 end)
 
+-- An entry that is not a folder at the lock path is refused at once, by
+-- either backend, and never touched. `call(loc, fn)` is the backend's
+-- with_lock.
+local function check_not_a_folder(call, label)
+  local function refused(loc, what)
+    local ran = false
+    local start = uv.hrtime()
+    local ok, err = call(loc, function() ran = true end)
+    local waited = (uv.hrtime() - start) / 1e6
+    assert.falsy(ok, label .. ': not taken')
+    assert.equals(err, "The review's lock " .. loc.lock .. ' is ' .. what .. ', not a folder. Remove it and try again.',
+      label .. ': the refusal')
+    assert.falsy(ran, label .. ': fn not run')
+    assert.truthy(waited < 100, label .. ': refused at once, got ' .. waited .. 'ms')
+    assert.length(vim.fn.glob(loc.lock .. '.*', true, true), 0, label .. ': nothing named beside it (no .stale-, no private folder)')
+  end
+
+  for _, age in ipairs({ 0, 20 }) do
+    local loc = loc_at(vim.fn.tempname())
+    write_bytes(loc.lock, 'my notes\n')
+    local when = os.time() - age
+    assert.truthy(uv.fs_utime(loc.lock, when, when), label .. ': set the file\'s age')
+    local before = uv.fs_lstat(loc.lock)
+    refused(loc, 'a file')
+    local after = uv.fs_lstat(loc.lock)
+    assert.equals(read_bytes(loc.lock), 'my notes\n', label .. ': the file\'s bytes are unchanged')
+    assert.equals(after.ino, before.ino, label .. ': the same inode')
+    assert.equals(after.type, 'file', label .. ': still a file')
+    os.remove(loc.lock)
+    local ran = false
+    assert.truthy(call(loc, function() ran = true end), label .. ': taken once the file is removed')
+    assert.truthy(ran, label .. ': fn ran')
+    remove_lock_files(loc)
+  end
+
+  local dead = vim.system({ 'true' })
+  dead:wait()
+  for _, dangling in ipairs({ false, true }) do
+    local loc = loc_at(vim.fn.tempname())
+    local target = vim.fn.tempname() .. '-target'
+    if not dangling then
+      vim.fn.mkdir(target, 'p')
+      write_bytes(target .. '/pid', tostring(dead.pid) .. '\n')
+    end
+    assert.truthy(uv.fs_symlink(target, loc.lock), label .. ': made the link')
+    refused(loc, 'a symbolic link')
+    assert.equals(uv.fs_lstat(loc.lock).type, 'link', label .. ': the link stays')
+    assert.equals(uv.fs_readlink(loc.lock), target, label .. ': pointing where it did')
+    if not dangling then
+      assert.equals(read_bytes(target .. '/pid'), tostring(dead.pid) .. '\n', label .. ': the folder\'s pid file is untouched')
+    end
+    remove_lock_files(loc)
+    vim.fn.delete(target, 'rf')
+  end
+end
+
+run_test('under the flock, a file or link at the lock path is refused at once and never touched', function()
+  check_not_a_folder(lock.with_lock, 'flock')
+end)
+
 -- flock's errnos, with the FFI replaced by a fake whose flock fails with a
 -- settable errno, and the module reloaded
 
@@ -787,6 +847,10 @@ local fallback_ok, fallback_err = pcall(function()
     assert.equals(err, 'Timed out waiting for the lock ' .. dir, 'times out')
     assert.equals(left, 1, 'the dir is left')
     assert.length(private, 0, 'no private folder left')
+  end)
+
+  run_test('with the mkdir lock alone, a file or link at the lock path is refused at once and never touched', function()
+    check_not_a_folder(fallback.with_lock, 'mkdir')
   end)
 end)
 package.loaded.ffi, package.preload.ffi = saved_ffi, saved_preload
