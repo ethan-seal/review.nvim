@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-fm32
 title: Refuse qfr.lua adopt into the repo of a review with comments on Git-ignored files
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-11-19T21:10:43Z
-updated_at: 2026-11-22T01:40:33Z
+updated_at: 2026-11-29T03:35:52Z
 parent: quickfix-review-nvim-jto9
 blocked_by:
     - quickfix-review-nvim-tsfm
