@@ -5,7 +5,7 @@ status: todo
 type: epic
 priority: normal
 created_at: 2026-11-22T22:14:34Z
-updated_at: 2026-11-29T01:59:19Z
+updated_at: 2026-11-29T02:02:13Z
 ---
 
 ## Review
@@ -19,7 +19,7 @@ updated_at: 2026-11-29T01:59:19Z
 
 **Breaks or can't be undone:** nothing.
 
-**Not in this epic:** crashes while saving a snapshot (the copy of a commented file) or running `qfr.lua adopt`, which need those parts to save through the path the tests already fake, quickfix-review-nvim-r0oe; a disk that reports data saved before it is, not planned.
+**Not in this epic:** crashes while saving a snapshot (the copy of a commented file) or running `qfr.lua adopt`, which first need those parts to save to the same fake disk the tests use, quickfix-review-nvim-r0oe; a disk that reports data saved before it is, not planned.
 
 **My choices, unconfirmed:** none beyond each bean's own.
 
@@ -31,11 +31,11 @@ updated_at: 2026-11-29T01:59:19Z
 
 | Bean | What | Blast radius | Workable now |
 |---|---|---|---|
-| quickfix-review-nvim-fy4w | Run the simulated tests on the in-repo layout | tests | yes |
+| quickfix-review-nvim-fy4w | Run the simulated tests with the review kept in the repo | tests | yes |
 | quickfix-review-nvim-6ttv | Make the tests' waits use fake time so they run fast | tests | yes |
-| quickfix-review-nvim-kjcc (bug) | Stop adds timing out after a Neovim crashed taking the lock and the clock was then set back | every add after a crash and a clock set back | yes |
+| quickfix-review-nvim-kjcc (bug) | Stop adds timing out after a Neovim crashed while saving a comment and the clock was then set back | every add after a crash and a clock set back | yes |
 | quickfix-review-nvim-7crw (bug) | Keep a new project's first review after a power cut | the first add in a new project | yes |
-| quickfix-review-nvim-bccp (finding) | Whether a crash or a full disk while taking the lock can make every later add time out until the lock folder is deleted | every add after such a crash, if it can happen | yes; blocks no other bean |
+| quickfix-review-nvim-bccp (finding) | Whether a crash or a full disk while a comment is being saved can make every later add time out until the lock folder is deleted | every add after such a crash, if it can happen | yes; blocks no other bean |
 | quickfix-review-nvim-ypnq | Let the tests set the clock forward or back | tests | after 6ttv, kjcc |
 | quickfix-review-nvim-8dkr | Freeze a simulated Neovim or suspend the machine | tests | after 6ttv, ypnq |
 | quickfix-review-nvim-djkn | Cut the power at any step of a seeded run | tests | after 6ttv, ypnq, fy4w, 7crw |

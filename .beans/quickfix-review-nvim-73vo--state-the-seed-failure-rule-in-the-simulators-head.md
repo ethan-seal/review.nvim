@@ -3,10 +3,11 @@
 title: State the seed-failure rule in the simulator's header
 status: draft
 type: task
+priority: normal
 tags:
     - refactor
 created_at: 2026-11-29T01:59:19Z
-updated_at: 2026-11-29T01:59:19Z
+updated_at: 2026-11-29T02:02:16Z
 parent: quickfix-review-nvim-dl1m
 ---
 
@@ -14,17 +15,17 @@ parent: quickfix-review-nvim-dl1m
 
 **Refactor: the `test/sim_fs.lua` header states the rule for a seed that fails on today's code.**
 
-**For:** quickfix-review-nvim-deq9 and the other simulator beans under quickfix-review-nvim-dl1m, each of which repeats the rule in its own text; once it lives by the simulator, they cite nothing and drop the repeat.
+**For:** the simulator beans under quickfix-review-nvim-dl1m and quickfix-review-nvim-r0oe, which cite the header instead of each restating the rule, as djkn did and deq9 and dl1m did until it moved here.
 
 **Not in this bean:** the disk, process and clock models the header already states, unchanged.
 
-**Background**: the header describes the simulated fs, its scheduler and its durable state [E1]; only `S.kill`'s comment says the checks judge production code, not the simulator [E2]. The rest of the rule (stop as blocked, file the fix first, never weaken a check or the disk model) is in bean text only, the dl1m epic's Shared hazards among them.
+**Background**: the header describes the simulated fs, its scheduler and its durable state [E1]. Three Property comments say half of the rule, that the checks judge the plugin, not the simulator: the clocks', `S.kill`'s and `S.power_loss`'s [E2]. The other half, stop as blocked and file the fix first, never weaken the model, is in bean text only, last in the archived djkn bean's Do not [E3].
 
 ## The edit
 
 ### Commit 1: State the seed-failure rule in the simulator's header
 
-The header comment of `test/sim_fs.lua` gains one paragraph: a seed that breaks a property on today's code is a plugin bug until shown otherwise; no check and no part of the disk, process or clock model is weakened to make it pass; the bean stops as blocked with the seed and the steps that ran, and the fix is filed first. Code is untouched.
+The header comment of `test/sim_fs.lua` gains one bullet after "Durable state": a seed that breaks a property on today's code is a plugin bug until shown otherwise; no check is weakened, nor any Rule of the clocks (C1-C3), the kill (1-2) or the power cut (P1-P2), to make it pass; the bean stops as blocked with the seed and the steps that ran, and the fix is filed first. Start from djkn's wording [E3]. Code is untouched.
 
 ## Verify
 
@@ -43,4 +44,6 @@ scripts/test.sh test/test_sim_writer.lua
 
 **E1.** `test/sim_fs.lua` header: states the simulated fs, flock, directories, times, processes, stores and durable state.
 
-**E2.** `test/sim_fs.lua` `S.kill` comment: after a kill the files hold what the dead Neovim would leave on a real kernel, so the checks against them judge production code, not the simulator.
+**E2.** `test/sim_fs.lua`: the clocks' Property says the checks judge the store by the ages it could have seen; `S.kill`'s, that the checks judge production code, not the simulator; `S.power_loss`'s, that they judge the plugin's fsync discipline, not the simulator.
+
+**E3.** `.beans/archive/quickfix-review-nvim-djkn--cut-the-power-at-any-step-of-a-seeded-run.md` Do not: "Do not weaken the disk model when a seed loses an acknowledged add on today's code: that is a plugin bug. Stop the bean as blocked with the seed and steps, so its fix is filed first (Rule P1)."
