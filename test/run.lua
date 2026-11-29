@@ -70,6 +70,8 @@ local default_files = {
   'test/test_sim_kill.lua',
   -- Power cut on the simulated fs, and the review after it
   'test/test_sim_power.lua',
+  -- qfr.lua adopt on the simulated fs
+  'test/test_sim_adopt.lua',
   -- Log rotation and legacy migration
   'test/test_sealing.lua',
   -- Directories fsynced into their parents

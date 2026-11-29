@@ -30,6 +30,9 @@ end
 --   error and its name (as uv.fs_mkdir), an existing dir being success
 -- - list(dir): the bare names in `dir` (as uv.fs_scandir yields them), or
 --   nil, an error and its name
+-- - entries(dir): the names in `dir` with their kinds, a list of
+--   { name, type }, `type` as uv.fs_scandir_next gives it (nil when the
+--   filesystem doesn't say), or nil, an error and its name
 -- - flock(fd, op): flock(2) through LuaJIT's FFI (required at each call,
 --   so a test's package.preload'ed ffi is reached); true, or false and the
 --   errno, read right after the call, before any other can overwrite it
@@ -81,6 +84,18 @@ function M.disk.list(dir)
     local n = uv.fs_scandir_next(handle)
     if not n then break end
     out[#out + 1] = n
+  end
+  return out
+end
+
+function M.disk.entries(dir)
+  local handle, err, name = uv.fs_scandir(dir)
+  if not handle then return nil, err, name end
+  local out = {}
+  while true do
+    local n, kind = uv.fs_scandir_next(handle)
+    if not n then break end
+    out[#out + 1] = { name = n, type = kind }
   end
   return out
 end

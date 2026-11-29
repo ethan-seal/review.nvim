@@ -618,6 +618,21 @@ function M.new(rng)
     return out
   end
 
+  -- The names in `dir` with their kinds, { name, type }: `file` or
+  -- `directory` (the simulator has no other kind)
+  function fs.entries(dir)
+    turn({ op = 'entries', path = dir })
+    if not is_dir(dir) then return fail('ENOENT', dir) end
+    local out, prefix = {}, dir .. '/'
+    for _, p in ipairs(under(dir)) do
+      local rest = p:sub(#prefix + 1)
+      if not rest:find('/', 1, true) then
+        table.insert(out, { name = rest, type = is_dir(p) and 'directory' or 'file' })
+      end
+    end
+    return out
+  end
+
   -- Each removal is a separate simulated call, so a kill can land between
   -- two entries: see file.disk.rmtree
   function fs.rmtree(path)
@@ -639,17 +654,17 @@ function M.new(rng)
     return true
   end
 
-  -- A store on this simulation, on the review M.LOC: its fs, clock and
+  -- A store on this simulation, on the review `loc` (default M.LOC): its fs, clock and
   -- wait are S's, its entropy drawn from `rng`, its pid `pid`, alive in the
   -- process table (S.alive) from now on, even if another store had it,
   -- until S.kill kills its actor. Its pid_alive reads that table. Its wait
   -- puts its actor asleep until the clock reaches now plus what it waits,
   -- without moving the clock (see S.run): the holder moves while this
   -- store waits, and it never sleeps.
-  function S.new_store(rng, pid)
+  function S.new_store(rng, pid, loc)
     S.alive[pid] = true
     return state.new({
-      review = function() return M.LOC end,
+      review = function() return loc or M.LOC end,
       fs = fs,
       hrtime = function() return S.now_ns end,
       gettimeofday = function()

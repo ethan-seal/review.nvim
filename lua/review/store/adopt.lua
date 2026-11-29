@@ -34,8 +34,6 @@ local record = require('review.store.record')
 local segment = require('review.store.segment')
 local state = require('review.store.state')
 
-local uv = vim.uv or vim.loop
-
 -- The paths of the review in storage dir `dir`, in its own layout: the
 -- in-repo one (repo_location) when it has the marker file
 -- events/.gitattributes, which every in-repo writer creates before its
@@ -43,9 +41,9 @@ local uv = vim.uv or vim.loop
 -- otherwise. Never decided from local/ (a fresh clone has none) nor from
 -- the dir's name (a storage_dir can be named anything). The one place
 -- adopt derives the source's paths, so it takes the locks the source's own
--- writers take.
-local function location_of(dir)
-  if uv.fs_lstat(dir .. '/events/.gitattributes') then return location.repo_location(dir) end
+-- writers take. Through `fs`.
+local function location_of(dir, fs)
+  if fs.lstat(dir .. '/events/.gitattributes') then return location.repo_location(dir) end
   return location.stdpath_location(dir)
 end
 
@@ -59,13 +57,13 @@ local has_review = location.has_review
 -- imports, so a journal holding only a header and imports is empty, but
 -- any later event (a delete, clear, update, reply, ...) makes it a review,
 -- even when the replay records nothing for it.
-local function empty_journal(loc)
-  local r = journal.replay(loc.events)
+local function empty_journal(loc, fs)
+  local r = journal.replay(loc.events, fs)
   if not r then return false end
   local st = r.state
   if #st.comments > 0 or next(st.trash) ~= nil or #st.removed > 0 then return false end
-  for _, n in ipairs(segment.list(loc.events)) do
-    local res = log.read(segment.path(loc.events, n), 0, 0, {}, state.fs())
+  for _, n in ipairs(segment.list(loc.events, fs)) do
+    local res = log.read(segment.path(loc.events, n), 0, 0, {}, fs)
     if not res then return false end
     for _, ev in ipairs(res.events) do
       if ev.op ~= 'header' and ev.op ~= 'import' then return false end
@@ -105,19 +103,20 @@ end
 
 -- Copy the file `src` to the new file `dst` (which must not exist) with
 -- `src`'s mode, fsync'ed: a copy of the bytes, never a link
+-- Through `fs`.
 -- Returns: ok, err
-local function copy_file(src, dst)
-  local st = uv.fs_stat(src)
-  local data = location.read_bytes(src)
+local function copy_file(src, dst, fs)
+  local st = fs.stat(src)
+  local data = location.read_bytes(src, fs)
   if not st or not data then return false, 'Could not read ' .. src end
-  local fd, err = uv.fs_open(dst, 'wx', bit.band(st.mode, 511))
+  local fd, err = fs.open(dst, 'wx', bit.band(st.mode, 511))
   if not fd then return false, 'Could not create ' .. dst .. ': ' .. tostring(err) end
-  local n, werr = uv.fs_write(fd, data, 0)
+  local n, werr = fs.write(fd, data, 0)
   local synced, serr = true, nil
-  if n == #data then synced, serr = uv.fs_fsync(fd) end
-  uv.fs_close(fd)
+  if n == #data then synced, serr = fs.fsync(fd) end
+  fs.close(fd)
   if n ~= #data or not synced then
-    os.remove(dst)
+    fs.unlink(dst)
     return false, 'Could not write ' .. dst .. ': ' .. tostring(werr or serr or 'short write')
   end
   return true, nil
@@ -139,45 +138,42 @@ end
 -- the same). One no event names (an orphan) is not copied. Each is written
 -- to a temp (in `tmp_dir`, the in-repo review's local/tmp, else beside it)
 -- and then given its name, so in every layout no partial file is ever left
--- under a sha name in snapshots/.
+-- under a sha name in snapshots/. Through `fs`.
 -- Returns: ok, err
-local function copy_snapshots(from, to, tmp_dir, names)
-  local handle = uv.fs_scandir(from)
-  if not handle then return true, nil end
-  if vim.fn.isdirectory(to) == 0 and not pcall(vim.fn.mkdir, to, 'p') then
-    return false, 'Could not create ' .. to
-  end
-  while true do
-    local name, kind = uv.fs_scandir_next(handle)
-    if not name then break end
-    if kind == 'file' and name:match('^%x+$') and names[name:lower()] and not uv.fs_stat(to .. '/' .. name) then
+local function copy_snapshots(from, to, tmp_dir, names, fs)
+  local entries = fs.entries(from)
+  if not entries then return true, nil end
+  if not segment.ensure_dir(to, fs) then return false, 'Could not create ' .. to end
+  for _, entry in ipairs(entries) do
+    local name = entry.name
+    if entry.type == 'file' and name:match('^%x+$') and names[name:lower()] and not fs.stat(to .. '/' .. name) then
       local src = from .. '/' .. name
-      local st = uv.fs_stat(src)
-      local data = location.read_bytes(src)
+      local st = fs.stat(src)
+      local data = location.read_bytes(src, fs)
       if not st or not data then return false, 'Could not read ' .. src end
       local dst = to .. '/' .. name
-      local res, err = segment.create_file(dst, data, bit.band(st.mode, 511), segment.tmp_for(dst, tmp_dir))
+      local res, err = segment.create_file(dst, data, bit.band(st.mode, 511), segment.tmp_for(dst, tmp_dir), fs)
       if not res then return false, err end
     end
   end
-  segment.fsync_dir(to)
-  if tmp_dir then segment.fsync_dir(tmp_dir) end
+  segment.fsync_dir(to, fs)
+  if tmp_dir then segment.fsync_dir(tmp_dir, fs) end
   return true, nil
 end
 
 -- Why the review at `old` can't be adopted into `loc`, or nil
 -- Returns: reason or nil, the journal's inspect() result, and whether `loc`
 -- holds an empty journal (see empty_journal) to be replaced
-local function refusal(loc, old)
+local function refusal(loc, old, fs)
   local replace = false
-  if has_review(loc) then
-    if not empty_journal(loc) then
+  if has_review(loc, fs) then
+    if not empty_journal(loc, fs) then
       return 'the current project already has a review in ' .. loc.dir
         .. ' (adopting only copies into a project that has none)'
     end
     replace = true
   end
-  local info, err = journal.inspect(old.events)
+  local info, err = journal.inspect(old.events, fs)
   if not info then
     return old.dir .. ' holds no v3 review (' .. tostring(err) .. '); a comments.json alone is not a review'
   end
@@ -221,12 +217,12 @@ local NAMING = { delete = true, restore = true, update = true, reply = true }
 -- Why the segments `segs` staged in `staging` can't be committed in the repo
 -- `loc`, or nil. `from_root` is the rebase event adopt will append, if any.
 -- Returns: a reason (after `Not adopting <dir>: `, see cli.lua), or nil
-local function uncommittable(loc, staging, segs, from_root)
+local function uncommittable(loc, staging, segs, from_root, fs)
   local rebases, known, named, filenames = { from_root }, {}, {}, {}
   for _, n in ipairs(segs) do
     local path = segment.path(staging, n)
     local name = vim.fn.fnamemodify(path, ':t')
-    local data = location.read_bytes(path)
+    local data = location.read_bytes(path, fs)
     if not data then return 'Could not read ' .. path end
     local seen = {}
     local parsed, perr = log.parse(data, 0, 0, seen, path)
@@ -277,27 +273,28 @@ end
 -- moved into it, is put back here.
 -- `refs` (a set) is filled with the snapshot names the staged segments name,
 -- read from the staged bytes before the move.
+-- Through `fs`.
 -- Returns: true and the path an empty journal was moved aside to (or nil), or
 -- false and a reason
-local function stage_and_move(loc, old, info, replace, from_root, staging_dir, tmp_dir, staging, refs)
-  if not pcall(vim.fn.mkdir, staging, 'p') or vim.fn.isdirectory(staging) == 0 then
+local function stage_and_move(loc, old, info, replace, from_root, staging_dir, tmp_dir, staging, refs, fs)
+  if not segment.ensure_dir(staging, fs) then
     return false, 'Could not create ' .. staging
   end
   for _, n in ipairs(info.segs) do
-    local cp, cerr = copy_file(segment.path(old.events, n), segment.path(staging, n))
+    local cp, cerr = copy_file(segment.path(old.events, n), segment.path(staging, n), fs)
     if not cp then return false, cerr end
-    local staged = location.read_bytes(segment.path(staging, n))
+    local staged = location.read_bytes(segment.path(staging, n), fs)
     if not staged then return false, 'Could not read ' .. segment.path(staging, n) end
     add_refs(refs, staged)
   end
   if loc.in_repo then
-    local why = uncommittable(loc, staging, info.segs, from_root)
+    local why = uncommittable(loc, staging, info.segs, from_root, fs)
     if why then return false, why end
   end
   if from_root then
     local last = segment.path(staging, info.segs[#info.segs])
-    local lmode = bit.band((uv.fs_stat(last) or { mode = 420 }).mode, 511)
-    local aok, aerr = log.append(last, { log.event('rebase', { from_root = from_root }) }, lmode)
+    local lmode = bit.band((fs.stat(last) or { mode = 420 }).mode, 511)
+    local aok, aerr = log.append(last, { log.event('rebase', { from_root = from_root }) }, lmode, fs)
     if not aok then return false, 'Could not write to ' .. last .. ': ' .. tostring(aerr) end
   end
   -- In the repo, events/.gitattributes moves with the journal: the
@@ -307,40 +304,40 @@ local function stage_and_move(loc, old, info, replace, from_root, staging_dir, t
   local marker, staged_marker, marker_moved
   if loc.in_repo then
     marker, staged_marker = loc.events .. '/.gitattributes', staging .. '/.gitattributes'
-    if uv.fs_lstat(marker) then
-      local mv, merr = uv.fs_rename(marker, staged_marker)
+    if fs.lstat(marker) then
+      local mv, merr = fs.rename(marker, staged_marker)
       if not mv then return false, 'Could not move ' .. marker .. ': ' .. tostring(merr) end
       marker_moved = true
     else
       local res, cerr = segment.create_file(staged_marker, location.GITATTRIBUTES, 420,
-        segment.tmp_for(staged_marker, tmp_dir))
+        segment.tmp_for(staged_marker, tmp_dir), fs)
       if not res then return false, tostring(cerr) end
     end
   end
   local function restore_marker()
     if not marker_moved then return end
-    if vim.fn.isdirectory(loc.events) == 0 then pcall(vim.fn.mkdir, loc.events, 'p') end
-    uv.fs_rename(staged_marker, marker)
+    segment.ensure_dir(loc.events, fs)
+    fs.rename(staged_marker, marker)
   end
-  segment.fsync_dir(staging)
+  segment.fsync_dir(staging, fs)
   -- An empty journal (see empty_journal) is moved aside, and put back if
   -- the new one can't be moved in; an empty events/ (a review never
   -- written to) is replaced
   local aside
   if replace then
     aside = staging_dir .. '/events.replaced-' .. state.pid()
-    vim.fn.delete(aside, 'rf')
-    local moved, merr = uv.fs_rename(loc.events, aside)
+    fs.rmtree(aside)
+    local moved, merr = fs.rename(loc.events, aside)
     if not moved then
       restore_marker()
       return false, 'Could not move ' .. loc.events .. ' aside: ' .. tostring(merr)
     end
-  elseif uv.fs_stat(loc.events) then
-    uv.fs_rmdir(loc.events)
+  elseif fs.stat(loc.events) then
+    fs.rmdir(loc.events)
   end
-  local renamed, rerr = uv.fs_rename(staging, loc.events)
+  local renamed, rerr = fs.rename(staging, loc.events)
   if not renamed then
-    if aside then uv.fs_rename(aside, loc.events) end
+    if aside then fs.rename(aside, loc.events) end
     restore_marker()
     return false, 'Could not move ' .. staging .. ' to ' .. loc.events .. ': ' .. tostring(rerr)
   end
@@ -351,63 +348,67 @@ end
 -- (per-project) storage dir, which must hold no review. `old_dir` is read
 -- in its own layout (see location_of). Both reviews' locks are held while
 -- copying. Does not sync: the caller does.
+-- Both reviews' files are reached through the current store's fs
+-- (state.fs()), the old review's lock taken as the current store; only the
+-- files git is asked about are the user's, on disk.
 -- Returns: true and the number of segments copied, or false and a reason
 function M.adopt(old_dir)
   if type(old_dir) ~= 'string' or old_dir == '' then return false, 'no directory given' end
+  local fs = state.fs()
   local loc = state.review()
   if not loc.per_project then
     return false, 'adopting needs the default per-project storage dir (storage_file or storage_dir is set)'
   end
-  local old_real = uv.fs_realpath(vim.fn.fnamemodify(vim.fs.normalize(old_dir), ':p'))
-  if not old_real or vim.fn.isdirectory(old_real) == 0 then return false, old_dir .. ' is not a directory' end
-  local cur_real = uv.fs_realpath(loc.dir)
+  local old_real = fs.realpath(vim.fn.fnamemodify(vim.fs.normalize(old_dir), ':p'))
+  if not old_real or not segment.is_dir(old_real, fs) then return false, old_dir .. ' is not a directory' end
+  local cur_real = fs.realpath(loc.dir)
   if old_real == loc.dir or old_real == cur_real then
     return false, old_dir .. ' is the current project\'s own storage dir'
   end
-  local old = location_of(old_real)
-  local why = refusal(loc, old)
+  local old = location_of(old_real, fs)
+  local why = refusal(loc, old, fs)
   if why then return false, why end
   -- An in-repo source's lock files go under its git-ignored local/: seeded
   -- (local/.gitignore) before any lock is taken, as its own writers do, so
   -- no lock file is ever visible to git. Nothing for a flat source.
-  local _, terr = location.ensure_tmp(old)
+  local _, terr = location.ensure_tmp(old, fs)
   if terr then return false, terr end
 
   local got, ok, res = journal.locked(loc, function()
     local lok, cok, cres = lock.with_lock(old, function()
       -- Again under the locks: another Neovim may have written meanwhile
-      local reason, info, replace = refusal(loc, old)
+      local reason, info, replace = refusal(loc, old, fs)
       if reason then return false, reason end
-      local replayed, perr = journal.replay(old.events)
+      local replayed, perr = journal.replay(old.events, fs)
       if not replayed then return false, old.dir .. ': ' .. tostring(perr) end
       local from_root = old_root(old.dir, replayed.state)
       -- Copied into a staging dir beside events/ (in the repo, in
       -- local/tmp), then renamed into place, so a reader sees no journal or
       -- all of it
-      local tmp_dir, terr = location.ensure_tmp(loc)
+      local tmp_dir, terr = location.ensure_tmp(loc, fs)
       if terr then return false, terr end
       local staging_dir = tmp_dir or loc.dir
       local staging = staging_dir .. '/events.adopt-' .. state.pid()
-      vim.fn.delete(staging, 'rf')
+      fs.rmtree(staging)
       local refs = {}
-      local moved, aside = stage_and_move(loc, old, info, replace, from_root, staging_dir, tmp_dir, staging, refs)
+      local moved, aside = stage_and_move(loc, old, info, replace, from_root, staging_dir, tmp_dir, staging, refs, fs)
       if not moved then
-        vim.fn.delete(staging, 'rf')
+        fs.rmtree(staging)
         return false, aside
       end
-      segment.fsync_dir(loc.dir)
-      if tmp_dir then segment.fsync_dir(tmp_dir) end
-      if aside then vim.fn.delete(aside, 'rf') end
-      local sok, serr = copy_snapshots(old.snapshots, loc.snapshots, tmp_dir, refs)
+      segment.fsync_dir(loc.dir, fs)
+      if tmp_dir then segment.fsync_dir(tmp_dir, fs) end
+      if aside then fs.rmtree(aside) end
+      local sok, serr = copy_snapshots(old.snapshots, loc.snapshots, tmp_dir, refs, fs)
       if not sok then
         vim.notify('review: adopted the review, but not all of its snapshots: ' .. tostring(serr),
           vim.log.levels.WARN)
       end
       return true, #info.segs
-    end)
+    end, state.current(), fs)
     if not lok then return false, cok end
     return cok, cres
-  end)
+  end, fs)
   if not got then return false, ok end
   return ok, res
 end
