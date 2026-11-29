@@ -16,7 +16,7 @@ blocked_by:
 
 **Decision: type a new comment in a float, as `:ReviewEdit` does, instead of on the command line.**
 - The float is the edit float: `<CR>` or `:w` adds, `q`/`<Esc>` cancels, the cycle keys change the type. You can leave it with `<C-w>p`, read or change the code, and come back. A comment can have several lines.
-- The comment points at the lines as they were when you started it; code changed meanwhile moves it or marks it outdated, as for any comment [E3].
+- The comment points at the lines as they were when you started it (quickfix-review-nvim-f0lq); code changed meanwhile moves it or marks it outdated, as for any comment [E3].
 - `require('review').add_comment(type, range, text)` adds `text` at once, with no float. Nothing else changes.
 
 | Situation | What you'll see |
@@ -36,22 +36,26 @@ blocked_by:
 
 ## The edit
 
-### Commit 1: Let add_comment take the comment text
+### Commit 1: Split the new-comment write out of add_comment
 
-`add_comment(comment_type, range, text)` adds `text` at once, through the write the prompt's text takes, with the same messages. Text that is empty or only whitespace adds nothing; today only `''` is skipped [E5]. Tests that do not test the prompt pass `'Test comment'` instead of relying on the replaced `vim.fn.input`, including the child Neovim in `test_sync.lua`. The prompt is unchanged.
+A local write for a new comment in `edit.lua`, taking the file, type, selection and text and returning `'saved'` with the `<TYPE> added to <file>:<line>` message or `nil` and a reason. `add_comment` prints or warns from its result exactly as today.
 
-### Commit 2: Keep new-comment drafts in compose.lua
+### Commit 2: Let add_comment take the comment text
+
+`add_comment(comment_type, range, text)` adds `text` at once through that write, with the same messages. Text that is empty or only whitespace adds nothing; today only `''` is skipped [E5]. The prompt is unchanged. Tests that only feed text pass it instead of replacing `vim.fn.input` [E8]: those relying on `test/init.lua`'s replacement pass `'Test comment'`; the stubs in `test_durability.lua` and `test_storage_dir.lua` (two) and the child Neovim in `test_sync.lua` pass their own text.
+
+### Commit 3: Keep new-comment drafts in compose.lua
 
 `compose.lua` holds drafts by buffer name: get, keep, clear. `add_comment` uses the name `review://new/<utils.path_key(file)>:<start>-<end>` in place of `draft_key`, which goes with the `drafts` table in `edit.lua` [E6]. The prompt, its starting text and its messages are unchanged.
 
-### Commit 3: Write a new comment in the composer float
+### Commit 4: Write a new comment in the composer float
 
 The new-comment target is a comment to add on lines you chose, in the composer of quickfix-review-nvim-hfo3.
 
-- Its buffer name is commit 2's, kind the type, subject `<TYPE> comment`, verb `added`. Its write stores the selection taken before the float opened (quickfix-review-nvim-f0lq), never the buffer.
-- It opts into drafts: a close with text keeps the draft, the next float with that name starts with it, a write clears it. A refused write leaves the text in the open float.
-- `prompt_text` goes, and from the tests the `vim.fn.input` replacement, its restore in `cleanup_test_environment`, `real_input`, and the mock's line in `test/README.md`. The real-prompt tests become float tests.
-- Text kept after a failure goes to register `"` only [E4].
+- Its buffer name is commit 3's, kind the type, subject `<TYPE> comment`, verb `added`. Its write is commit 1's, on the selection taken before the float opened (quickfix-review-nvim-f0lq), never the current buffer (the float).
+- It opts into drafts: a close with text keeps the draft, the next float with that name starts with it, a write clears it.
+- The `text` argument goes through `compose.submit`, so the refusal warning lives only in `compose.lua`; kept text goes to register `"` only [E4].
+- `prompt_text` goes, and from the tests the `vim.fn.input` replacement, its restore, `real_input`, and its line in `test/README.md`. The real-prompt tests (`test_comments.lua`), draft-default test (`test_sync.lua`) and failed-add test (`test_persistence.lua`) become float tests.
 
 ## Verify
 
@@ -67,11 +71,11 @@ scripts/test.sh
 ```
 → exit 0
 
-- [ ] (commit 1) `add_comment('ISSUE', nil, 'looks off')` adds that body on the cursor line with no prompt; `'  '` adds nothing.
-- [ ] (commit 3) `<leader>ci` opens a float titled ` ISSUE comment `, a visual range ` ISSUE comment (L3-7) `; two lines then `<CR>` add one comment with a two-line body and print `ISSUE added to …`; a cycle key before `<CR>` gives the next type and leaves `<leader>ca`'s type unchanged.
-- [ ] (commit 3) Leave with `<C-w>p`, insert two lines above the commented line, start the same add again (it focuses the open float), `<CR>`: the comment shows two lines lower, not outdated.
-- [ ] (commit 3) `q` with text: the cancel warning, the text in register `"`; the next float on those lines starts with it, one on another line starts empty; `<CR>` on an empty float stays open with the empty message (replaces the three real-prompt tests).
-- [ ] (commit 3) `store.add` refusing: the float stays open, the warning names the reason, the text in register `"` (rewrites the failed-add test in `test_persistence.lua`).
+- [ ] (commit 2) `add_comment('ISSUE', nil, 'looks off')` adds that body on the cursor line with no prompt; `'  '` adds nothing.
+- [ ] (commit 4) `<leader>ci` opens a float titled ` ISSUE comment `, a visual range ` ISSUE comment (L3-7) `; two lines then `<CR>` add one comment with a two-line body and print `ISSUE added to …`; a cycle key before `<CR>` gives the next type and leaves `<leader>ca`'s type unchanged.
+- [ ] (commit 4) Leave with `<C-w>p`, insert two lines above the commented line, start the same add again (it focuses the open float), `<CR>`: the comment shows two lines lower, not outdated.
+- [ ] (commit 4) `q` with text: the cancel warning, the text in register `"`; the next float on those lines starts with it, one on another line starts empty; `<CR>` on an empty float stays open with the empty message (replaces the real-prompt and draft-default tests).
+- [ ] (commit 4) `store.add` refusing: the float stays open, the warning names the reason, the text in register `"`, through the float and through the `text` argument (rewrites the failed-add test in `test_persistence.lua`).
 
 ### Manual
 
@@ -80,8 +84,8 @@ scripts/test.sh
 
 ## Other steps
 
-- [ ] (commit 1) `*review.add_comment()*` in `doc/review.txt` documents `{text}`.
-- [ ] (commit 3) README.md "Enter your comment text" step and `doc/review.txt` usage step 3 describe the float.
+- [ ] (commit 2) `*review.add_comment()*` in `doc/review.txt` documents `{text}`.
+- [ ] (commit 4) README.md "Enter your comment text" step and `doc/review.txt` usage step 3 describe the float.
 
 ---
 

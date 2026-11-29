@@ -5,7 +5,7 @@ status: draft
 type: feature
 priority: normal
 created_at: 2026-11-23T00:16:50Z
-updated_at: 2026-11-29T16:58:26Z
+updated_at: 2026-11-29T17:07:47Z
 parent: quickfix-review-nvim-2upo
 blocked_by:
     - quickfix-review-nvim-9cgd
@@ -15,7 +15,7 @@ blocked_by:
 
 **Decision: add `:ReviewReply [text]`, which adds your reply to the comment on the line you are on, typed in a float.**
 - A comment's thread can show `You: <text>` replies, but you can't add one from Neovim [E3] [E7].
-- The float works like the `:ReviewEdit` float: `<CR>` or `:w` saves, `q`/`<Esc>` cancels, and you can leave it and come back. A reply can have several lines [E3]. `:ReviewReply <text>` saves at once.
+- The float is the `:ReviewEdit` float (quickfix-review-nvim-hfo3): `<CR>` or `:w` saves, `q`/`<Esc>` cancels, and you can leave it and come back. A reply can have several lines. `:ReviewReply <text>` saves at once.
 - You see `You: <text>` in `:ReviewView`, the picker preview and the export [E3]. A reply to an approved comment ends the approval [E2].
 - The comment is chosen as `:ReviewApprove` chooses it: none on the line prints `No comment on this line`; several open a picker titled `Reply to which comment?` [E4]. New option `keymaps.reply`, default `false`. Nothing else changes.
 
@@ -71,10 +71,6 @@ Tests in `test/test_comments.lua`, after the `:ReviewApprove` tests, with `captu
 - Change the author in the `store.reply` call to `'agent'` and see the first test fail on the turn list. Revert.
 - (you) With telescope-ui-select or dressing.nvim, put two comments on a line, run `:ReviewReply` and pick one: the float opens focused and the reply lands on the picked comment. The test stub does not exercise a real picker's window and mode handling.
 
-### Code review
-
-- `edit.reply` reuses `pick_at_cursor` and the composer. It adds no second way to choose a comment or read text.
-
 ## Other steps
 
 - [ ] (commit 1) Document `:ReviewReply` and `keymaps.reply`: in README.md under "Replies and approval" and the keymap list, and in `doc/review.txt` next to `*:ReviewApprove*`, in the keymap defaults and under `*review-replies*`.
@@ -103,7 +99,7 @@ Tests in `test/test_comments.lua`, after the `:ReviewApprove` tests, with `captu
 4. with several, opens `vim.ui.select` titled `opts.prompt`, and a cancel calls nothing.
 It says to act on `comment.id` only.
 
-**E5.** `plugin/review.lua` registers `ReviewApprove` calling `require('review').approve()`. `lua/review/init.lua` sets `M.approve = edit.approve` and maps `keymaps.approve` when set. `lua/review/config.lua` defaults: `approve = '<leader>cA'`, `reanchor = false`, `fix = false`.
+**E5.** `plugin/review.lua` registers `ReviewApprove` calling `require('review').approve()`. `lua/review/init.lua` sets `M.approve = edit.approve` and maps `keymaps.approve` when set. `lua/review/config.lua` defaults: `approve = '<leader>cA'`, `reanchor = false`, `fix = false`. `ReviewRestore` in `plugin/review.lua` takes an optional argument with `nargs = '?'` and `o.args`.
 
 **E6.** `test/test_comments.lua` `review_approve` stubs `vim.ui.select` and collects messages via `capture_notify`.
 

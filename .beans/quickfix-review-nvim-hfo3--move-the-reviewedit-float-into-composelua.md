@@ -25,13 +25,13 @@ parent: quickfix-review-nvim-2upo
 
 ### Commit 1: Move the edit float into compose.lua
 
-`compose.lua` is the float a comment's text is written in; a target says what the text is for. It never reaches the store.
+`compose.lua` is the float a comment's text is written in; a target says what the text is for.
 
-- **Target**: buffer name, starting lines, optional kind (title; cycle keys shown only when set), message subject and verb, and a write returning `'saved'`, `'unchanged'` or `'gone'` with an optional message, or `nil` and a reason.
-- `compose.open(target)` is `open_editor`'s float unchanged [E2]; when the float may close it clears modified, so `:wq` still quits.
-- `compose.submit(target, text)` runs the write; a refusal warns and keeps the text [E3]. It returns whether the float may close. Messages keep today's order around the close [E1].
-- `compose.lua` owns the text-keeping helper and the no-reason fallback [E3].
-- `edit_comment` and `edit_by_id` build the edit target: name `review://edit/<id>` as today [E6]; messages `Comment edited` and `Comment no longer exists` [E1]. Only the `test_comments.lua` editor helpers change, to find any composer buffer [E4].
+- **Target**: buffer name, starting lines, title (default from the kind), optional kind (enables cycle keys), message subject and verb, and a write returning `'saved'`, `'unchanged'` or `'gone'` with an optional message, or `nil` and a reason.
+- `compose.open(target)` is `open_editor`'s float unchanged [E2]; a closable float clears modified, so `:wq` still quits.
+- `compose.submit(target, text)` runs the write and returns whether the float may close; a refusal keeps the text and warns [E3]. Message order around the close is today's [E1].
+- `compose.lua` owns keeping the text, the no-reason fallback, and one keep-and-warn step: `review: <subject> was not <verb> (<reason>); the text is in register "` [E3].
+- `edit_comment` and `edit_by_id` build the edit target: name `review://edit/<id>` as today [E6], messages `Comment edited` and `Comment no longer exists` [E1]. Only the `test_comments.lua` helpers change [E4].
 
 ## Verify
 

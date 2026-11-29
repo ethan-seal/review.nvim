@@ -5,7 +5,7 @@ status: todo
 type: epic
 priority: normal
 created_at: 2026-11-28T21:10:59Z
-updated_at: 2026-11-29T16:58:32Z
+updated_at: 2026-11-29T17:07:47Z
 ---
 
 ## Review
@@ -26,7 +26,7 @@ updated_at: 2026-11-29T16:58:32Z
 
 | Bean | Scope | Workable after |
 |---|---|---|
-| quickfix-review-nvim-hfo3 | Move the `:ReviewEdit` float into `compose.lua` (refactor) | No dependency |
+| quickfix-review-nvim-hfo3 | Get the `:ReviewEdit` float ready for new comments and replies to share (no visible change) | No dependency |
 | quickfix-review-nvim-9cgd | Keep the text of a closed `:ReviewEdit` float | quickfix-review-nvim-hfo3 |
 | quickfix-review-nvim-f0lq | Stop before you type if git fails, and keep the commented lines as they were when you started the comment | quickfix-review-nvim-misy (in quickfix-review-nvim-jto9) |
 | quickfix-review-nvim-1hyn | Add `:ReviewReply` | quickfix-review-nvim-9cgd |
