@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-misy
 title: Share buffer snapshot capture across add, save and re-anchor
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-18T17:02:34Z
-updated_at: 2026-11-21T14:35:52Z
+updated_at: 2026-11-29T03:23:53Z
 parent: quickfix-review-nvim-jto9
 ---
 
