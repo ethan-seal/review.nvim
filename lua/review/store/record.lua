@@ -309,6 +309,43 @@ function M.is_approved(c)
   return last ~= nil and last.author == 'user' and last.kind == 'approve'
 end
 
+-- The sentence a text's final `?` ends: what follows the last `.`, `!`, `?`
+-- or blank line before it. `text` is lowercased, trailing whitespace dropped.
+local function final_question(text)
+  if text:sub(-1) ~= '?' then return nil end
+  local body = text:sub(1, -2)
+  local start = 1
+  for pos in body:gmatch('[%.!%?]()') do start = pos end
+  local from = 1
+  while true do
+    local _, e = body:find('\n[ \t\r]*\n', from)
+    if not e then break end
+    start = math.max(start, e + 1)
+    from = e
+  end
+  return body:sub(start)
+end
+
+-- Whether a comment awaits the user's decision: its last turn is an agent
+-- answer that asks for one. The answer's last paragraph (the text after the
+-- last line holding only whitespace) has `Recommendation:`, or the answer
+-- ends with a question containing `approve this` or `should I` (any case;
+-- `should I` as whole words). Never true for an approved comment: its last
+-- turn is the user's.
+function M.awaits_approval(c)
+  local turns = M.turns(c)
+  local last = turns[#turns]
+  if last == nil or last.author ~= 'agent' or type(last.text) ~= 'string' then return false end
+  local text = last.text:lower():gsub('%s+$', '')
+  local paragraph = text
+  for pos in text:gmatch('\n[ \t\r]*\n()') do paragraph = text:sub(pos) end
+  if paragraph:find('recommendation:', 1, true) then return true end
+  local question = final_question(text)
+  if not question then return false end
+  return question:find('approve this', 1, true) ~= nil
+    or question:find('%f[%w]should i%f[%W]') ~= nil
+end
+
 -- One turn as display text; the reader puts its own separator before it.
 -- "Agent: <text>" or "You: <text>" for a reply; "You: approved" or "You:
 -- approval withdrawn" for a user's approve or unapprove, ending ": <text>"

@@ -55,6 +55,12 @@ function M.is_approved(c)
   return record.is_approved(c)
 end
 
+-- Whether a comment's last turn is an agent answer asking for a decision
+-- (see record.awaits_approval)
+function M.awaits_approval(c)
+  return record.awaits_approval(c)
+end
+
 -- One turn as display text (see record.turn_line)
 function M.turn_line(t)
   return record.turn_line(t)

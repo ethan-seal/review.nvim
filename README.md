@@ -248,7 +248,7 @@ Review-Comment: 3f9a1c0e5b7d2a48, 9c2e77a01b4d6f13
 
 An agent working through a review:
 
-1. answers each comment with `respond <id> '<what it proposes>'`;
+1. answers each comment with `respond <id> '<what it proposes>'`; an answer that needs approval ends with a `Recommendation: …` paragraph or an `Approve this?` / `Should I …?` question, which `:ReviewSummary` counts as awaiting approval;
 2. waits for the reviewer, who reads the answers in Neovim and approves the ones to act on with `:ReviewApprove`;
 3. fixes what `approved` lists;
 4. commits each fix with one `Review-Comment: <id>` trailer per comment it answers, in the last paragraph of the message;
@@ -374,7 +374,7 @@ A pattern that doesn't accept those four values falls back to the default with a
 | `:ReviewReanchor` | Accept the current lines of the outdated comment at cursor: re-anchor it there, no longer outdated |
 | `:ReviewFix` | Open the fix commit of the comment at cursor (the commit whose `Review-Comment: <id>` trailer names it) as `git show` output in a split (you pick one when several commits or comments match) |
 | `:ReviewLoad` | Replay the review's journal from disk; your quickfix and location lists are left as they are |
-| `:ReviewSummary` | Show comment summary |
+| `:ReviewSummary` | Show comment counts by type, then how many comments are approved out of those approved or awaiting approval |
 | `:ReviewGoto` | Jump to real file from diff |
 
 With a range (`:3,5ReviewAddNote`, or `:'<,'>` from visual mode) a comment covers those lines; without one, the current line. `setup()` makes a `:ReviewAdd<Type>` command for every configured comment type, custom ones included, CamelCased from the type name (`nit` gives `:ReviewAddNit`, `needs_work` gives `:ReviewAddNeedsWork`). Type names are lowercased at setup (with a warning), so `Bug` becomes `bug` and gets `:ReviewAddBug`. Only type names of lowercase letters, digits and `_` get one; any other name (such as `needs-work`) warns and is reachable through `:ReviewAdd {type}`. A type left out of the config (for example when `comment_types` replaces the defaults) loses its command.

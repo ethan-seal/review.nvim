@@ -311,20 +311,29 @@ function M.pick()
   picker:find()
 end
 
--- Comment counts for the review: { total = n, by_type = { { name, count }, ... } }
+-- Comment counts for the review: { total = n, by_type = { { name, count }, ... },
+-- approval = { approved = n, awaiting = n } }
 -- by_type lists every configured type (lowercase name), in utils.get_comment_types() order
+-- approval counts the approved comments and those awaiting approval (see
+-- store.awaits_approval)
 function M.summary_data()
   local comments = store.all()
   local counts = {}
+  local approval = { approved = 0, awaiting = 0 }
   for _, item in ipairs(comments) do
     counts[item.kind] = (counts[item.kind] or 0) + 1
+    if store.is_approved(item) then
+      approval.approved = approval.approved + 1
+    elseif store.awaits_approval(item) then
+      approval.awaiting = approval.awaiting + 1
+    end
   end
 
   local by_type = {}
   for _, name in ipairs(utils.get_comment_types()) do
     table.insert(by_type, { name, counts[name] or 0 })
   end
-  return { total = #comments, by_type = by_type }
+  return { total = #comments, by_type = by_type, approval = approval }
 end
 
 -- Show summary of current review
@@ -341,6 +350,9 @@ function M.summary()
     table.insert(parts, string.format('%d %s', entry[2], entry[1]))
   end
   print(string.format('Review: %d total (%s)', data.total, table.concat(parts, ', ')))
+  local approval = data.approval
+  print(string.format('Approved: %d/%d (%d awaiting approval)',
+    approval.approved, approval.approved + approval.awaiting, approval.awaiting))
 end
 
 -- Setup keymaps based on configuration. Every map's desc ends in the

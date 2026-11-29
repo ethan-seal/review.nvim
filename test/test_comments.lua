@@ -576,6 +576,74 @@ local function capture_print(fn)
   return lines
 end
 
+-- A comment with the agent's answers `texts` in order, then, for each of
+-- `after`, a 'reply' (your reply) or 'approve'; returns the comment
+local function answered(lnum, texts, after)
+  qf.add_comment('ISSUE', { lnum, lnum })
+  local list = qf.comments()
+  local id = list[#list].id
+  for _, text in ipairs(texts) do
+    assert.equals(store.respond(id, text), 'responded', 'respond')
+  end
+  for _, step in ipairs(after or {}) do
+    if step == 'approve' then
+      assert.equals(store.set_approve(id, true), 'replied', 'approve')
+    else
+      assert.equals(store.reply(id, 'user', 'reply', 'ok'), 'replied', 'user reply')
+    end
+  end
+  return store.get(id)
+end
+
+assert.run_test('awaits_approval needs an agent answer last that asks for a decision', function()
+  qf.clear_review()
+  local function awaits(text, after)
+    local c = answered(1, { text }, after)
+    local result = store.awaits_approval(c)
+    qf.clear_review()
+    return result
+  end
+  assert.equals(awaits('Plan\n\nrecommendation: rename it'), true, 'last paragraph Recommendation')
+  assert.equals(awaits('Recommendation: rename it\n  \nDetails follow'), false, 'Recommendation in an earlier paragraph')
+  assert.equals(awaits('Approve this?'), true, 'Approve this?')
+  assert.equals(awaits('OK, should I rename it?  '), true, 'should I, trailing whitespace')
+  assert.equals(awaits('Should it stay?'), false, 'should it is not should I')
+  assert.equals(awaits('Should I? Done.'), false, 'does not end with a question')
+  assert.equals(awaits('Done: renamed it'), false, 'asks nothing')
+  assert.equals(awaits('Fine.\n\nShould I rename it?'), true, 'question after a blank line')
+  assert.equals(awaits('Should I rename it? Why?'), false, 'the final question is another')
+  assert.equals(awaits('Should I rename it?', { 'reply' }), false, 'your reply is last')
+  assert.equals(awaits('Should I rename it?', { 'approve' }), false, 'approved')
+  local none = store.awaits_approval({ id = 'x' })
+  assert.equals(none, false, 'no turns')
+end)
+
+assert.run_test('summary_data and :ReviewSummary count approved and awaiting comments', function()
+  qf.clear_review()
+  answered(1, { 'Recommendation: rename it' }, { 'approve' })
+  answered(2, { 'Recommendation: rename it' })
+  answered(3, { 'Should I rename it?' })
+  answered(4, { 'Done: renamed it' })
+  qf.add_comment('ISSUE', { 5, 5 })
+  local data = qf.summary_data()
+  assert.equals(data.total, 5, 'total')
+  assert.equals(vim.inspect(data.approval), vim.inspect({ approved = 1, awaiting = 2 }), 'approval')
+  local out = capture_print(function() vim.cmd('ReviewSummary') end)
+  assert.length(out, 2, 'two lines')
+  assert.equals(out[2], 'Approved: 1/3 (2 awaiting approval)', 'second line')
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewSummary with no answers counts nothing', function()
+  qf.clear_review()
+  qf.add_comment('ISSUE', { 1, 1 })
+  qf.add_comment('NOTE', { 2, 2 })
+  local out = capture_print(function() vim.cmd('ReviewSummary') end)
+  assert.length(out, 2, 'two lines')
+  assert.equals(out[2], 'Approved: 0/0 (0 awaiting approval)', 'second line')
+  qf.clear_review()
+end)
+
 local function restores()
   return #test_helper.log_ops(test_helper.events_path(), 'restore')
 end

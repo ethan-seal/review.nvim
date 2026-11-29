@@ -720,7 +720,13 @@ overlapping the selected range are deleted. In the review picker
                         quickfix and location lists are left as they are.
 
                                                           *:ReviewSummary*
-:ReviewSummary          Show a summary of comment counts by type.
+:ReviewSummary          Show a summary of comment counts by type, then a
+                        second line: `Approved: <approved>/<approved +
+                        awaiting> (<awaiting> awaiting approval)`. A comment
+                        awaits approval when the agent's answer is its last
+                        turn and asks for a decision: its last paragraph has
+                        `Recommendation:`, or it ends with a question
+                        containing `approve this` or `should I`.
 
                                                              *:ReviewGoto*
 :ReviewGoto             Jump from a diff buffer to the real file.
@@ -865,9 +871,11 @@ require('review').summary()                                     *review.summary(
     Print a summary of comment counts.
 
 require('review').summary_data()                           *review.summary_data()*
-    The summary as data: `{ total = n, by_type = { { name, count }, ... } }`,
-    with one entry for every configured comment type (lowercase name), in
-    the order described in |review-comment-types|.
+    The summary as data: `{ total = n, by_type = { { name, count }, ... },
+    approval = { approved = n, awaiting = n } }`, with one entry in `by_type`
+    for every configured comment type (lowercase name), in the order
+    described in |review-comment-types|. `approval` counts the approved
+    comments and those awaiting approval, as |:ReviewSummary| shows them.
 
 require('review').jump_comment({direction})
                                                           *review.jump_comment()*
@@ -1026,7 +1034,10 @@ Several ids on one line, separated by commas or spaces, are also accepted: >
 <
                                                            *review-qfr-workflow*
 An agent working through a review:
-1. answers each comment with `respond <id> '<what it proposes>'`;
+1. answers each comment with `respond <id> '<what it proposes>'`; an answer
+   that needs approval ends with a `Recommendation: …` paragraph or an
+   `Approve this?` / `Should I …?` question (|:ReviewSummary| counts it as
+   awaiting approval);
 2. waits for the reviewer, who reads the answers in Neovim (see
    |review-replies|) and approves the ones to act on with
    |:ReviewApprove|;
