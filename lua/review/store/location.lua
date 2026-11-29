@@ -243,9 +243,9 @@ function M.committable(file)
   return false, 'error', why
 end
 
--- The warning for a refused `file` (see committable), also what store.add
--- returns
-function M.refusal(file, case, err)
+-- The text after the verb of a warning for a refused `file` (see
+-- committable): `<rel path>: <reason>`
+function M.why_not(file, case, err)
   local root = M.resolve().root
   local abs = absolute(file, root)
   local rel = abs:sub(1, #root + 1) == root .. '/' and abs:sub(#root + 2) or abs
@@ -257,7 +257,13 @@ function M.refusal(file, case, err)
   else
     reason = 'git could not check it: ' .. tostring(err)
   end
-  return 'review: not adding a comment on ' .. rel .. ': ' .. reason
+  return rel .. ': ' .. reason
+end
+
+-- The warning for a refused `file` (see committable), also what store.add
+-- returns
+function M.refusal(file, case, err)
+  return 'review: not adding a comment on ' .. M.why_not(file, case, err)
 end
 
 -- Call fn(loc, ...) with the location resolved once and pinned (see
