@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-r0oe
 title: Reach a review's files only through the store's fs
-status: todo
+status: completed
 type: epic
 priority: normal
 created_at: 2026-11-22T21:34:30Z
-updated_at: 2026-11-28T21:14:41Z
+updated_at: 2026-11-29T04:15:16Z
 ---
 
 ## Review
