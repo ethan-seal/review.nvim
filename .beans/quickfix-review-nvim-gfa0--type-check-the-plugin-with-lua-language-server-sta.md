@@ -1,10 +1,11 @@
 ---
 # quickfix-review-nvim-gfa0
 title: Type-check the plugin with lua-language-server, starting with the comment record and its positions
-status: draft
+status: todo
 type: task
+priority: normal
 created_at: 2026-11-19T20:44:04Z
-updated_at: 2026-11-19T20:44:04Z
+updated_at: 2026-11-29T15:25:38Z
 ---
 
 ## Review
@@ -163,4 +164,3 @@ Expected: 0 after each commit.
 **E13.** LuaLS 3.19.2 expands `$VIMRUNTIME` in `workspace.library`; unset, the check gives 670 problems (2026-11-19).
 
 **E14.** LuaLS 3.19.2 `--check` exits 1 on any problem, else 0; `pretty` format prints `<file>:<line>:<col> [Warning] <message> (<code>)` (2026-11-19).
-

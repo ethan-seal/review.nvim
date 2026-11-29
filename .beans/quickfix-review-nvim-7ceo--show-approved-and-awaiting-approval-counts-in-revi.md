@@ -1,10 +1,11 @@
 ---
 # quickfix-review-nvim-7ceo
 title: Show approved and awaiting-approval counts in :ReviewSummary
-status: draft
+status: todo
 type: feature
+priority: normal
 created_at: 2026-11-23T01:06:19Z
-updated_at: 2026-11-23T01:06:19Z
+updated_at: 2026-11-29T15:26:39Z
 ---
 
 ## Review
