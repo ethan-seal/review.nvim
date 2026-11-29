@@ -344,6 +344,46 @@ assert.run_test('one cache per store: a snapshot cached in A is not served to B'
   same_lines(a:run(snapshots.get, sha), { 'one', 'two' }, 'A still has it')
 end)
 
+local function sized_store(n)
+  local loc = require('review.store.location').resolve()
+  return require('review.store.state').new({ review = function() return loc end, snapshot_cache_size = n })
+end
+
+assert.run_test('snapshot_cache_size 0: nothing is cached, every get reads the file', function()
+  use_dir()
+  local st = sized_store(0)
+  local sha = snapshots.put({ 'one' })
+  same_lines(st:run(snapshots.get, sha), { 'one' }, 'read from the file')
+  os.remove(store.snapshots_dir() .. '/' .. sha)
+  assert.equals(st:run(snapshots.get, sha), nil, 'file gone, nothing cached: nil')
+end)
+
+assert.run_test('snapshot_cache_size 1: getting a second sha evicts the first', function()
+  use_dir()
+  local st = sized_store(1)
+  local a, b = snapshots.put({ 'a' }), snapshots.put({ 'b' })
+  same_lines(st:run(snapshots.get, a), { 'a' }, 'a read')
+  same_lines(st:run(snapshots.get, b), { 'b' }, 'b read')
+  os.remove(store.snapshots_dir() .. '/' .. a)
+  os.remove(store.snapshots_dir() .. '/' .. b)
+  same_lines(st:run(snapshots.get, b), { 'b' }, 'b still cached')
+  assert.equals(st:run(snapshots.get, a), nil, 'a was evicted: nil')
+end)
+
+assert.run_test('snapshot_cache_size absent: the store keeps 8', function()
+  use_dir()
+  local st = sized_store(nil)
+  local shas = {}
+  for i = 1, 9 do
+    shas[i] = snapshots.put({ 'n' .. i })
+    st:run(snapshots.get, shas[i])
+  end
+  for i = 1, 9 do os.remove(store.snapshots_dir() .. '/' .. shas[i]) end
+  assert.equals(st:run(snapshots.get, shas[1]), nil, 'the 9th get evicted the 1st')
+  same_lines(st:run(snapshots.get, shas[9]), { 'n9' }, 'the latest is cached')
+  same_lines(st:run(snapshots.get, shas[2]), { 'n2' }, 'the 2nd is cached')
+end)
+
 assert.run_test('warnings per store: a corrupt snapshot warns once in each store', function()
   use_dir()
   local a, b = two_stores()

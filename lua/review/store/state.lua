@@ -34,7 +34,11 @@ local default_services = {
 local Store = {}
 Store.__index = Store
 
-local default = setmetatable({ slots = {}, services = default_services }, Store)
+-- The snapshot cache's size (entries) of a store given none
+local DEFAULT_SNAPSHOT_CACHE_SIZE = 8
+
+local default = setmetatable({ slots = {}, services = default_services,
+  snapshot_cache_size = DEFAULT_SNAPSHOT_CACHE_SIZE }, Store)
 local current = default
 
 -- Pids for stores made without one: above any real pid (Linux caps them at
@@ -47,7 +51,9 @@ local next_pid = 0x40000000
 -- returning a store/location), fs, hrtime, gettimeofday, time, wait,
 -- random, pid, pid_alive, each defaulting to the default store's. Without
 -- a pid it is given one of its own, which every store of the process takes
--- for alive. Only the default store's comments are rendered (signs, pickers).
+-- for alive. `snapshot_cache_size` (a whole number of entries, default 8)
+-- is how many recently read snapshots it keeps in memory; 0 keeps none.
+-- Only the default store's comments are rendered (signs, pickers).
 function M.new(services)
   assert(services and type(services.review) == 'function', 'a store needs a review')
   local svc = {}
@@ -58,7 +64,8 @@ function M.new(services)
     svc.pid = function() return pid end
   end
   live[svc.pid()] = true
-  return setmetatable({ slots = {}, services = svc }, Store)
+  return setmetatable({ slots = {}, services = svc,
+    snapshot_cache_size = services.snapshot_cache_size or DEFAULT_SNAPSHOT_CACHE_SIZE }, Store)
 end
 
 -- Call fn(...) with this store as the one the modules work on (so
@@ -90,6 +97,7 @@ function M.wait(ms) return current.services.wait(ms) end
 function M.random(n) return current.services.random(n) end
 function M.pid() return current.services.pid() end
 function M.pid_alive(pid) return current.services.pid_alive(pid) end
+function M.snapshot_cache_size() return current.snapshot_cache_size end
 
 -- A store slot: the state module `name` keeps in every store, made by
 -- init() on first use. Returns a function giving that state of `store`

@@ -32,8 +32,8 @@ local state = require('review.store.state')
 -- does): `cache`, the snapshots read recently, most recent last:
 -- { path, lines }, keyed by path so a snapshot of another project's dir is
 -- never served after :cd; and `warned`, the corrupt snapshot paths already
--- warned about, so a redraw loop warns once.
-local CACHE_SIZE = 8
+-- warned about, so a redraw loop warns once. The cache holds at most the
+-- store's snapshot_cache_size entries (state.new; 8 by default).
 local slot = state.slot('snapshots', function() return { cache = {}, warned = {} } end)
 
 local function canonical(lines)
@@ -69,7 +69,7 @@ end
 local function cache_put(path, lines)
   local cache = slot().cache
   table.insert(cache, { path = path, lines = lines })
-  if #cache > CACHE_SIZE then table.remove(cache, 1) end
+  while #cache > state.snapshot_cache_size() do table.remove(cache, 1) end
 end
 
 -- The sha of `lines` (a list of strings) in canonical form
