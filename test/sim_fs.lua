@@ -39,11 +39,13 @@
 --   theirs the simulation's.
 -- - Durable state: beside what processes see, the disk keeps what a power
 --   cut would leave (S.durable, cut by S.power_loss).
+-- - Descriptor limits: S.limit_fds makes an actor's opens fail EMFILE, or
+--   every actor's ENFILE, for a time (Rules L1-L2 there).
 -- - A failing seed: a seed that breaks a property on today's code is a
 --   plugin bug until shown otherwise. No check is weakened to make it
---   pass, nor any Rule of the clocks (C1-C2), the kill (1-2) or the power
---   cut (P1-P2): the work stops as blocked with the seed and the steps
---   that ran, and the plugin's fix is filed first.
+--   pass, nor any Rule of the clocks (C1-C2), the kill (1-2), the power
+--   cut (P1-P2) or the descriptor limit (L1-L2): the work stops as blocked
+--   with the seed and the steps that ran, and the plugin's fix is filed first.
 local M = {}
 
 local state = require('review.store.state')
@@ -88,7 +90,8 @@ function M.new(rng)
   local S = { files = {}, paths = {}, dirs = { [''] = true, ['/'] = true }, handles = {}, locks = {}, trace = {},
     now_ns = 0, offset_ns = 0, next_ino = 1, next_fd = 3, actor = nil, flock_failed = {}, contended = 0,
     alive = {}, pending = {}, calls = {}, actors = {}, activity = 0, picks = 0, clock_plan = {}, stepped = {},
-    all_dirs = {}, durable = { files = {}, dirs = { [0] = { entries = {}, saved = {}, log = {} } } } }
+    all_dirs = {}, durable = { files = {}, dirs = { [0] = { entries = {}, saved = {}, log = {} } } },
+    fd_failures = {} }
 
   -- The simulated clocks.
   --
@@ -371,9 +374,33 @@ function M.new(rng)
   -- The simulator has no symlinks, so an lstat is a stat with a turn of its own
   function fs.lstat(path) return stat_path('lstat', path) end
 
+  -- The code an open by the current actor fails with under the limit
+  -- S.limit_fds set (S.fd_limit), or nil: EMFILE for the victim holding
+  -- `limit` or more descriptors, ENFILE for any actor while all of them
+  -- together do. Descriptors held count by their owner, directories
+  -- included. An open made outside an actor never fails.
+  local function fd_fault()
+    local lim = S.fd_limit
+    if not lim or not S.actor or S.now_ns >= lim.until_ns then return nil end
+    if lim.victim and S.actor ~= lim.victim then return nil end
+    local held = 0
+    for _, h in pairs(S.handles) do
+      if not lim.victim or h.owner == lim.victim then held = held + 1 end
+    end
+    if held < lim.limit then return nil end
+    return lim.victim and 'EMFILE' or 'ENFILE'
+  end
+
   -- flags: 'r', 'a', 'a+', 'w', 'wx'
   function fs.open(path, flags, mode)
     turn({ op = 'open', path = path, flags = flags })
+    -- Before the path, as open(2) checks the limit before it looks at it
+    local code = fd_fault()
+    if code then
+      table.insert(S.fd_failures, { actor = S.actor, path = path, flags = flags, code = code })
+      note(string.format('open %s %s -> %s', name(path), flags, code))
+      return fail(code, path)
+    end
     local fd = S.next_fd
     if is_dir(path) then
       if flags ~= 'r' then return fail('EISDIR', path) end
@@ -826,6 +853,35 @@ function M.new(rng)
     S.step(ms)
   end
 
+  -- Descriptor limit: for `ms` of the monotonic clock from now, an open by
+  -- the actor `victim` fails EMFILE while it holds `limit` or more
+  -- descriptors (directories included); with no victim, an open by any
+  -- actor fails ENFILE while all actors together hold that many. The limit
+  -- is checked before the path, as on Linux (open(2)), so even an open of a
+  -- missing path fails with it. A failed open parks and is traced as any
+  -- call, returns nil, '<code>: <path>' and the code, and is recorded in
+  -- S.fd_failures ({ actor, path, flags, code }, in order). One limit holds
+  -- at a time: a later call replaces it. A power cut clears it.
+  --
+  -- Property. A failed open leaves the files as they were, and nothing but
+  -- an open fails, so the checks judge the plugin's handling of a machine
+  -- out of descriptors, not the simulator.
+  -- - Rule L1, a failed open changes nothing. The kernel checks the limit
+  --   before it creates the file, so no file, directory entry, stamp or
+  --   descriptor of its own is left, and neither the clock nor a time moves.
+  -- - Rule L2, only opens fail. EMFILE and ENFILE come from taking a new
+  --   descriptor: close, flock, fstat, read, write and fsync on one held
+  --   still work, and so does every call on a path, so a store can free
+  --   what it holds.
+  -- Not covered: a limit met by a call other than an open (a pipe, a
+  --   socket, a directory listing, which fails EMFILE on Linux too).
+  function S.limit_fds(limit, ms, victim)
+    assert(ms > 0, 'a limit lasts a positive time')
+    S.fd_limit = { limit = limit, until_ns = S.now_ns + math.floor(ms * 1e6 + 0.5), victim = victim }
+    table.insert(S.trace, string.format('limit descriptors to %d for %g ms%s', limit, ms,
+      victim and (' for ' .. victim) or ' for all'))
+  end
+
   -- Power loss: cut the power between two scheduler picks. Every live actor
   -- ends as S.kill ends it; then the visible fs becomes what the disk
   -- holds, and the machine reboots. `boot_ms` (default 1) is how long the
@@ -960,6 +1016,7 @@ function M.new(rng)
     for who in pairs(S.pending) do S.pending[who] = nil end
     for who in pairs(S.flock_failed) do S.flock_failed[who] = nil end
     for who in pairs(S.actors) do S.actors[who] = nil end
+    S.fd_limit = nil
     S.only = nil
     boot_ms = boot_ms or 1
     S.offset_ns = S.offset_ns + S.now_ns + math.floor(boot_ms * 1e6 + 0.5)
