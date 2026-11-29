@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-gfa0
 title: Type-check the plugin with lua-language-server, starting with the comment record and its positions
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-19T20:44:04Z
-updated_at: 2026-11-29T15:25:38Z
+updated_at: 2026-11-29T19:11:51Z
 ---
 
 ## Review
