@@ -1,13 +1,13 @@
 ---
 # quickfix-review-nvim-73vo
 title: State the seed-failure rule in the simulator's header
-status: draft
+status: scrapped
 type: task
 priority: normal
 tags:
     - refactor
 created_at: 2026-11-29T01:59:19Z
-updated_at: 2026-11-29T02:02:16Z
+updated_at: 2026-11-29T02:37:29Z
 parent: quickfix-review-nvim-dl1m
 ---
 
@@ -47,3 +47,8 @@ scripts/test.sh test/test_sim_writer.lua
 **E2.** `test/sim_fs.lua`: the clocks' Property says the checks judge the store by the ages it could have seen; `S.kill`'s, that the checks judge production code, not the simulator; `S.power_loss`'s, that they judge the plugin's fsync discipline, not the simulator.
 
 **E3.** `.beans/archive/quickfix-review-nvim-djkn--cut-the-power-at-any-step-of-a-seeded-run.md` Do not: "Do not weaken the disk model when a seed loses an acknowledged add on today's code: that is a plugin bug. Stop the bean as blocked with the seed and steps, so its fix is filed first (Rule P1)."
+
+
+## Scrapped
+
+A comment-only change needs no bean: made directly in 43a686d, "State the seed-failure rule in the simulator's header", which adds the rule as a bullet after "Durable state" in the `test/sim_fs.lua` header.

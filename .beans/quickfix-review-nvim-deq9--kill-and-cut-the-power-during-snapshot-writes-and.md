@@ -5,7 +5,7 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-11-23T23:10:27Z
-updated_at: 2026-11-29T02:00:19Z
+updated_at: 2026-11-29T02:37:29Z
 parent: quickfix-review-nvim-r0oe
 blocked_by:
     - quickfix-review-nvim-a5sn
@@ -16,7 +16,6 @@ blocked_by:
     - quickfix-review-nvim-sctl
     - quickfix-review-nvim-b14i
     - quickfix-review-nvim-im8s
-    - quickfix-review-nvim-73vo
 ---
 
 ## Review
@@ -33,7 +32,7 @@ blocked_by:
 
 **Breaks or can't be undone:** nothing.
 
-**Not in this bean:** the snapshots an adopt killed after its rename never copied, not planned; the folders a killed adopt leaves that a second adopt does not remove, not planned; the temp-file sweep under crashes, not planned; adopt through the store's fs, quickfix-review-nvim-koc9; an existing snapshot flushed before an add names it, quickfix-review-nvim-im8s; the rule for a seed that fails on today's code, quickfix-review-nvim-73vo.
+**Not in this bean:** the snapshots an adopt killed after its rename never copied, not planned; the folders a killed adopt leaves that a second adopt does not remove, not planned; the temp-file sweep under crashes, not planned; adopt through the store's fs, quickfix-review-nvim-koc9; an existing snapshot flushed before an add names it, quickfix-review-nvim-im8s.
 
 **My choices, unconfirmed:** the adopt properties are `killed adopt` and `power loss adopt`, in `test/test_sim_adopt.lua`; the snapshot checks join `killed store` and `power loss`; a second adopt after the crash finishes the job or is refused for the adopted review.
 
