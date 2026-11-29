@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-cw9s
 title: Retry, then report, a lock pid file a Neovim cannot read of its own lock
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-11-29T16:50:07Z
-updated_at: 2026-11-29T17:01:27Z
+updated_at: 2026-11-29T18:32:53Z
 parent: quickfix-review-nvim-dl1m
 blocked_by:
     - quickfix-review-nvim-w7n0
