@@ -1,13 +1,13 @@
 ---
 # quickfix-review-nvim-y13m
 title: Sweep temp files through the store's fs
-status: todo
+status: completed
 type: task
 priority: normal
 tags:
     - refactor
 created_at: 2026-11-23T23:10:27Z
-updated_at: 2026-11-23T23:34:24Z
+updated_at: 2026-11-29T03:48:41Z
 parent: quickfix-review-nvim-r0oe
 ---
 
