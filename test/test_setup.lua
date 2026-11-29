@@ -26,7 +26,15 @@ assert.run_test('setup() twice keeps the same Review autocmds', function()
 end)
 
 assert.run_test('setup() leaves no ungrouped plugin autocmds', function()
-  for _, event in ipairs({ 'BufEnter', 'CursorMoved', 'FileChangedShellPost', 'FileType', 'DirChanged', 'BufWritePost', 'ShellFilterPost', 'BufWipeout', 'TextChanged' }) do
+  local seen, events = {}, {}
+  for _, au in ipairs(vim.api.nvim_get_autocmds({ group = 'Review' })) do
+    if not seen[au.event] then
+      seen[au.event] = true
+      table.insert(events, au.event)
+    end
+  end
+  assert.truthy(#events > 0, 'setup registers events in Review')
+  for _, event in ipairs(events) do
     assert.length(ungrouped(event), 0, 'ungrouped ' .. event .. ' handlers')
   end
 end)
