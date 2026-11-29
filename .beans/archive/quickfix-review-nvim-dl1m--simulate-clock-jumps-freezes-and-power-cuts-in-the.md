@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-dl1m
 title: Simulate clock jumps, freezes and power cuts in the crash tests
-status: todo
+status: completed
 type: epic
 priority: normal
 created_at: 2026-11-22T22:14:34Z
-updated_at: 2026-11-29T16:54:09Z
+updated_at: 2026-11-29T18:55:31Z
 ---
 
 ## Review

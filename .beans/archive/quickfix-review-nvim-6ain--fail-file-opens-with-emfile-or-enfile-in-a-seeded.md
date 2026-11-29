@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-6ain
 title: Fail file opens with EMFILE or ENFILE in a seeded run
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-29T15:59:05Z
-updated_at: 2026-11-29T17:01:49Z
+updated_at: 2026-11-29T18:55:31Z
 parent: quickfix-review-nvim-dl1m
 blocked_by:
     - quickfix-review-nvim-w7n0
