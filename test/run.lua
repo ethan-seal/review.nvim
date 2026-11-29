@@ -57,6 +57,7 @@ local default_files = {
   'test/test_gen_journal.lua',
   'test/test_lock.lua',
   'test/test_sim_lock.lua',
+  'test/test_sim_lock_file.lua',
   'test/test_sim_writer.lua',
   -- Persistence
   'test/test_persistence.lua',
