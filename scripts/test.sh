@@ -14,6 +14,9 @@
 #
 # Optional arguments are test files (relative to the repo root) to run instead
 # of the full suite. Exits non-zero if any test fails.
+#
+# After the suite, whatever it ran, scripts/typecheck.sh runs and its output
+# is printed: a type warning never changes this script's exit status.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -29,4 +32,8 @@ export QFR_TEST_ROOT="$PWD"
 export QFR_TEST_HERMETIC=1
 export QFR_TEST_FILES="$*"
 
-nvim --headless --clean -c 'lua dofile("test/run.lua")' -c 'qall'
+status=0
+nvim --headless --clean -c 'lua dofile("test/run.lua")' -c 'qall' || status=$?
+
+scripts/typecheck.sh || true
+exit "$status"

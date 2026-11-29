@@ -347,6 +347,7 @@ local function rev_parse_toplevel(dir, timeout_ms)
   end
 
   timeout_ms = timeout_ms or 1000
+  ---@type string|false
   local root = false
   local ok, result = pcall(function()
     return vim.system({ 'git', '-C', dir, 'rev-parse', '--show-toplevel' }, { text = true }):wait(timeout_ms)
@@ -441,6 +442,7 @@ local function worktree_of(gitdir)
   local cached = worktree_cache[gitdir]
   if cached ~= nil then return cached or nil end
 
+  ---@type string|false
   local tree = false
   local transient = false
   local prefix = gitdir:match('^(.-)/%.git$')

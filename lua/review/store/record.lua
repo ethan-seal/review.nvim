@@ -56,6 +56,8 @@ end
 
 -- `v` without its non-finite numbers, at any depth; a list is rebuilt
 -- without holes. Only tables that held one are copied.
+---@param v any
+---@return any
 local function drop_nonfinite(v)
   if not has_nonfinite(v) then return v end
   if type(v) ~= 'table' then return nil end
@@ -206,6 +208,7 @@ function M.normalize(item, root, rebases)
     kind = kind or t_kind
     body = body or t_body
     if t_response then response = t_response end
+    ---@diagnostic disable-next-line: need-check-nil -- kind is set whenever t_kind is not nil (kind or t_kind)
     local kind_taken = t_kind == nil or kind:lower() == t_kind
     local body_taken = t_body == nil or body == t_body
     if not (kind_taken and body_taken) then legacy_text = item.text end

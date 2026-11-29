@@ -83,6 +83,7 @@ end
 -- snapshots' canonical form, so CR line endings and a missing final newline
 -- never make a difference. vim.text.diff on 0.11+, vim.diff on 0.10.
 function M.diff(old, new)
+  ---@diagnostic disable-next-line: deprecated -- vim.diff is the Neovim 0.10 fallback
   local diff = (vim.text and vim.text.diff) or vim.diff
   return diff(snapshots.canonical(old), snapshots.canonical(new), {
     result_type = 'indices',
@@ -273,6 +274,7 @@ local path_memo = {}
 
 -- The comments on a file, by its utils.path_key (store.view.in_file, which
 -- registers itself when it loads: the store sits above track, see set_in_file)
+---@type fun(path_key: string): table[]
 local in_file_fn = nil
 
 -- Set the function positions gets a file's comments from (called by
@@ -583,6 +585,7 @@ end
 -- are, as a buffer keeps them. ('ucs-bom' is skipped: readfile() drops a
 -- UTF-8 BOM and a UTF-16/32 file is not handled.) `ends_nl`: whether the
 -- file ends in a newline, which readfile() drops.
+---@param lines string[]
 local function decode(lines, ends_nl)
   local checked, tail = false, nil
   for enc in vim.gsplit(vim.o.fileencodings, ',', { plain = true, trimempty = true }) do

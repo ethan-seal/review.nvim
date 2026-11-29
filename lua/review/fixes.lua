@@ -77,6 +77,7 @@ local function window(root, at)
   -- the WINDOW_COMMITS-th commit after `at`, counting from `at`; with no
   -- more commits than that after it, the commit window reaches HEAD
   local after = { '--since=' .. iso(at + 1) }
+  ---@type string[]|number|nil
   local count = utils.git(root, vim.list_extend({ 'rev-list', '--count', 'HEAD' }, after))
   count = count and tonumber(count[1] or '')
   if not count then return nil, nil, true end

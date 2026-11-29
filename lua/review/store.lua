@@ -172,6 +172,8 @@ end
 
 -- Whether `file` may be commented on: true, or false and the warning to show
 -- (see location.committable)
+---@return boolean ok
+---@return string? refusal the warning to show, when not ok
 function M.commentable(file)
   local ok, case, err = location.committable(file)
   if ok then return true end

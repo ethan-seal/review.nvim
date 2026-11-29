@@ -379,6 +379,7 @@ function M.adopt(old_dir)
       -- Again under the locks: another Neovim may have written meanwhile
       local reason, info, replace = refusal(loc, old, fs)
       if reason then return false, reason end
+      ---@cast info -?
       local replayed, perr = journal.replay(old.events, fs)
       if not replayed then return false, old.dir .. ': ' .. tostring(perr) end
       local from_root = old_root(old.dir, replayed.state)

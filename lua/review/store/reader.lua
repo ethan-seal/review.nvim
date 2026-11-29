@@ -143,6 +143,7 @@ local function move_on_step(R, next_path, nsnap)
   -- A header this version can't read: the load says so
   local nres = res and parse(R, nsnap, next_path, 0, 0)
   if not nres then return 'stale' end
+  ---@cast res -?
   local nst = stretch(nsnap, 0, nres.offset)
   if not nst then return 'stale' end
   return {

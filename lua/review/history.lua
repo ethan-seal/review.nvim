@@ -121,6 +121,7 @@ function M.rows(events, id, limit, resolve)
   limit = limit or M.LIMIT
   -- The latest record seen for each id, so an update (which carries no
   -- record) can be shown with its comment's kind and place
+  ---@type table<string, table>
   local known = {}
   local rows = {}
   for _, ev in ipairs(events) do
@@ -132,6 +133,7 @@ function M.rows(events, id, limit, resolve)
         local recs = records_of(ev)
         local subject_id = id or ev.id or (#recs == 1 and recs[1].id or nil)
         local r = subject_id and known[subject_id]
+        ---@type { ts: any, op: string, id: string?, kind: string?, where: string, changes: string, text: string? }
         local row = {
           ts = ev.ts, op = tostring(ev.op), id = subject_id,
           kind = type(r) == 'table' and r.kind or nil,

@@ -39,6 +39,7 @@ end
 -- Returns: a function restoring them
 local function quiet_stdout()
   local notify, print = vim.notify, _G.print
+  ---@diagnostic disable-next-line: duplicate-set-field -- deliberate override, restored by the returned function
   vim.notify = function(msg) err(msg) end
   _G.print = function(...)
     local parts = {}

@@ -30,6 +30,10 @@ scripts/test.sh && echo "PASSED" || echo "FAILED"
 
 The script also passes `--clean`, so Neovim does not load your `init.lua` and installed plugins (possibly including an installed copy of this plugin), which would change options, signs and highlights and make results depend on your personal setup.
 
+### Type Check
+
+`scripts/typecheck.sh` runs lua-language-server over `lua/`, `plugin/` and `scripts/` (not `test/`), using Neovim's own type definitions and the `---@` comments in the code, and exits non-zero on any warning. Every `scripts/test.sh` run, full or targeted, runs it after the suite and prints its warnings; they never stop the tests or change the script's exit status. On a machine without lua-language-server, run `nix shell nixpkgs#lua-language-server` first.
+
 ### Verifying Plugin Version
 
 The test output includes a "Plugin version check" line that shows the first line of the config file. This confirms that the checkout's plugin is being tested, not an installed version.
