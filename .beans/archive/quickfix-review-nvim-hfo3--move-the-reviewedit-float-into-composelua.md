@@ -1,13 +1,13 @@
 ---
 # quickfix-review-nvim-hfo3
 title: Move the :ReviewEdit float into compose.lua
-status: todo
+status: completed
 type: task
 priority: normal
 tags:
     - refactor
 created_at: 2026-11-29T16:57:51Z
-updated_at: 2026-11-29T17:24:51Z
+updated_at: 2026-11-29T17:47:28Z
 parent: quickfix-review-nvim-2upo
 ---
 
