@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-9cgd
 title: Keep the text of a closed :ReviewEdit float
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-28T15:00:39Z
-updated_at: 2026-11-29T17:29:50Z
+updated_at: 2026-11-29T18:11:25Z
 parent: quickfix-review-nvim-2upo
 blocked_by:
     - quickfix-review-nvim-hfo3
