@@ -1,13 +1,13 @@
 ---
 # quickfix-review-nvim-bccp
 title: A torn lock pid file can name a live process
-status: todo
+status: completed
 type: bug
 priority: normal
 tags:
     - finding
 created_at: 2026-11-20T18:32:02Z
-updated_at: 2026-11-28T21:15:05Z
+updated_at: 2026-11-29T15:03:14Z
 parent: quickfix-review-nvim-dl1m
 ---
 
