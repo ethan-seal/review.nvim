@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-25nl
 title: Skip snapshots of Git-ignored files on save and re-anchor
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-14T19:01:32Z
-updated_at: 2026-11-21T14:35:34Z
+updated_at: 2026-11-29T03:28:40Z
 parent: quickfix-review-nvim-jto9
 blocked_by:
     - quickfix-review-nvim-tsfm
