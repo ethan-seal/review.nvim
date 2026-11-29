@@ -5,7 +5,7 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-11-23T23:10:27Z
-updated_at: 2026-11-28T15:09:34Z
+updated_at: 2026-11-29T01:53:51Z
 parent: quickfix-review-nvim-r0oe
 blocked_by:
     - quickfix-review-nvim-a5sn
@@ -15,6 +15,7 @@ blocked_by:
     - quickfix-review-nvim-gbg3
     - quickfix-review-nvim-sctl
     - quickfix-review-nvim-b14i
+    - quickfix-review-nvim-im8s
 ---
 
 ## Review
@@ -35,7 +36,7 @@ blocked_by:
 
 **My choices, unconfirmed:** the adopt properties are `killed adopt` and `power loss adopt`, in `test/test_sim_adopt.lua`; the snapshot checks join `killed store` and `power loss`; a second adopt after the crash finishes the job or is refused for the adopted review.
 
-**Background.** No simulated test puts a snapshot [E6]. `snapshots.put` writes a temp, fsyncs it, renames it into place and fsyncs the folder [E3]; a comment's add puts its snapshot before the change is logged [E4]. Adopt copies into a staging folder, renames it over the project's events folder, then copies snapshots [E2]; rl68 narrows that copy to the named snapshots and fm32 adds a check after the segment copies. A killed actor runs no more code [E5].
+**Background.** No seeded crash property puts a snapshot [E6]. `snapshots.put` writes a temp, fsyncs it, renames it into place and fsyncs the folder [E3]; a comment's add puts its snapshot before the change is logged [E4]. Adopt copies into a staging folder, renames it over the project's events folder, then copies snapshots [E2]; rl68 narrows that copy to the named snapshots and fm32 adds a check after the segment copies. A killed actor runs no more code [E5].
 
 ## The edit
 
@@ -114,10 +115,4 @@ scripts/test.sh
 
 **E5.** `test/sim_fs.lua` `S.kill`: the scheduler never resumes a killed actor, so none of its code runs again, no release or removal included.
 
-### Lists
-
-**E6.** No simulated test in `test/` calls `snapshots.put`.
-```sh
-rg -c "snapshots\.put" test -g 'test_sim_*.lua'
-```
-→ exit 1
+**E6.** `test_sim_kill.lua` and `test_sim_power.lua`: their seeded properties add comments with no anchor, so they put no snapshot.
