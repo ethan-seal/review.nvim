@@ -305,13 +305,7 @@ local function run(seed)
   local ctx = { by_pid = { [PIDS.one] = 'one', [PIDS.two] = 'two' }, inside = {}, in_fn = {}, creating = {},
     appending = {}, acked = {}, killed = false, lock_done = false }
 
-  local function add(name, body)
-    table.insert(S.trace, name .. ' add ' .. body)
-    if store.add({ filename = abs, lnum = 1, kind = 'note', body = body }) then
-      table.insert(ctx.acked, body)
-      table.insert(S.trace, name .. ' added ' .. body)
-    end
-  end
+  local function add(name, body) check.add(S, ctx, abs, name, body) end
   local function steps(name, my, syncs_only)
     for i = 1, STEPS do
       if my:int(1, 3) == 1 or syncs_only then
@@ -508,14 +502,7 @@ local function run(seed)
 
     -- The review: the oracle's comments, holding every add that returned
     -- success, are C's and the survivor's after a sync
-    local want_list = check.oracle(S)
-    local bodies = {}
-    for _, c in ipairs(want_list) do bodies[c.body] = true end
-    for _, body in ipairs(ctx.acked) do
-      if not bodies[body] then
-        error('the add of "' .. body .. '" returned success, but the files do not hold it', 0)
-      end
-    end
+    local want_list = check.check_acked(S, ctx)
     local want = vim.inspect(want_list)
     local function synced() sync.sync_data() return vim.inspect(journal.comments()) end
     local got = alone('C', stores.C, synced)

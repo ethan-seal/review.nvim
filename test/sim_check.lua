@@ -39,6 +39,31 @@ function M.oracle(S)
   return got
 end
 
+-- Add a note on the file `abs` as the actor `name`, with `body`, tracing it:
+-- the body of one that returned success is pushed onto ctx.acked
+function M.add(S, ctx, abs, name, body)
+  table.insert(S.trace, name .. ' add ' .. body)
+  if require('review.store').add({ filename = abs, lnum = 1, kind = 'note', body = body }) then
+    table.insert(ctx.acked, body)
+    table.insert(S.trace, name .. ' added ' .. body)
+  end
+end
+
+-- Raise unless every body in ctx.acked (the adds that returned success) is
+-- among the comments the simulated journal's files hold (oracle's).
+-- Returns: the oracle's comments
+function M.check_acked(S, ctx)
+  local want_list = M.oracle(S)
+  local bodies = {}
+  for _, c in ipairs(want_list) do bodies[c.body] = true end
+  for _, body in ipairs(ctx.acked) do
+    if not bodies[body] then
+      error('the add of "' .. body .. '" returned success, but the files do not hold it', 0)
+    end
+  end
+  return want_list
+end
+
 -- What a taker `st` meets: no lock directory, or one naming no pid (a
 -- missing or empty pid file, or one torn before any digit), the taker's
 -- pid, a live store's or a dead one (its leading digits)
