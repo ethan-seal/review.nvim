@@ -4,7 +4,6 @@ local M = {}
 
 local utils = require('review.utils')
 local store = require('review.store')
-local snapshots = require('review.snapshots')
 local context = require('review.context')
 local track = require('review.track')
 local edit = require('review.edit')
@@ -119,28 +118,25 @@ function M.reanchor()
   local changes, found = {}, 0
   -- The buffer's content, read and snapshotted once for every comment
   -- re-anchored; false once the snapshot failed (warned about once)
-  local pre
+  local snap
   -- One location for the snapshot and the update events naming it
   local n = store.with_location(function()
     for _, c in ipairs(store.all()) do
       local lnum, end_lnum = store.range(c)
       if lnum <= line and end_lnum >= line and utils.files_match(c.filename, file) then
         found = found + 1
-        if store.is_outdated(c) and pre ~= false then
-          if pre == nil then
-            local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-            local sha, err = snapshots.put(lines)
-            if sha then
-              pre = { lines = lines, sha = sha }
-            else
+        if store.is_outdated(c) and snap ~= false then
+          if snap == nil then
+            local err
+            snap, err = context.snapshot_buffer(bufnr)
+            if err then
               vim.notify('review: snapshot not saved, comments not re-anchored: '
                 .. tostring(err), vim.log.levels.WARN)
-              pre = false
+              snap = false
             end
           end
-          if pre then
-            local a = context.anchor(lnum, end_lnum, bufnr, pre)
-            table.insert(changes, { id = c.id, anchor = a })
+          if snap then
+            table.insert(changes, { id = c.id, anchor = context.anchor(lnum, end_lnum, snap) })
           end
         end
       end

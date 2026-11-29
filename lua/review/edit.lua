@@ -193,13 +193,18 @@ function M.add_comment(comment_type, range)
         git_failed = true
         return false, git_err
       end
+      local snap, snap_err = context.snapshot_buffer(bufnr)
+      if snap_err then
+        vim.notify('review: snapshot not saved, the comment is anchored by its lines only: '
+          .. tostring(snap_err), vim.log.levels.WARN)
+      end
       return store.add({
         filename = file,
         kind = comment_type:lower(),
         body = text,
         lnum = start_line,
         end_lnum = end_line,
-        anchor = context.anchor(start_line, end_line, bufnr),
+        anchor = context.anchor(start_line, end_line, snap),
         context = ctx,
         created_at = os.time(),
       })

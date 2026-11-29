@@ -622,7 +622,7 @@ local function add_naming(lines, body)
   if not sha then return false end
   return store.add({
     filename = abs, lnum = 1, kind = 'note', body = body,
-    anchor = context.anchor(1, 1, nil, { lines = lines, sha = sha }),
+    anchor = context.anchor(1, 1, { lines = lines, sha = sha }),
   }) and true or false
 end
 

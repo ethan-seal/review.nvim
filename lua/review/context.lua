@@ -184,24 +184,24 @@ end
 local ANCHOR_MAX_LINES = 50
 local ANCHOR_PAD = 2
 
-function M.anchor(start_line, end_line, bufnr, pre)
-  local all, sha
-  if pre then
-    all, sha = pre.lines, pre.sha
-  else
-    bufnr = (bufnr == nil or bufnr == 0) and vim.api.nvim_get_current_buf() or bufnr
-    all = vim.api.nvim_buf_is_valid(bufnr) and vim.api.nvim_buf_get_lines(bufnr, 0, -1, false) or {}
+-- Read `bufnr` (nil or 0: the current buffer; an invalid one reads as no
+-- lines) and store its snapshot. Never warns: the caller words a failure.
+-- Returns: snap ({ lines, sha }; sha is nil when the snapshot was not
+-- stored), err (string, set when sha is nil)
+function M.snapshot_buffer(bufnr)
+  bufnr = (bufnr == nil or bufnr == 0) and vim.api.nvim_get_current_buf() or bufnr
+  local lines = vim.api.nvim_buf_is_valid(bufnr) and vim.api.nvim_buf_get_lines(bufnr, 0, -1, false) or {}
+  local sha, err = snapshots.put(lines)
+  return { lines = lines, sha = sha }, err
+end
 
-    local err
-    sha, err = snapshots.put(all)
-    if not sha then
-      vim.notify('review: snapshot not saved, the comment is anchored by its lines only: '
-        .. tostring(err), vim.log.levels.WARN)
-    end
-  end
+-- The anchor of lines start_line..end_line of `snap` (see snapshot_buffer);
+-- a snap without a sha anchors by its lines only.
+function M.anchor(start_line, end_line, snap)
+  local all = snap.lines
 
   return {
-    sha = sha,
+    sha = snap.sha,
     lnum = start_line,
     end_lnum = end_line,
     lines = slice(all, start_line, math.min(end_line, start_line + ANCHOR_MAX_LINES - 1)),

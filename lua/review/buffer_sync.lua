@@ -4,7 +4,6 @@ local M = {}
 
 local utils = require('review.utils')
 local store = require('review.store')
-local snapshots = require('review.snapshots')
 local context = require('review.context')
 local track = require('review.track')
 local signs = require('review.signs')
@@ -70,23 +69,21 @@ local function write_back(bufnr, file)
 
     local changes = {}
     -- The saved content, read and snapshotted once for every comment anchored
-    local pre
+    local snap
     for _, c in ipairs(mine) do
       local p = store.pos(c)
       if p and p.state == 'outdated' then outdated = true end
       if p and p.state ~= 'outdated' and moved(c, p) then
-        if not pre then
-          local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-          local sha, err = snapshots.put(lines)
-          if not sha then
+        if not snap then
+          local err
+          snap, err = context.snapshot_buffer(bufnr)
+          if err then
             vim.notify('review: snapshot not saved, comment anchors not updated: '
               .. tostring(err), vim.log.levels.WARN)
             break
           end
-          pre = { lines = lines, sha = sha }
         end
-        local a = context.anchor(p.lnum, p.end_lnum, bufnr, pre)
-        if a.sha then table.insert(changes, { id = c.id, anchor = a }) end
+        table.insert(changes, { id = c.id, anchor = context.anchor(p.lnum, p.end_lnum, snap) })
       end
     end
 

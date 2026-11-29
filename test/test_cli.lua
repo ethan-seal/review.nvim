@@ -51,7 +51,8 @@ local function add(dir, data, item)
     .. "local item = vim.json.decode(%q) "
     .. "vim.cmd.edit(vim.fn.fnameescape(item.filename)) "
     .. "local ok = store.with_location(function() "
-    .. "  item.anchor = require('review.context').anchor(item.lnum, item.end_lnum, 0) "
+    .. "  local context = require('review.context') "
+    .. "  item.anchor = context.anchor(item.lnum, item.end_lnum, (context.snapshot_buffer(0))) "
     .. "  return store.add(item) end) "
     .. "if not ok then vim.cmd('cquit 3') end", vim.json.encode(item))
   local r = vim.system({ vim.v.progpath, '--clean', '--headless', '--cmd', 'set rtp^=' .. test_helper.root,
