@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-w7n0
 title: Publish a review's mkdir lock with its pid already inside
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-11-29T14:57:20Z
-updated_at: 2026-11-29T15:49:29Z
+updated_at: 2026-11-29T18:03:44Z
 parent: quickfix-review-nvim-dl1m
 blocked_by:
     - quickfix-review-nvim-bccp
