@@ -202,6 +202,22 @@ beyond libc.
   left alone. Not covered: a dead lock judged by two breakers, the first
   removing it and a taker publishing between the second's re-read and its
   rename; a pid reused after a reboot.
+- **An unreadable pid file of its own lock is retried, then reported.**
+  `holds` is the one check that a lock names this store's pid, for `release`
+  and for `take`'s read-back. An `unreadable` read there is repeated every
+  10 ms until 0.5 s of the store's `hrtime` have passed since the first
+  failure (a descriptor shortage that passes); any other result, a missing
+  or torn file or another pid (a contested release, a moved lock), is judged
+  at once. `stale` and `break_lock` still read once. Still unreadable: the
+  lock is left, not removed, as it cannot be shown to be this store's, and a
+  folder it removed could be another holder's. `release` raises `review:
+  Could not read <lock>/pid (<error>): the review's lock stays held by this
+  Neovim. Close this Neovim to free it for the others.` at ERROR, and
+  `with_lock` still returns true and fn's results (fn ran, so false would
+  read as "not added"); `take` returns nil and the message, so `with_lock`
+  returns false and fn does not run, instead of timing out on a lock naming
+  a running Neovim. This Neovim's next change clears the lock once reads
+  work: `stale` judges a lock naming its own pid stale.
 - **A file or link at the lock path is refused, never moved.** After any
   attempt that did not take the lock, `with_mkdir` lstats the lock path. An
   entry that is not a folder (a file, or a symbolic link, even one to a

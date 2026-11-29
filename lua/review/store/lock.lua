@@ -99,17 +99,43 @@ end
 -- 'unreadable', for any other failure, one with no error name included: a
 --   file that can't be read says nothing about its holder
 local function read_pid(lockdir, fs)
-  local snap, _, name = file.read(lockdir .. '/pid', nil, nil, fs)
-  if not snap then return name == 'ENOENT' and 'missing' or 'unreadable' end
+  local snap, err, name = file.read(lockdir .. '/pid', nil, nil, fs)
+  if not snap then
+    if name == 'ENOENT' then return 'missing' end
+    return 'unreadable', nil, name or err
+  end
   local digits = snap.data:match('^(%d+)\n')
   if digits then return 'pid', tonumber(digits) end
   return 'torn'
 end
 
--- Whether the lock `lockdir` names `store`'s own pid.
+-- How long holds retries a pid file it can't read, apart from a missing one
+local RETRY_MS = 500
+local RETRY_EVERY_MS = 10
+
+-- Whether the lock `lockdir` names `store`'s own pid. A pid file that can't
+-- be read (EMFILE, EIO) is read again every RETRY_EVERY_MS until RETRY_MS
+-- have passed since the first failure: it covers a descriptor shortage
+-- that passes. Any other result (a missing, torn or other pid, so a
+-- contested release or a moved lock) returns at once.
+-- Returns: true or false, or nil and the error, when it stayed unreadable:
+-- the lock is left, as it can't be shown to be this store's, which keeps
+-- other Neovims waiting on it until this one closes or reads it again
 local function holds(store, lockdir, fs)
-  local kind, pid = read_pid(lockdir, fs)
-  return kind == 'pid' and pid == store.services.pid()
+  local svc = store.services
+  local deadline
+  while true do
+    local kind, pid, why = read_pid(lockdir, fs)
+    if kind ~= 'unreadable' then return kind == 'pid' and pid == svc.pid() end
+    local now = svc.hrtime()
+    deadline = deadline or now + RETRY_MS * 1e6
+    if now >= deadline then
+      return nil, string.format(
+        "Could not read %s/pid (%s): the review's lock stays held by this Neovim. Close this Neovim to free it for the others.",
+        lockdir, tostring(why))
+    end
+    svc.wait(RETRY_EVERY_MS)
+  end
 end
 
 -- A lock left by a process that is gone. A lock naming a live process is
@@ -143,7 +169,12 @@ end
 -- now, which is left alone. The check and the removal are not atomic, which
 -- narrows, but does not close, that window.
 local function release(store, lockdir, fs)
-  if holds(store, lockdir, fs) then unlock(lockdir, fs) end
+  local mine, why = holds(store, lockdir, fs)
+  if mine then
+    unlock(lockdir, fs)
+  elseif mine == nil then
+    vim.notify('review: ' .. why, vim.log.levels.ERROR)
+  end
 end
 
 -- A private folder name beside `lockdir`, for a lock being taken or a
@@ -223,7 +254,9 @@ local function take(store, lockdir, fs)
     -- unverified: any folder there is busy, whatever the error
     return fs.stat(lockdir) and 'busy' or 'lost'
   end
-  return holds(store, lockdir, fs) and 'ok' or 'lost'
+  local mine, why = holds(store, lockdir, fs)
+  if mine == nil then return nil, why end
+  return mine and 'ok' or 'lost'
 end
 
 -- The error for an entry at `lockdir` that is not a folder, or nil. Judged

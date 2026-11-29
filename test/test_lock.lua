@@ -813,6 +813,123 @@ local fallback_ok, fallback_err = pcall(function()
     assert.equals(left, 0, 'released')
   end)
 
+  local function capture_notify(fn)
+    local calls, original = {}, vim.notify
+    vim.notify = function(msg, level) table.insert(calls, { msg = msg, level = level }) end
+    local ok, err = pcall(fn)
+    vim.notify = original
+    if not ok then error(err, 0) end
+    return calls
+  end
+
+  -- Fails the reads of `<dir>/pid` for which fail(n) (n counting them from
+  -- `armed()` returning true) is true
+  local function stub_pid_reads(dir, armed, fail)
+    local disk = require('review.file').disk
+    local fs_open = disk.open
+    local n = 0
+    disk.open = function(path, flags, mode)
+      if path == dir .. '/pid' and flags == 'r' and armed() then
+        n = n + 1
+        if fail(n) then return nil, 'EMFILE: too many open files', 'EMFILE' end
+      end
+      return fs_open(path, flags, mode)
+    end
+    return function() disk.open = fs_open end
+  end
+
+  run_test('its own pid file unreadable twice after the function ran is retried: released, nothing notified', function()
+    local dir = vim.fn.tempname() .. '-lock'
+    local ran = false
+    local restore = stub_pid_reads(dir, function() return ran end, function(n) return n <= 2 end)
+    local got
+    local calls = capture_notify(function()
+      got = vim.F.pack_len(pcall(with_lock, dir, function() ran = true return 'a', 'b' end))
+    end)
+    restore()
+    local left = vim.fn.isdirectory(dir)
+    vim.fn.delete(dir, 'rf')
+    assert.truthy(got[1], 'no error raised')
+    assert.equals(vim.inspect({ unpack(got, 2, got.n) }), vim.inspect({ true, 'a', 'b' }), 'true and the results')
+    assert.equals(left, 0, 'released')
+    assert.length(calls, 0, 'nothing notified')
+  end)
+
+  run_test('its own pid file unreadable every time after the function ran is reported, the lock left, the results kept', function()
+    local dir = vim.fn.tempname() .. '-lock'
+    local ran = false
+    local restore = stub_pid_reads(dir, function() return ran end, function() return true end)
+    local got
+    local start = uv.hrtime()
+    local calls = capture_notify(function()
+      got = vim.F.pack_len(pcall(with_lock, dir, function() ran = true return 'a', 'b' end))
+    end)
+    local waited = (uv.hrtime() - start) / 1e6
+    restore()
+    local left = vim.fn.isdirectory(dir)
+    local pid = read_pid_of(dir)
+    vim.fn.delete(dir, 'rf')
+    assert.truthy(got[1], 'no error raised')
+    assert.equals(vim.inspect({ unpack(got, 2, got.n) }), vim.inspect({ true, 'a', 'b' }), 'true and the results')
+    assert.length(calls, 1, 'one notification')
+    assert.equals(calls[1].level, vim.log.levels.ERROR, 'at ERROR')
+    assert.equals(calls[1].msg, 'review: Could not read ' .. dir .. "/pid (EMFILE): the review's lock stays held by this Neovim. Close this Neovim to free it for the others.", 'the message')
+    assert.equals(left, 1, 'the folder is left')
+    assert.equals(pid, vim.uv.os_getpid(), 'naming this process')
+    assert.truthy(waited >= 450 and waited < 700, 'retried for half a second, got ' .. waited .. 'ms')
+  end)
+
+  run_test('its own pid file unreadable every time as the lock is taken is reported, fn not run, the lock left', function()
+    local dir = vim.fn.tempname() .. '-lock'
+    local restore = stub_pid_reads(dir, function() return true end, function() return true end)
+    local ran = false
+    local got
+    local start = uv.hrtime()
+    local calls = capture_notify(function()
+      got = vim.F.pack_len(pcall(with_lock, dir, function() ran = true end))
+    end)
+    local waited = (uv.hrtime() - start) / 1e6
+    restore()
+    local left = vim.fn.isdirectory(dir)
+    local pid = read_pid_of(dir)
+    vim.fn.delete(dir, 'rf')
+    assert.truthy(got[1], 'no error raised')
+    assert.equals(got[2], false, 'not taken')
+    assert.equals(got[3], 'Could not read ' .. dir .. "/pid (EMFILE): the review's lock stays held by this Neovim. Close this Neovim to free it for the others.", 'the message, not Timed out')
+    assert.falsy(ran, 'fn not run')
+    assert.length(calls, 0, 'returned, not notified')
+    assert.equals(left, 1, 'the folder is left')
+    assert.equals(pid, vim.uv.os_getpid(), 'naming this process')
+    assert.truthy(waited >= 450 and waited < 700, 'retried for half a second, got ' .. waited .. 'ms')
+  end)
+
+  run_test('its own pid file missing or naming another process after the function ran is read once, not retried', function()
+    for _, case in ipairs({ 'ENOENT', 'other pid' }) do
+      local dir = vim.fn.tempname() .. '-lock'
+      local disk = require('review.file').disk
+      local fs_open = disk.open
+      local ran, reads = false, 0
+      disk.open = function(path, flags, mode)
+        if path == dir .. '/pid' and flags == 'r' and ran then
+          reads = reads + 1
+          if case == 'ENOENT' then return nil, 'ENOENT: no such file or directory', 'ENOENT' end
+        end
+        return fs_open(path, flags, mode)
+      end
+      local start = uv.hrtime()
+      local ok, err = pcall(with_lock, dir, function()
+        ran = true
+        if case == 'other pid' then write_bytes(dir .. '/pid', '1\n') end
+      end)
+      local waited = (uv.hrtime() - start) / 1e6
+      disk.open = fs_open
+      vim.fn.delete(dir, 'rf')
+      assert.truthy(ok, case .. ': no error raised: ' .. tostring(err))
+      assert.equals(reads, 1, case .. ': read once')
+      assert.truthy(waited < 100, case .. ': at once, got ' .. waited .. 'ms')
+    end
+  end)
+
   run_test('a lock judged missing, then released and published by another taker, is kept and nothing is moved aside', function()
     local disk = require('review.file').disk
     local fs_open, fs_rmdir, fs_rename = disk.open, disk.rmdir, disk.rename
