@@ -30,7 +30,8 @@
 --   puts its actor asleep until the monotonic clock has moved by what it
 --   waits.
 -- - Processes: a store's pid is alive from S.new_store until S.kill kills
---   its actor; any other pid is dead.
+--   its actor; any other pid is dead. S.freeze stops an actor for a time
+--   with its pid alive; S.suspend steps the wall clock alone.
 -- - Stores (S.new_store): production stores (store/state.lua) on the
 --   review M.LOC (the in-repo review of the repo M.ROOT), every service of
 --   theirs the simulation's.
@@ -765,6 +766,58 @@ function M.new(rng)
       #fds > 0 and table.concat(fds, ',') or 'none', pid and ('; pid ' .. pid .. ' dead') or ''))
   end
 
+  -- Process stall: stop the actor `victim` (of this S.run or an earlier
+  -- one) for `ms` of the monotonic clock, as the kernel stops a process
+  -- (Ctrl-Z, a debugger): `when` 'before' stops it where it is parked,
+  -- before its pending call; 'after' lets that call happen and stops it
+  -- right after its result, before it returns to the caller. Default: a
+  -- seeded one of the two when a call is pending, else 'before'. The
+  -- scheduler resumes it only once the clock has passed its thaw time (so
+  -- it counts as asleep, as an actor in a wait does: the idle jump goes to
+  -- its thaw time, and an S.only actor frozen stays S.only). Its pid stays
+  -- alive and its descriptions, flocks, lock directory and files stay.
+  --
+  -- Property. A frozen Neovim resumes exactly where it stopped, so the
+  -- checks judge the plugin's handling of a stall, not the simulator.
+  -- - Rule F1, a stall falls between calls. A stopped process stops on
+  --   its way back to user space, after a call returns or before the next,
+  --   so each fs call happens whole, never failed nor torn; only the clocks
+  --   move meanwhile.
+  -- - Rule F2, suspend moves only the wall clock (S.suspend). The
+  --   monotonic clock does not count a suspend, so lock deadlines, wake
+  --   times and every thaw time resume where they were, while a lock
+  --   directory's age, read on the wall clock, has jumped.
+  -- Not covered: a stall inside the plugin's own code between two reads
+  -- that make no fs call.
+  function S.freeze(victim, ms, when)
+    local a = assert(S.actors[victim], 'no actor ' .. tostring(victim))
+    assert(not a.killed, victim .. ' is dead')
+    assert(S.actor == nil, 'a freeze is made between scheduler picks')
+    assert(ms > 0, 'a freeze lasts a positive time')
+    assert(not a.freeze_after and not (a.thaw and a.thaw > S.now_ns), victim .. ' is already frozen')
+    local call = S.pending[victim]
+    when = when or (call and rng:pick({ 'before', 'after' }) or 'before')
+    assert(when == 'before' or when == 'after', 'freeze before or after')
+    assert(when == 'before' or call, victim .. ' has no pending call to freeze after')
+    if when == 'before' then
+      a.thaw = S.now_ns + math.floor(ms * 1e6 + 0.5)
+    else
+      a.freeze_after = ms
+    end
+    table.insert(S.trace, string.format('freeze %s for %g ms %s %s', victim, ms, when,
+      call and call_text(call) or 'no fs call'))
+  end
+
+  -- Machine suspend: the wall clock steps forward by `ms` (S.step) and
+  -- nothing else moves: the monotonic clock, the wake times and the thaw
+  -- times stay as they are (Rule F2, see S.freeze), so an actor frozen
+  -- before it is frozen after it. Between two scheduler picks only.
+  function S.suspend(ms)
+    assert(ms > 0, 'a suspend lasts a positive time')
+    table.insert(S.trace, string.format('suspend %g ms', ms))
+    S.step(ms)
+  end
+
   -- Power loss: cut the power between two scheduler picks. Every live actor
   -- ends as S.kill ends it; then the visible fs becomes what the disk
   -- holds, and the machine reboots. `boot_ms` (default 1) is how long the
@@ -931,7 +984,15 @@ function M.new(rng)
   --   wait for once; if that changes nothing, the run is deadlocked.
   function S.run(actors)
     local function runnable(a) return coroutine.status(a.co) ~= 'dead' and not a.killed end
-    local function asleep(a) return a.wake ~= nil and a.wake > S.now_ns end
+    -- When an actor asleep or frozen is due: once both its wait and its
+    -- freeze are over; nil when it is neither
+    local function due(a)
+      local t
+      if a.wake ~= nil and a.wake > S.now_ns then t = a.wake end
+      if a.thaw ~= nil and a.thaw > S.now_ns and (t == nil or a.thaw > t) then t = a.thaw end
+      return t
+    end
+    local function asleep(a) return due(a) ~= nil end
     local rechecked
     while true do
       for _, a in ipairs(actors) do S.actors[a.name] = a end
@@ -960,7 +1021,8 @@ function M.new(rng)
       if #ready == 0 then
         local wake
         for _, a in ipairs(live) do
-          if asleep(a) and (wake == nil or a.wake < wake) then wake = a.wake end
+          local t = due(a)
+          if t and (wake == nil or t < wake) then wake = t end
         end
         if wake then
           S.now_ns = wake
@@ -980,6 +1042,10 @@ function M.new(rng)
       local a = ready[rng:int(1, #ready)]
       S.picks = S.picks + 1
       a.wake = nil
+      if a.thaw ~= nil then
+        a.thaw = nil
+        table.insert(S.trace, 'thaw ' .. a.name)
+      end
       S.actor = a.name
       local ok, err
       if a.store then
@@ -991,6 +1057,21 @@ function M.new(rng)
       if not ok then error(a.name .. ': ' .. debug.traceback(a.co, tostring(err)), 0) end
     end
   end
+
+  -- An actor frozen right after a call (S.freeze 'after') stops as the
+  -- call returns, before its caller sees the result
+  local function stop_after(...)
+    local a = coroutine.running() and S.actors[S.actor]
+    if a and a.freeze_after then
+      a.thaw, a.freeze_after = S.now_ns + math.floor(a.freeze_after * 1e6 + 0.5), nil
+      coroutine.yield()
+    end
+    return ...
+  end
+  for k, f in pairs(fs) do
+    if type(f) == 'function' then fs[k] = function(...) return stop_after(f(...)) end end
+  end
+
   return S
 end
 

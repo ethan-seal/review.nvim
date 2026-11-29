@@ -68,6 +68,8 @@ local default_files = {
   'test/test_sim_journal.lua',
   -- Neovims killed mid-save
   'test/test_sim_kill.lua',
+  -- Neovims frozen and the machine suspended on the simulated fs
+  'test/test_sim_freeze.lua',
   -- Power cut on the simulated fs, and the review after it
   'test/test_sim_power.lua',
   -- qfr.lua adopt on the simulated fs
