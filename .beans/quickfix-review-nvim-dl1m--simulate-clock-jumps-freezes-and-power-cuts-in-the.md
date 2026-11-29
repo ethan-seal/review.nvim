@@ -5,7 +5,7 @@ status: todo
 type: epic
 priority: normal
 created_at: 2026-11-22T22:14:34Z
-updated_at: 2026-11-28T21:14:55Z
+updated_at: 2026-11-29T01:59:19Z
 ---
 
 ## Review
@@ -43,7 +43,6 @@ updated_at: 2026-11-28T21:14:55Z
 ## Shared hazards
 
 - `test/sim_fs.lua` is edited by every simulator bean: each lands on the tree the previous one left, in the order above, and updates the header comment's model of time, processes and disk with it.
-- A seed that breaks a property on today's code is a plugin fault until shown otherwise: stop the bean as blocked with the seed and the steps, and file the fix first, as kjcc and 7crw were.
 - Coverage lists (`test_sim_kill.lua`'s `COVERAGE` and its successors) must keep passing over the default seeds; retune how runs aim their faults, never shorten a list.
 
 ## Acceptance for the whole arc
