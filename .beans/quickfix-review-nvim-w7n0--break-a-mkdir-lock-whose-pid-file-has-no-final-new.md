@@ -1,10 +1,11 @@
 ---
 # quickfix-review-nvim-w7n0
-title: Break a mkdir lock whose pid file has no final newline
-status: draft
+title: Publish a review's mkdir lock with its pid already inside
+status: todo
 type: bug
+priority: normal
 created_at: 2026-11-29T14:57:20Z
-updated_at: 2026-11-29T14:57:20Z
+updated_at: 2026-11-29T15:49:29Z
 parent: quickfix-review-nvim-dl1m
 blocked_by:
     - quickfix-review-nvim-bccp
@@ -14,66 +15,84 @@ blocked_by:
 
 **Symptom**: After a Neovim is killed while taking a review's lock, every add can fail with `review: Timed out waiting for the lock <path>` until the lock folder is deleted.
 
-**Decision: A review's lock left behind by a Neovim killed while taking it is cleared once it was taken more than 10 s before or after now.**
-- Torn write: today such a lock can look as if another running program holds it (`1`, init, among them), so it is never cleared.
-- Nothing else changes: a lock held by a running Neovim is still never cleared.
+**Decision: A review's lock is in place only once it records which Neovim holds it, so a lock that records none is cleared at once.**
+- Prepared under a temporary name, then put in place in one step.
+- A lock left by a crash or power cut clears on the next add, whatever the clock; no 10 s grace period.
+- A running Neovim's lock is still never cleared.
 
 | Situation | What you'll see |
 |---|---|
-| A Neovim was killed while taking a review's lock more than 10 s ago | The next add succeeds. |
-| A Neovim was killed while taking a review's lock under 10 s ago | As today: `review: Timed out waiting for the lock <path>`, until 10 s have passed. |
+| A Neovim was killed, or the power cut, around a review's lock | The next add succeeds. |
+| A Neovim was killed while starting an add | A folder `<lock>.<8 hex>.tmp.<pid>` beside the lock, deleted by a Neovim started an hour after that one exited. |
+| Another running Neovim holds the lock, or the lock folder can't be read (e.g. `sudo nvim`'s) | `review: Timed out waiting for the lock <path>` after 1 s; an unreadable one is no longer cleared after 10 s. |
 
-**Breaks or can't be undone:** nothing.
+**Breaks or can't be undone:** without flock, an older version's lock caught between its folder and its pid can be cleared, letting two Neovims write: restart every Neovim after updating.
 
-**My choices, unconfirmed:** the same 10 s already used for a lock left by a Neovim killed before it wrote anything.
+**Not in this bean:** a pid reused after a reboot; not planned.
+
+**My choices, unconfirmed:** none.
+
+**Background**: `take` makes the lock folder, then writes `<pid>\n` into it [E1]. `stale` judges a lock with a pid by that pid's liveness, and one without by the folder's mtime against the wall clock, 10 s either way [E2].
 
 **Root cause**:
-1. `take` writes `<pid>\n` in one write; the kernel can commit a prefix and the writer then die of a SIGKILL (quickfix-review-nvim-bccp, Answer), and a short count with the folder still there leaves the prefix too, `take`'s `rmdir` failing on the non-empty folder [E1].
-2. `read_pid` returns the digits before the first `\n`, so a prefix reads as a smaller pid [E2].
-3. `stale` breaks a lock with a pid only when that pid is dead or its own, and `pid_alive` counts a pid owned by another user, such as 1, as alive [E3]; while a process with the prefix pid lives, each attempt waits its 1 s and times out [E4].
 
-**Reproduction**: in `test/test_lock.lua`, make the lock folder, write `1` with no newline to its pid file, then set the folder's mtime 20 s back with `uv.fs_utime` (creating the pid file moves it [E7]); `lock.with_lock` returns false and `Timed out waiting for the lock <loc.lock>`.
+1. A SIGKILL during `take`'s one write can leave a prefix of the pid line (quickfix-review-nvim-bccp).
+2. `read_pid` reads the digits before the first newline, so a prefix reads as a smaller pid [E8].
+3. `pid_alive` counts another user's pid, such as 1, as alive, so `stale` keeps the lock [E2][E3] and each attempt times out [E4].
+
+**Reproduction**: in `test_lock.lua`, a lock folder whose pid file holds `1` with no newline: `lock.with_lock` returns false, `Timed out waiting for the lock <loc.lock>`.
 
 **Expected**: the function runs and the lock folder is gone.
 
 ## The edit
 
-### Commit 1: Judge a stale lock again before moving it aside
+### Commit 1: Publish the mkdir lock by renaming a filled folder into place
 
-`break_lock`'s check before its rename becomes `stale` run again on the folder now at the lock's path: it moves the folder only when that judges it stale by the same pid as before, or by age again when it was judged by age [E3]. A folder gone or replaced by a fresh one since is left alone. The comment above `break_lock` says the verdict is re-made on the current folder.
+`take` becomes a publish: it makes a private folder beside the lock, mode 0700, named `<lock>.<8 hex>.tmp.<pid>`, writes `<pid>\n` to its `pid` file, and renames it onto the lock path [E12].
+- A failed rename is `'busy'` while a folder is at the lock path, else `'lost'`: Windows cannot rename onto a folder and its error for that is unverified [E13]. The read-back of its own pid stays.
+- Every outcome but a publish removes the private folder; a failed open or short write never renames.
+- `break_lock` names its aside folder the same way [E11].
+- The age rule stays until commit 2.
 
-### Commit 2: Read a lock's pid file without its final newline as no pid
+### Commit 2: Judge a lock without a whole pid stale at once
 
-`read_pid` is the single judge of whether a pid file is whole: it returns a pid only for data matching `^(%d+)\n`, and nil for anything else (empty, a digit prefix, digits without the newline). `stale`, `break_lock`, `release` and `take` all read through it and stay as they are, so `stale`'s age rule [E3] judges a torn file.
+`read_pid` is the single judge of a pid file: a pid for data matching `^(%d+)\n`; missing for an error named `ENOENT`; torn for any other data; unreadable for any other failure, an unnamed one included [E5].
+- `stale`: missing or torn is stale, unreadable is not, a pid as today; `STALE_SECONDS` and the age rule go [E9].
+- `break_lock` re-reads: missing → `rmdir` of the lock path, never a rename; the same pid, or torn again → rename aside; else nothing.
+- `test/sim_check.lua` `lock_state` reads by the same rule [E10]; `check_attempt` expects success within the deadline on 'no pid'; the lock ages it records, and `test/sim_fs.lua`'s rules on the lock folder's mtime, go.
 
-`test/sim_check.lua` `lock_state`, whose kind `check_attempt` judges each simulated lock attempt by [E6], reads the pid by the same rule [E5]; its comment, and `check_attempt`'s, stop calling a torn file a live store's. The simulated tests' choice of a live store to put on a torn pid (`test_sim_kill.lua`, `test_sim_power.lua`) keeps reading the leading digits: that is the case being fixed.
+### Commit 3: Sweep folders left beside the lock
+
+`sweep_tmp` also sweeps the lock's parent folder [E7] with `dirs` set, matching only `<lock name>.<hex>.tmp.<pid>`, by its existing rule [E6].
 
 ## Why it holds
 
 **The property**: a lock is never broken while the Neovim that took it is running.
 
-- **Whole once held.** `take` returns `'ok'` only after a write of the whole line and reading back its own pid [E1], so a running holder's file always ends in `\n`.
-- **Fresh until written.** Between `take`'s mkdir and its write the file reads as no pid, as today; the folder's mtime, set by the mkdir and moved by the pid file's creation [E7], keeps it within 10 s of now [E3].
-- **Judged on the folder it moves.** `break_lock` re-judges the folder at the path just before its rename (commit 1), so an age verdict on a torn folder never moves its replacement, outside the window between that check and the rename that a pid verdict has today.
+- **Whole once published.** The lock path only ever receives a folder holding a whole pid file, by one atomic rename [E12]; `take` returns `'ok'` only after reading its own pid back. A running holder's lock always reads as its pid.
+- **Removed only as judged.** A missing pid file (a release mid-way, a crash, an older version) is acted on only by `rmdir`, which fails on a lock published since, never empty [E14]. A pid or torn file is re-read before the rename aside; a folder holding a file cannot be published over [E13], so a re-read match is the same folder unless another breaker removed it meanwhile.
+- **Unreadable is held.** A failure other than `ENOENT` never reads as missing or torn, so EMFILE or EIO on a live holder's pid file times out instead of breaking it.
 
-**Not covered**, as today: the folder's mtime and the reader's clock more than 10 s apart while a holder is before its pid write (a clock step, a file server's clock); a whole pid file the reader cannot read (`EMFILE`, `EIO`), judged by age.
+**Not covered**, as today: a dead lock judged by two breakers, the first removing it and a taker publishing between the second's re-read and its rename.
 
 ## Verify
 
 ### Tests
 
-`scripts/test.sh test/test_lock.lua test/test_sim_lock.lua test/test_sim_kill.lua test/test_sim_power.lua` → exit 0
+`scripts/test.sh test/test_lock.lua test/test_sim_lock.lua test/test_sim_kill.lua test/test_sim_power.lua test/test_sim_freeze.lua test/test_snapshots.lua` → exit 0
 
 `scripts/test.sh` → exit 0
 
-- [ ] (commit 1) A lock with no pid judged stale by age, replaced by a fresh folder before `break_lock` re-reads it → the fresh folder is left in place and nothing is moved aside.
-- [ ] (commit 2) A lock folder whose pid file holds `1` with no newline, the folder's mtime 20 s back → `with_lock` runs its function and the folder is gone.
-- [ ] (commit 2) The same, the folder's mtime 5 s back → `with_lock` returns `Timed out waiting for the lock <loc.lock>`.
-- [ ] (commit 2) The simulated kill and power-cut tests pass over the default seeds with no coverage key dropped, `pid_write_live` included; keys a torn file can no longer reach (a live or own pid, a blocker store) are aimed at whole pid files instead, per dl1m's shared hazards.
+- [ ] (commit 1) `test_lock.lua`: a lock folder holding a pid file at publish → waited on and timed out, its private folder gone; an empty lock folder → taken (the 'no pid' case of the under-the-flock waited-on test inverts); the lock moved away between publish and read-back → taken again, fn run once. The never-breakable test fails only renames from the lock path.
+- [ ] (commit 1) `test_sim_lock.lua`: the disk and the simulated fs agree on the private folder's steps, a rename onto a missing, an empty and a non-empty lock folder each reached over the default seeds.
+- [ ] (commit 1) The kill, power-cut and freeze simulations pass over the default seeds with no coverage key dropped: keys the lock path can no longer reach (`pid_open`, `pid_write`, `pid_write_live`) are aimed at the private folder's pid open and write, per dl1m's shared hazards.
+- [ ] (commit 2) `test_lock.lua`: a lock folder whose pid file is missing, empty, `1` with no newline, or `x\n`, at an mtime now, 20 s back and an hour ahead → with_lock runs its function and the folder is gone; its pid file's open failing with EMFILE → `Timed out waiting for the lock <loc.lock>` after about 1 s, the folder kept; a lock judged missing, then released and published by another taker before `break_lock` → the published lock kept, nothing moved aside.
+- [ ] (commit 2) Simulations: a lock with no pid is broken at once with or without a clock step inside the attempt (kill's three clock-step tests fold into one; freeze's suspend tests at the pid open go); `step_in_attempt` stays reached.
+- [ ] (commit 3) `test_snapshots.lua`, beside the existing sweep tests: a dead pid's `<lock>.<hex>.tmp.<pid>` folder an hour old is removed whole; a running process's (a real pid: the sweep asks the OS), a fresh one and a near-miss name are kept, in the repo and the stdpath layouts.
 
 ### Manual
 
-- [ ] Restore `read_pid`'s old rule with the rest of commit 2 in place: the 20 s test times out, and `test_sim_kill.lua` fails on a torn pid file naming a live store.
+- [ ] Restore `read_pid`'s old rule with the rest of commit 2 in place: the `1`-with-no-newline test times out.
 
 ### Code review
 
@@ -81,12 +100,24 @@ blocked_by:
 
 ## Other steps
 
-- [ ] (commit 2) The property and its three rules in the comment above `read_pid`.
-- [ ] (commit 2) `docs/journal.md`, Locking: name the torn pid file next to the reused-pid trade-off, cleared after `STALE_SECONDS`.
+- [ ] (commit 2) The property and its rules in the comment above `take`; README: restart every Neovim after updating; `docs/journal.md`, Locking: the publish, no age rule, the older-version trade-off, and why the publish skips fsync, with this text:
+
+  > **No fsync before the publish.** A lock only matters to running processes, which share the page cache: there the rename is atomic and the pid is whole before it. A power cut kills every holder, so any lock on disk afterwards is stale. Without an fsync the filesystem may keep the rename but not the pid file inside it (ext4 can commit a rename before the new file's data; POSIX orders nothing unsynced; `test/sim_fs.lua` models each change as lost until fsynced). Every outcome is cleared:
+  >
+  > | What survives the cut | What the next add sees | Result |
+  > |---|---|---|
+  > | Nothing | No lock | Takes it |
+  > | The private folder, not renamed | No lock, a leftover folder | Takes it; a later startup sweeps the folder |
+  > | The rename, the pid file missing or empty | A lock recording no Neovim | Clears it at once, then takes it |
+  > | The rename and the whole pid | A lock naming a dead pid | Clears it, then takes it |
+  >
+  > An fsync would only turn the third row into the fourth, at the cost of an fsync on every add.
 
 ## Do not
 
-- Do not unlink the pid file in `take`'s short-write path so its `rmdir` succeeds: after a breaker moved the folder away, the folder at that name may be another taker's, and its pid file would go.
+- Do not read a failure other than `ENOENT` as missing: a live holder's lock would be broken on EMFILE (breaks Unreadable is held).
+- Do not rename aside a lock judged missing: a release and a publish in between would be undone (breaks Removed only as judged).
+- Do not sweep beside the lock by prefix alone: with `storage_dir` or `storage_file` that folder is the user's [E6][E7].
 
 ---
 
@@ -94,18 +125,49 @@ blocked_by:
 
 ### Code
 
-**E1.** `lua/review/store/lock.lua` `take` writes `tostring(pid) .. '\n'` with one `fs.write` at offset 0. When the open fails or the count is short and the folder is still there, it calls `fs.rmdir` on it, the pid file still inside, and returns an error; it returns `'ok'` only when the write was whole and `read_pid` then gives its own pid.
+**E1.** `lock.lua` `take` makes the lock folder with `mkdir`, then writes `tostring(pid) .. '\n'` with one `fs.write` into its `pid` file, and returns `'ok'` only when the write was whole and `read_pid` then gives its own pid.
 
-**E2.** `lua/review/store/lock.lua` `read_pid` takes the part before the first newline: `grep -cF "snap.data:match('^[^\n]*')" lua/review/store/lock.lua` → prints `1`, after prints `0`
+**E2.** `lock.lua` `stale` breaks a lock with a pid only when it is this process's or the store's `pid_alive` is false, and one with no pid when the folder's mtime is more than `STALE_SECONDS` (10) from the store's `time()`.
 
-**E3.** `lua/review/store/lock.lua` `stale` breaks a lock with a pid only when it is this process's or the store's `pid_alive` is false, and one with no pid when the folder's mtime is more than `STALE_SECONDS` (10) from the store's `time()`, returning the pid it judged by or nil; `break_lock` today only re-reads the pid and compares it with that. The default `pid_alive` (`lua/review/store/state.lua`) is `log.pid_alive`, which counts every `kill(pid, 0)` error but `ESRCH`, `EPERM` included, as alive.
+**E3.** `state.lua`'s default `pid_alive` service falls back to `log.pid_alive`, which counts every `kill(pid, 0)` error but ESRCH, EPERM included, as alive.
 
-**E4.** `lua/review/store/lock.lua` `with_mkdir` retries a lock that is not stale for `WAIT_MS` (1000), then returns `Timed out waiting for the lock <path>`.
+**E4.** `lock.lua` `with_mkdir` retries a lock that is not stale for `WAIT_MS` (1000), then returns `Timed out waiting for the lock <path>`.
 
-**E5.** `test/sim_check.lua` `lock_state` reads the pid as the file's leading digits: `grep -cF "data:match('^%d+')" test/sim_check.lua` → prints `1`, after prints `0`
+**E5.** `file.lua` `read` returns nil and the libuv error name on a failed open or read (`ENOENT` for a missing file), and no name for a failed fstat or a read cut short.
 
-**E6.** `test/sim_check.lua` `check_attempt` expects a timeout for `lock_state`'s kind `'live pid'`, and the age rule for `'no pid'`.
+**E6.** `maintenance.lua` `sweep_tmp` removes a `<name>.tmp.<pid>` entry whose pid `log.pid_alive` calls dead and whose mtime is over `TMP_MAX_AGE` (3600) s old, a folder only where `dirs` is set; in the review's own folder it matches exact names only.
+
+**E7.** `location.lua` puts the lock at `local/lock` in the repo, `lock` in a stdpath or `storage_dir` folder, and `<file>.lock` beside `storage_file`.
+
+### Lists
+
+**E8.** `lock.lua` `read_pid` takes the part before the first newline: `grep -cF "snap.data:match('^[^\n]*')" lua/review/store/lock.lua` → prints `1`, after prints `0`
+
+**E9.** `lock.lua` has the age rule: `grep -c 'STALE_SECONDS' lua/review/store/lock.lua` → prints `3`, after prints `0`
+
+**E10.** `test/sim_check.lua` reads a lock's pid as the file's leading digits: `grep -cF "data:match('^%d+')" test/sim_check.lua` → prints `1`, after prints `0`
+
+**E11.** `lock.lua` names a broken lock's aside folder `.stale-`: `grep -cF '.stale-' lua/review/store/lock.lua` → prints `1`, after prints `0`
 
 ### Outside
 
-**E7.** POSIX `open()` (Issue 8, pubs.opengroup.org, read 2026-11-29): with `O_CREAT` and a file that did not exist, a successful open marks the parent directory's last data modification and status change timestamps for update.
+**E12.** GNU coreutils `mv -T` (rename(2)) of a folder onto an empty folder replaces it.
+```sh scratch-repo
+mkdir a b && echo 1 > a/pid
+mv -T a b && cat b/pid
+```
+→ prints `1`
+
+**E13.** GNU coreutils `mv -T` (rename(2)) of a folder onto a non-empty folder fails; POSIX rename() (Issue 8, pubs.opengroup.org, read 2026-11-29) allows EEXIST or ENOTEMPTY. Windows' error: not checked.
+```sh scratch-repo
+mkdir -p a b && echo 1 > a/pid && echo 2 > b/pid
+mv -T a b
+```
+→ exit 1
+
+**E14.** GNU coreutils `rmdir` of a non-empty folder fails.
+```sh scratch-repo
+mkdir d && echo 1 > d/pid
+rmdir d
+```
+→ exit 1

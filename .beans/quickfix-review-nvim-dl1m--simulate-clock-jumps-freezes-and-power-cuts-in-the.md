@@ -5,7 +5,7 @@ status: todo
 type: epic
 priority: normal
 created_at: 2026-11-22T22:14:34Z
-updated_at: 2026-11-29T02:02:13Z
+updated_at: 2026-11-29T16:54:09Z
 ---
 
 ## Review
@@ -36,10 +36,13 @@ updated_at: 2026-11-29T02:02:13Z
 | quickfix-review-nvim-kjcc (bug) | Stop adding a comment from timing out after a Neovim crashed while saving a comment and the clock was then set back | every comment added after a crash and a clock set back | yes |
 | quickfix-review-nvim-7crw (bug) | Keep a new project's first review after a power cut | the first comment added in a new project | yes |
 | quickfix-review-nvim-bccp (finding) | Whether a crash or a full disk while a comment is being saved can make adding any later comment time out until the lock folder is deleted: yes, on Linux | every comment added after such a crash | answered |
-| quickfix-review-nvim-w7n0 (bug) | Clear a lock left by a Neovim killed while taking it, after 10 s | every comment added after such a crash | yes |
+| quickfix-review-nvim-w7n0 (bug) | Put a review's lock in place only with its pid inside, so a crashed Neovim's lock clears at once | every comment added after such a crash | yes |
 | quickfix-review-nvim-ypnq | Let the tests set the clock forward or back | tests | after 6ttv, kjcc |
 | quickfix-review-nvim-8dkr | Freeze a simulated Neovim or suspend the machine | tests | after 6ttv, ypnq |
 | quickfix-review-nvim-djkn | Cut the power at any step of a test run, each replayable with `QFR_SEED` | tests | after 6ttv, ypnq, fy4w, 7crw |
+| quickfix-review-nvim-4d5a (bug) | Refuse to lock a review while a file sits at its lock path | every change while such a file exists | after w7n0 |
+| quickfix-review-nvim-cw9s (bug) | Retry, then report, a lock pid file a Neovim cannot read of its own lock | every comment other Neovims add while it is held | after w7n0 |
+| quickfix-review-nvim-6ain | Fail file opens with EMFILE or ENFILE in a seeded run | tests | after w7n0, 4d5a, cw9s |
 
 ## Shared hazards
 
