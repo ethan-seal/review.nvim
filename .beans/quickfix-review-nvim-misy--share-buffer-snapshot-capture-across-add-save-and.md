@@ -39,18 +39,18 @@ Tests only, in `test/test_relocate.lua`, green against today's code. Model the `
 
 ### Commit 2: Share buffer snapshot capture
 
-`context.snapshot_buffer(bufnr)` is the one way to read a buffer and store its snapshot.
+`context.snapshot_buffer(bufnr)` reads a buffer and stores its snapshot.
 
-- **Returns** `snap, err`. `snap` is always `{ lines, sha }`; on a storage failure `sha` is nil and `err` is the storage error. It never warns.
-- **Buffer**: nil or 0 means the current buffer; an invalid buffer gives empty lines, as `context.anchor` does now [E1].
-- **`context.anchor(start_line, end_line, snap)`** takes the snapshot in place of `bufnr` and `pre`, and reads nothing itself. A nil `sha` gives a lines-only anchor. Its two test callers move to the new signature: `test/test_context.lua` passes its table as `snap`, and the `test/test_cli.lua` child passes `snapshot_buffer(0)` [E7].
+- **Returns** `snap, err`: `snap` is always `{ lines, sha }`; on storage failure `sha` is nil and `err` says why. Never warns.
+- **Buffer**: nil or 0 is the current buffer; an invalid one gives empty lines, as now [E1].
+- **`context.anchor(start_line, end_line, snap)`** replaces `bufnr` and `pre` with the snapshot and reads nothing. A nil `sha` gives a lines-only anchor. Test callers [E7]: `test_context.lua` and `test_sim_power.lua` pass their tables as `snap`; the `test_cli.lua` child passes `snapshot_buffer(0)`.
 
 Each caller keeps its own message and failure handling:
-- add: captures, warns the add message on `err`, anchors with `snap` regardless.
-- save: captures at the first current comment that moved; on `err` warns and leaves the loop, as now [E2].
-- re-anchor: captures at the first outdated comment covering the cursor line; on `err` warns and re-anchors none of them [E3].
+- add: captures; on `err` warns its message; anchors with `snap` regardless.
+- save: captures at the first moved current comment; on `err` warns and breaks the loop [E2].
+- re-anchor: captures at the first outdated comment on the cursor line; on `err` warns and re-anchors none [E3].
 
-All three captures stay inside their `store.with_location` call [E2][E3][E4].
+All three captures stay inside `store.with_location` [E2][E3][E4].
 
 ## Verify
 
@@ -118,8 +118,8 @@ grep -rn "snapshots\.put(" lua/
 ```
 → 3 lines
 
-**E7.** `test/test_cli.lua` and `test/test_context.lua` call `context.anchor` directly, once each.
+**E7.** `test/test_cli.lua`, `test/test_context.lua` and `test/test_sim_power.lua` call `context.anchor` directly, once each.
 ```sh
 grep -rnE "context('\))?\.anchor\(" test/
 ```
-→ 2 lines
+→ 3 lines
