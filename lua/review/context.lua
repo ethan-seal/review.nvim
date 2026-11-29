@@ -184,15 +184,20 @@ end
 local ANCHOR_MAX_LINES = 50
 local ANCHOR_PAD = 2
 
--- Read `bufnr` (nil or 0: the current buffer; an invalid one reads as no
--- lines) and store its snapshot. Never warns: the caller words a failure.
+-- Store `lines` as a snapshot. Never warns: the caller words a failure.
 -- Returns: snap ({ lines, sha }; sha is nil when the snapshot was not
 -- stored), err (string, set when sha is nil)
-function M.snapshot_buffer(bufnr)
-  bufnr = (bufnr == nil or bufnr == 0) and vim.api.nvim_get_current_buf() or bufnr
-  local lines = vim.api.nvim_buf_is_valid(bufnr) and vim.api.nvim_buf_get_lines(bufnr, 0, -1, false) or {}
+function M.snapshot_lines(lines)
   local sha, err = snapshots.put(lines)
   return { lines = lines, sha = sha }, err
+end
+
+-- Read `bufnr` (nil or 0: the current buffer; an invalid one reads as no
+-- lines) and store its snapshot. Never warns: the caller words a failure.
+-- Returns: as snapshot_lines
+function M.snapshot_buffer(bufnr)
+  bufnr = (bufnr == nil or bufnr == 0) and vim.api.nvim_get_current_buf() or bufnr
+  return M.snapshot_lines(vim.api.nvim_buf_is_valid(bufnr) and vim.api.nvim_buf_get_lines(bufnr, 0, -1, false) or {})
 end
 
 -- The anchor of lines start_line..end_line of `snap` (see snapshot_buffer);
