@@ -1119,6 +1119,78 @@ assert.run_test(':ReviewReanchor with nothing outdated logs nothing', function()
   assert.truthy(msgs[2] and msgs[2]:find('no comment', 1, true), 'says there is no comment')
 end)
 
+-- Run fn with vim.notify replaced by a recorder; returns the recorded calls
+local function capture_notify(fn)
+  local calls = {}
+  local original = vim.notify
+  vim.notify = function(msg, level) table.insert(calls, { msg = msg, level = level }) end
+  local ok, err = pcall(fn)
+  vim.notify = original
+  if not ok then error(err, 0) end
+  return calls
+end
+
+local function count_level(calls, level)
+  local n = 0
+  for _, c in ipairs(calls) do
+    if c.level == level then n = n + 1 end
+  end
+  return n
+end
+
+assert.run_test('a snapshot that cannot be saved on save warns once and re-anchors nothing', function()
+  fresh()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local anchor = vim.deepcopy(test_helper.saved()[1].anchor)
+  local logged = log_size()
+  vim.api.nvim_buf_set_lines(file_buf, 0, 0, false, { 'new 1', 'new 2' })
+  local snapshots = require('review.snapshots')
+  local put = snapshots.put
+  snapshots.put = function() return nil, 'Could not write snapshot' end
+  local ok, calls = pcall(capture_notify, save)
+  snapshots.put = put
+  if not ok then error(calls, 0) end
+  assert.equals(#calls, 1, 'one message')
+  assert.equals(count_level(calls, vim.log.levels.WARN), 1, 'one warning')
+  assert.equals(calls[1].msg,
+    'review: snapshot not saved, comment anchors not updated: Could not write snapshot', 'the save message')
+  assert.equals(log_size(), logged, 'nothing logged')
+  assert.truthy(vim.deep_equal(test_helper.saved()[1].anchor, anchor), 'stored anchor unchanged')
+  rewrite(TEN)
+end)
+
+assert.run_test('a snapshot that cannot be saved on :ReviewReanchor warns, then says nothing is outdated', function()
+  fresh()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local anchor = vim.deepcopy(test_helper.saved()[1].anchor)
+  local lines = vim.deepcopy(TEN)
+  lines[5] = 'line 5 rewritten'
+  rewrite(lines)
+  assert.equals(store.pos(qf.comments()[1]).state, 'outdated', 'outdated first')
+  local logged = log_size()
+  local snapshots = require('review.snapshots')
+  local put = snapshots.put
+  snapshots.put = function() return nil, 'Could not write snapshot' end
+  local ok, calls = pcall(capture_notify, function()
+    vim.fn.cursor(5, 1)
+    vim.cmd('ReviewReanchor')
+  end)
+  snapshots.put = put
+  if not ok then error(calls, 0) end
+  assert.equals(#calls, 2, 'two messages')
+  assert.equals(calls[1].level, vim.log.levels.WARN, 'the warning first')
+  assert.equals(calls[1].msg,
+    'review: snapshot not saved, comments not re-anchored: Could not write snapshot', 'the re-anchor message')
+  assert.equals(calls[2].level, vim.log.levels.INFO, 'then an info')
+  assert.equals(calls[2].msg, 'review: no outdated comment on this line', 'the trailing message')
+  assert.equals(log_size(), logged, 'nothing logged')
+  assert.truthy(vim.deep_equal(test_helper.saved()[1].anchor, anchor), 'stored anchor unchanged')
+  assert.equals(store.pos(qf.comments()[1]).state, 'outdated', 'still outdated')
+  rewrite(TEN)
+end)
+
 -- Run `fn(path, buf)` on a temp file holding TEN, loaded as the current
 -- buffer in a fresh review; the file and its buffer are removed after
 local function with_temp_file(fn)
