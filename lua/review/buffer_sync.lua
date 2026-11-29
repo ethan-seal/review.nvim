@@ -3,6 +3,7 @@
 local M = {}
 
 local utils = require('review.utils')
+local location = require('review.store.location')
 local store = require('review.store')
 local context = require('review.context')
 local track = require('review.track')
@@ -75,6 +76,9 @@ local function write_back(bufnr, file)
       if p and p.state == 'outdated' then outdated = true end
       if p and p.state ~= 'outdated' and moved(c, p) then
         if not snap then
+          -- A copy of a file the tracked review must not hold is not written
+          -- (silently: the comments stay where their earlier snapshot puts them)
+          if not location.committable(name) then break end
           local err
           snap, err = context.snapshot_buffer(bufnr)
           if err then

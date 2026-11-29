@@ -2275,6 +2275,114 @@ storage_test('when git cannot check, the comment is refused with git\'s error', 
   assert.truthy(vim.deep_equal(review_state(a), before), 'nothing written')
 end)
 
+-- Save and :ReviewReanchor copy no file git ignores (or git cannot check)
+-- into the tracked snapshots/
+
+-- A repo with a comment on `.env` (while git did not ignore it, as one from
+-- `qfr.lua adopt` or an older version would be), and `.env` ignored now.
+-- Returns: the root, the .env path, the events dir
+local function repo_with_ignored_comment(name)
+  local a, file = make_repo(name)
+  local env = a .. '/.env'
+  vim.fn.writefile({ 'SECRET=1', 'two', 'three' }, env)
+  git(a, 'add', file)
+  git(a, 'commit', '-m', 'init')
+  cd(a)
+  restart()
+  assert.length(comment_in_editor(env, 'planted'), 0, 'the comment is added while .env is not ignored')
+  vim.fn.writefile({ '.env' }, a .. '/.gitignore')
+  return a, env, repo_dir(a) .. '/events'
+end
+
+storage_test('save of a file git ignores writes no snapshot and updates no anchor', function()
+  local a, env, events = repo_with_ignored_comment('sv')
+  local before = review_state(a)
+  local anchor = vim.deepcopy(test_helper.saved(events)[1].anchor)
+  assert.length(test_helper.log_ops(events, 'update'), 0, 'no update yet')
+
+  vim.cmd('edit ' .. vim.fn.fnameescape(env))
+  local buf = vim.api.nvim_get_current_buf()
+  local ok, calls = pcall(capture_notify, function()
+    vim.api.nvim_buf_set_lines(buf, 0, 0, false, { 'new first line' })
+    vim.cmd('write')
+  end)
+  vim.cmd('bwipeout! ' .. buf)
+  if not ok then error(calls, 0) end
+  assert.length(calls, 0, 'no warning')
+  assert.equals(vim.fn.readfile(env)[1], 'new first line', 'the file was saved')
+  assert.truthy(vim.deep_equal(review_state(a), before), 'no snapshot written')
+  assert.length(test_helper.log_ops(events, 'update'), 0, 'no update event')
+  assert.truthy(vim.deep_equal(test_helper.saved(events)[1].anchor, anchor), 'stored anchor unchanged')
+end)
+
+storage_test(':ReviewReanchor of an outdated comment in a file git ignores warns and writes no snapshot', function()
+  local a, env, events = repo_with_ignored_comment('ra')
+  local before = review_state(a)
+  local _, store = mods()
+
+  vim.fn.writefile({ 'SECRET=1', 'two rewritten', 'three' }, env)
+  vim.cmd('edit! ' .. vim.fn.fnameescape(env))
+  local buf = vim.api.nvim_get_current_buf()
+  local ok, calls = pcall(function()
+    assert.equals(store.pos(store.all()[1]).state, 'outdated', 'the comment is outdated')
+    return capture_notify(function()
+      vim.fn.cursor(2, 1)
+      vim.cmd('ReviewReanchor')
+    end)
+  end)
+  vim.cmd('bwipeout! ' .. buf)
+  if not ok then error(calls, 0) end
+  assert.length(calls, 1, 'one message')
+  assert.equals(calls[1].level, vim.log.levels.WARN, 'a warning')
+  assert.equals(calls[1].msg, 'review: not re-anchoring .env: git ignores it' .. SNAPSHOT_NOTE, 'the message')
+  assert.truthy(vim.deep_equal(review_state(a), before), 'no snapshot written')
+  assert.length(test_helper.log_ops(events, 'update'), 0, 'no update event')
+end)
+
+storage_test('save when git cannot check ignores writes no snapshot and updates no anchor', function()
+  local a = ignoring_repo('sf', { 'unused' })
+  local file = a .. '/sf.txt'
+  local events = repo_dir(a) .. '/events'
+  local before = review_state(a)
+  local anchor = vim.deepcopy(test_helper.saved(events)[1].anchor)
+  local original = vim.system
+  vim.system = function(cmd, opts)
+    if vim.tbl_contains(cmd, 'check-ignore') then
+      return { wait = function() return { code = 128, signal = 0, stdout = '', stderr = 'fatal: boom\n' } end }
+    end
+    return original(cmd, opts)
+  end
+  local ok, calls = pcall(function()
+    vim.cmd('edit ' .. vim.fn.fnameescape(file))
+    local buf = vim.api.nvim_get_current_buf()
+    local res = capture_notify(function()
+      vim.api.nvim_buf_set_lines(buf, 0, 0, false, { 'new first line' })
+      vim.cmd('write')
+    end)
+    vim.cmd('bwipeout! ' .. buf)
+    return res
+  end)
+  vim.system = original
+  if not ok then error(calls, 0) end
+  assert.length(calls, 0, 'no warning')
+  assert.truthy(vim.deep_equal(review_state(a), before), 'no snapshot written')
+  assert.length(test_helper.log_ops(events, 'update'), 0, 'no update event')
+  assert.truthy(vim.deep_equal(test_helper.saved(events)[1].anchor, anchor), 'stored anchor unchanged')
+end)
+
+storage_test('save of a tracked file writes its snapshot and updates the anchor', function()
+  local a = ignoring_repo('ok', { 'unused' })
+  local file = a .. '/ok.txt'
+  local events = repo_dir(a) .. '/events'
+  vim.cmd('edit ' .. vim.fn.fnameescape(file))
+  local buf = vim.api.nvim_get_current_buf()
+  vim.api.nvim_buf_set_lines(buf, 0, 0, false, { 'new first line' })
+  vim.cmd('write')
+  vim.cmd('bwipeout! ' .. buf)
+  assert.length(snapshot_files(repo_dir(a)), 2, 'a new snapshot')
+  assert.length(test_helper.log_ops(events, 'update'), 1, 'one update event')
+end)
+
 -- Put the test configuration back for the files that run after this one
 cd(original_cwd)
 vim.env.XDG_DATA_HOME = original_data_home

@@ -4,6 +4,7 @@ local M = {}
 
 local utils = require('review.utils')
 local store = require('review.store')
+local location = require('review.store.location')
 local context = require('review.context')
 local track = require('review.track')
 local edit = require('review.edit')
@@ -127,6 +128,12 @@ function M.reanchor()
         found = found + 1
         if store.is_outdated(c) and snap ~= false then
           if snap == nil then
+            local ok, case, why = location.committable(file)
+            if not ok then
+              vim.notify('review: not re-anchoring ' .. location.why_not(file, case, why),
+                vim.log.levels.WARN)
+              return nil
+            end
             local err
             snap, err = context.snapshot_buffer(bufnr)
             if err then
