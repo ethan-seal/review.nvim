@@ -82,7 +82,7 @@ scripts/test.sh
 
 ### Manual
 
-- [ ] (commit 1) Print seed 1's trace of each of the seven properties before and after the move: the listings are equal.
+- [ ] (commit 1) Print seed 1's trace of each of the eight properties before and after the move: the listings are equal.
 - [ ] (commit 3) Make `read_pid` return missing on a failed read: the leftover-lock check fails.
 
 ## Do not
@@ -131,7 +131,7 @@ lua/review/store/lock.lua
 lua/review/store/segment.lua
 ```
 
-**E11.** Seven simulated test files define `listing(trace)`: `rg -l '^local function listing\(trace\)' test | wc -l` → prints `7`, after prints `0`
+**E11.** Eight simulated test files define `listing(trace)`: `rg -l '^local function listing\(trace\)' test | wc -l` → prints `8`, after prints `0`
 
 **E12.** Three define `path_of(S, call)`: `rg -l '^local function path_of\(S, call\)' test | wc -l` → prints `3`, after prints `0`
 
