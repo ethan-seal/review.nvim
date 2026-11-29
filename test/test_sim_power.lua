@@ -605,6 +605,127 @@ assert.run_test('power loss: a failure gives its seed, the steps that ran with t
   assert.equals(err:sub(-#'forced on four'), 'forced on four', 'ends with the assertion')
 end)
 
+---------------------------------------------------------------------------
+-- A snapshot already on disk, put by an add: flushed before its sha returns
+
+local snapshots = require('review.snapshots')
+local context = require('review.context')
+
+local SNAP_LINES = { 'line 1', 'line 2', 'line 3' }
+local SNAP_CONTENT = table.concat(SNAP_LINES, '\n') .. '\n'
+local SNAP_SHA = vim.fn.sha256(SNAP_CONTENT)
+
+-- Add a comment whose anchor names the snapshot of `lines` (put first, as
+-- an add does). Returns: whether the add succeeded
+local function add_naming(lines, body)
+  local sha = snapshots.put(lines)
+  if not sha then return false end
+  return store.add({
+    filename = abs, lnum = 1, kind = 'note', body = body,
+    anchor = context.anchor(1, 1, nil, { lines = lines, sha = sha }),
+  }) and true or false
+end
+
+-- Run `fn` as the store `st`, the only actor. Returns what fn returns.
+local function run_alone(S, name, st, fn)
+  local out
+  S.run({ { name = name, store = st, co = coroutine.create(function() out = fn() end) } })
+  return out
+end
+
+-- After the cut: store C lists the comments and reads the snapshot.
+-- Returns: the comments listed ({ body, sha }...), the snapshot's lines
+local function reopen(S)
+  local C = S.new_store(gen.rng(99), C_PID)
+  return run_alone(S, 'C', C, function()
+    sync.sync_data()
+    local listed = {}
+    for _, c in ipairs(journal.comments()) do
+      table.insert(listed, { body = c.body, sha = c.anchor and c.anchor.sha })
+    end
+    return { listed = listed, lines = snapshots.get(SNAP_SHA) }
+  end)
+end
+
+local function find_body(listed, body)
+  for _, c in ipairs(listed) do
+    if c.body == body then return c end
+  end
+end
+
+-- Make the review and snapshots/ with an earlier add, as one store alone
+local function earlier_add(S)
+  local st = S.new_store(gen.rng(7), 1000)
+  local ok = run_alone(S, 'E', st, function() return add_naming({ 'earlier' }, 'earlier add') end)
+  assert.truthy(ok, 'the earlier add succeeded')
+end
+
+assert.run_test('power loss: an unflushed snapshot another store renamed into place: the add naming it keeps it', function()
+  local saved_notify = vim.notify
+  vim.notify = function() end
+  for seed = 1, SEEDS do
+    local S = sim_fs.new(gen.rng(seed * 7919 + 13))
+    S.plan_clock(gen.rng(seed + 1000))
+    S.mkdirs(sim_fs.ROOT)
+    earlier_add(S)
+    local A = S.new_store(gen.rng(seed + 2000), 1001)
+    local B = S.new_store(gen.rng(seed + 3000), 1002)
+    local snap_dir = LOC.snapshots
+    local phase, b_added = 'a', nil
+    local actors = {}
+    -- A runs alone to its folder open, after its rename; then B alone to the end of its add
+    S.only = 'A'
+    S.on_step = function()
+      local a, b = S.actors.A, S.actors.B
+      if phase == 'a' then
+        local call = S.pending.A
+        if coroutine.status(a.co) == 'dead' then error('A finished without parking at its folder open', 0) end
+        if call and call.op == 'open' and call.path == snap_dir then
+          phase = 'b'
+          S.only = 'B'
+        end
+      elseif phase == 'b' and coroutine.status(b.co) == 'dead' then
+        phase = 'cut'
+        S.on_step = nil
+        S.power_loss()
+      end
+    end
+    actors = {
+      { name = 'A', store = A, co = coroutine.create(function() snapshots.put(SNAP_LINES) end) },
+      { name = 'B', store = B, co = coroutine.create(function() b_added = add_naming(SNAP_LINES, 'B comment') end) },
+    }
+    S.run(actors)
+    S.on_step, S.only = nil, nil
+    assert.equals(phase, 'cut', 'seed ' .. seed .. ': the power was cut')
+    assert.truthy(b_added, 'seed ' .. seed .. ': the add of B returned success')
+    local got = reopen(S)
+    local c = find_body(got.listed, 'B comment')
+    assert.truthy(c, 'seed ' .. seed .. ': C lists the comment of B')
+    assert.equals(c.sha, SNAP_SHA, 'seed ' .. seed .. ': its anchor names the snapshot')
+    assert.truthy(vim.deep_equal(got.lines, SNAP_LINES), 'seed ' .. seed .. ': the snapshot holds the lines')
+  end
+  vim.notify = saved_notify
+end)
+
+assert.run_test('power loss: a snapshot written without fsync, as git writes it: a put and an add keep it', function()
+  local saved_notify = vim.notify
+  vim.notify = function() end
+  for seed = 1, SEEDS do
+    local S = sim_fs.new(gen.rng(seed * 7919 + 13))
+    S.mkdirs(sim_fs.ROOT)
+    earlier_add(S)
+    S.bind(LOC.snapshots .. '/' .. SNAP_SHA, SNAP_CONTENT, true)
+    local st = S.new_store(gen.rng(seed + 2000), 1001)
+    local added = run_alone(S, 'A', st, function() return add_naming(SNAP_LINES, 'git comment') end)
+    assert.truthy(added, 'seed ' .. seed .. ': the add returned success')
+    S.power_loss()
+    local got = reopen(S)
+    assert.truthy(find_body(got.listed, 'git comment'), 'seed ' .. seed .. ': C lists the comment')
+    assert.truthy(vim.deep_equal(got.lines, SNAP_LINES), 'seed ' .. seed .. ': the snapshot holds the lines')
+  end
+  vim.notify = saved_notify
+end)
+
 test_helper.cleanup_test_environment()
 
 return assert

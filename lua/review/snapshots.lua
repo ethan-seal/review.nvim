@@ -98,7 +98,25 @@ function M.put(lines)
 
   local stat = fs.stat(path)
   if stat and stat.type == 'file' and stat.size == #content and location.read_bytes(path, fs) == content then
-    return sha, nil
+    -- Property. When put returns a sha, the snapshot's name in snapshots/
+    -- survives a power cut, with bytes that hash to it, whoever wrote it.
+    -- - Rule D1, an fsync flushes the inode, not one process's changes: the
+    --   folder fsync, after the stat saw the name, flushes the entry whoever
+    --   made it (another Neovim's rename, adopt's link, git's create).
+    -- - Rule D2, the bytes read are flushed before the folder, so they hold
+    --   whether or not their writer fsynced them.
+    -- A file that cannot be opened or fsynced is rewritten below.
+    -- Not covered: a name that is a symlink, whose target's entry in its own
+    -- folder is not flushed; a failed folder fsync, which the folder flush ignores.
+    local fd = fs.open(path, 'r', 0)
+    if fd then
+      local synced = fs.fsync(fd)
+      fs.close(fd)
+      if synced then
+        segment.fsync_dir(dir, fs)
+        return sha, nil
+      end
+    end
   end
 
   if not segment.ensure_dir(dir, fs) then return nil, 'Could not create ' .. dir end
