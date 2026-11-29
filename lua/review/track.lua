@@ -91,6 +91,15 @@ function M.diff(old, new)
   })
 end
 
+---Where a comment is shown now, worked out from its saved range and the file
+---as it is; when outdated, a best guess, possibly clamped to the file
+---@class review.Pos
+---@field sha string? the file's content it was computed on
+---@field lnum integer first line of the current range
+---@field end_lnum integer last line of the current range
+---@field state 'current'|'shifted'|'outdated'
+
+---@return review.Pos
 local function make_pos(sha, lnum, end_lnum, state)
   return { sha = sha, lnum = lnum, end_lnum = end_lnum, state = state }
 end
@@ -208,6 +217,7 @@ local hunks_count = 0
 -- when nil). A comment with no snapshot sha (from before anchors, or whose
 -- snapshot couldn't be saved) stays at its anchor lines, as current. When
 -- its snapshot is missing or corrupt, its lines are searched for (M.search).
+---@return review.Pos
 function M.relocate(c, lines, sha)
   local a = c.anchor or c
   sha = sha or snapshots.hash(lines)
@@ -722,6 +732,7 @@ end
 -- unchanged; else from its tracking extmark in a loaded buffer of its file
 -- (relocating and placing one if it has none there yet), else from the
 -- file on disk.
+---@return review.Pos
 function M.pos(c)
   return pos_at(c, key_of(c.filename), source_of(c))
 end
@@ -729,6 +740,7 @@ end
 -- Where every live comment on a file is now: `target` is a buffer number
 -- (its file, see utils.get_real_filepath) or a file path.
 -- Returns: a fresh { [comment id] = { sha, lnum, end_lnum, state } }
+---@return table<string, review.Pos>
 function M.positions(target)
   local name = type(target) == 'number' and utils.get_real_filepath(target) or target
   if type(name) ~= 'string' or name == '' then return {} end

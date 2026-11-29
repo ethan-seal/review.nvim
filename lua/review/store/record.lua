@@ -10,6 +10,40 @@ local storage = require('review.storage')
 local state = require('review.store.state')
 local track = require('review.track')
 
+---A reply turn of a comment's conversation (reduce.valid_turn)
+---@class review.Turn
+---@field eid string the reply event that wrote it
+---@field ts number
+---@field author 'user'|'agent'
+---@field kind 'reply'|'approve'|'unapprove'
+---@field text string? always set on a reply, optional on an approve
+
+---A comment's saved range and the snapshot it is numbered in: where its anchor
+---pins it, rewritten on a save or :ReviewReanchor
+---@class review.Anchor
+---@field sha string? the snapshot the saved range is numbered in; nil without a snapshot
+---@field lnum integer first line of the saved range, in the snapshot's version of the file
+---@field end_lnum integer last line of the saved range, at least lnum
+---@field lines string[]? the saved range's lines, as they were then
+---@field before string[]? the lines just before the saved range
+---@field after string[]? the lines just after the saved range
+
+---A comment, as record.normalize builds it from a stored record
+---@class review.Comment
+---@field id string
+---@field filename string absolute path
+---@field kind string lowercase, 'note' when the record has none
+---@field body string
+---@field response string? a reply an old record stored as `response`
+---@field replies review.Turn[]?
+---@field lnum integer the comment's own first line: the stored line, read only without an anchor (written equal to the saved range)
+---@field end_lnum integer the comment's own last line, at least lnum
+---@field context table?
+---@field anchor review.Anchor? nil from normalize when the record has none; the store's view fills it
+---@field pos review.Pos? the current range and state, added by review.comments()
+---@field created_at number
+---@field extra table? fields of the record that normalize does not know
+
 -- A stable identity for a comment: 16 hex chars from the store's entropy
 -- (the OS RNG). Not math.random, which LuaJIT leaves unseeded, so every
 -- Neovim would produce the same sequence.
@@ -91,6 +125,7 @@ end
 
 -- The well-formed turns (reduce.valid_turn) of a record's `replies`, in
 -- order, as a new list of new turns; nil when there are none
+---@return review.Turn[]|nil
 local function parse_replies(list)
   if type(list) ~= 'table' then return nil end
   local out = {}
@@ -105,6 +140,7 @@ end
 -- A comment's anchor, { sha, lnum, end_lnum, lines, before, after }, as
 -- written when it was made: lnum/end_lnum are relative to the snapshot
 -- `sha`. nil when `a` has no valid line number; a bad field is dropped.
+---@return review.Anchor|nil
 function M.parse_anchor(a)
   if type(a) ~= 'table' then return nil end
   local lnum = to_line(a.lnum)
@@ -185,6 +221,7 @@ end
 -- `root`, the project root of the review it was read from, never the cwd;
 -- an absolute one is kept as it is (only made canonical by fnamemodify),
 -- unless it is under one of `rebases` (see resolve_filename).
+---@return review.Comment|nil
 function M.normalize(item, root, rebases)
   local filename = item.filename
   if type(filename) ~= 'string' or filename == '' then return nil end
@@ -249,6 +286,7 @@ end
 
 -- Where a comment is now, { sha, lnum, end_lnum, state } (see track.lua), or
 -- nil for a record not read through the store (no id or anchor)
+---@return review.Pos|nil
 function M.pos(c)
   if type(c.id) ~= 'string' or type(c.filename) ~= 'string' or type(c.anchor) ~= 'table' then
     return nil
@@ -266,6 +304,8 @@ end
 -- are now), else its anchor, else the record's top-level lnum/end_lnum (a
 -- record not read through the store).
 -- Returns: lnum, end_lnum
+---@return integer lnum
+---@return integer end_lnum
 function M.range(c)
   local r = M.pos(c) or c.anchor or c
   local lnum = r.lnum or c.lnum
@@ -275,6 +315,10 @@ end
 -- A comment as displayed: "[KIND] body", or "[KIND:L1-5] body" for a range.
 -- `lnum`, `end_lnum`: its range when the caller already has it (else
 -- M.range(c))
+---@param c review.Comment
+---@param lnum integer?
+---@param end_lnum integer?
+---@return string
 function M.headline(c, lnum, end_lnum)
   local label = c.kind:upper()
   if not lnum then lnum, end_lnum = M.range(c) end
