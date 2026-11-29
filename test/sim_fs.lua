@@ -716,9 +716,12 @@ function M.new(rng)
   --   mkdir, rmdir or unlink of a killed process atomic, and a call never
   --   made leaves nothing. Every byte write a store makes on the fs is a
   --   segment append, a new segment's temp, a marker file's temp
-  --   (local/.gitignore, events/.gitattributes), a snapshot's temp or the
-  --   pid file, so the torn bytes a reader can meet are a segment's tail and
-  --   a pid file; a torn temp never reaches its name.
+  --   (local/.gitignore, events/.gitattributes), a snapshot's temp, the pid
+  --   file, or one of adopt's: a copy of a segment in its staging folder (a
+  --   new file there, never at a name a reader looks at before the staging
+  --   rename), the rebase appended to the last one, or the staged marker's
+  --   temp. So the torn bytes a reader can meet are a segment's tail and a
+  --   pid file; a torn temp, or a torn staged file, never reaches its name.
   -- - Rule 2, the clocks the stores read. Every timestamp the lock's
   --   staleness and the reader's stat identity read is on the wall clock
   --   the stores read (S.wall), and every lock wait's deadline on the
