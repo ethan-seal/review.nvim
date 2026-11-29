@@ -1,13 +1,13 @@
 ---
 # quickfix-review-nvim-koc9
 title: Run qfr.lua adopt through the store's fs
-status: todo
+status: completed
 type: task
 priority: normal
 tags:
     - refactor
 created_at: 2026-11-23T23:10:27Z
-updated_at: 2026-11-28T03:50:29Z
+updated_at: 2026-11-29T03:56:07Z
 parent: quickfix-review-nvim-r0oe
 blocked_by:
     - quickfix-review-nvim-rl68
