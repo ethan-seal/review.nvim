@@ -26,11 +26,11 @@ updated_at: 2026-11-29T20:46:58Z
 
 | Bean | What | Blast radius | Workable now |
 |---|---|---|---|
-| quickfix-review-nvim-b9m6 (refactor) | The killed-store checks shared; one lock-attempt observer keyed by process | tests | yes |
-| quickfix-review-nvim-91zq | Seed range from the environment, 500 default seeds, `scripts/soak.sh` | tests | yes |
-| quickfix-review-nvim-sssq | Two to four Neovims, crashed at any file operation and restarted later; a write in flight lands none, part or all | tests | after b9m6 |
-| quickfix-review-nvim-5imt | The fault table; every kind alone, every pair, all together; crash, clock and power kinds | tests | after b9m6, sssq, 91zq |
-| quickfix-review-nvim-mjua | Freeze, descriptor-limit and lock-file kinds | tests | after b9m6, 5imt |
+| quickfix-review-nvim-b9m6 (refactor) | The checks run after a Neovim is killed, shared by every simulated test; one record of each Neovim's tries for the lock | tests | yes |
+| quickfix-review-nvim-91zq | Choose which seeds run with an environment variable, 500 default seeds, `scripts/soak.sh` | tests | yes |
+| quickfix-review-nvim-sssq | Two to four Neovims, crashed at any file operation and restarted later; a save cut off by the crash leaves none, part or all of it on disk | tests | after b9m6 |
+| quickfix-review-nvim-5imt | One test that runs every fault alone, in every pair and all together; crashes, clock jumps and power cuts | tests | after b9m6, sssq, 91zq |
+| quickfix-review-nvim-mjua | Faults where a Neovim freezes, runs out of open files, or finds a file in place of its lock | tests | after b9m6, 5imt |
 | quickfix-review-nvim-3lbc | `scripts/soak-report.sh` files each failure as a `soak-failure` issue | issues | after 91zq |
 | quickfix-review-nvim-1iip | Nightly GitHub Actions soak | CI | after 91zq, 3lbc |
 | quickfix-review-nvim-l702 (human-only) | Server token that can file issues; `gh` signed in again locally | credentials | yes (you) |
