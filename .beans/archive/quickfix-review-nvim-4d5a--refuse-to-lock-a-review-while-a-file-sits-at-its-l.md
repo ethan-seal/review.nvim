@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-4d5a
 title: Refuse to lock a review while a file sits at its lock path
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-11-29T15:56:45Z
-updated_at: 2026-11-29T16:58:26Z
+updated_at: 2026-11-29T18:26:31Z
 parent: quickfix-review-nvim-dl1m
 blocked_by:
     - quickfix-review-nvim-w7n0
