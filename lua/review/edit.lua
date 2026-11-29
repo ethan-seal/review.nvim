@@ -549,6 +549,39 @@ function M.edit_by_id(id)
   open_editor(id, c)
 end
 
+-- The compose target for a user reply to the comment with this id
+local REPLY_PREFIX = 'review://reply/'
+
+local function reply_target(id)
+  return {
+    name = REPLY_PREFIX .. id,
+    title = ' Reply ',
+    subject = 'the reply',
+    verb = 'saved',
+    write = function(text)
+      local result, err = store.reply(id, 'user', 'reply', text)
+      if result == 'replied' then return 'saved', 'replied' end
+      if result == 'missing' then return 'gone' end
+      return nil, err
+    end,
+  }
+end
+
+-- Reply to the comment covering the cursor line (a choice is offered when
+-- several do), as the user: a user reply turn, never an agent one. A
+-- non-blank `text` is saved at once; otherwise the compose float opens. Only
+-- the id is kept from the pick: the cursor may move before the float saves.
+function M.reply(text)
+  pick_at_cursor({ prompt = 'Reply to which comment?' }, function(comment)
+    local target = reply_target(comment.id)
+    if text and vim.trim(text) ~= '' then
+      compose.submit(target, vim.trim(text))
+    else
+      compose.open(target)
+    end
+  end)
+end
+
 -- A comment's approval state, as the approve picker shows it
 local function approval_state(c)
   if store.is_approved(c) then return 'approved' end

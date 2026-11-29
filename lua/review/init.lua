@@ -30,6 +30,7 @@ M.edit_comment = edit.edit_comment
 M.edit_by_id = edit.edit_by_id
 M.delete_one = edit.delete_one
 M.approve = edit.approve
+M.reply = edit.reply
 M.fix = edit.fix
 M.history_rows = history_view.history_rows
 M.history = history_view.history
@@ -433,6 +434,10 @@ local function setup_keymaps()
 
   if keymaps.approve then
     map('n', keymaps.approve, M.approve, 'Approve or unapprove the comment on current line')
+  end
+
+  if keymaps.reply then
+    map('n', keymaps.reply, function() M.reply() end, 'Reply to the comment on current line')
   end
 
   if keymaps.reanchor then

@@ -75,6 +75,10 @@ vim.api.nvim_create_user_command('ReviewApprove', function()
   require('review').approve()
 end, { desc = 'Approve or unapprove the comment on current line' })
 
+vim.api.nvim_create_user_command('ReviewReply', function(o)
+  require('review').reply(o.args)
+end, { nargs = '?', desc = 'Reply to the comment on current line' })
+
 vim.api.nvim_create_user_command('ReviewDelete', function(o)
   require('review').delete_comment(require('review.commands').range_of(o))
 end, { range = true, desc = 'Delete comment(s) at current line or range' })

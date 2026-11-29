@@ -1975,6 +1975,257 @@ assert.run_test(':ReviewApprove warns when the store refuses the change', functi
   qf.clear_review()
 end)
 
+-- The reply float (compose.lua's, opened by edit.reply), when it is the
+-- current window: its window and buffer
+local function reply_float()
+  local buf = vim.api.nvim_get_current_buf()
+  if vim.api.nvim_buf_get_name(buf):match('^review://reply/') then
+    return vim.api.nvim_get_current_win(), buf
+  end
+end
+
+-- Every open float window
+local function reply_floats()
+  return vim.tbl_filter(function(w) return vim.api.nvim_win_get_config(w).relative ~= '' end,
+    vim.api.nvim_list_wins())
+end
+
+-- Run fn; close every float it left open, whether or not it failed
+local function with_reply_floats(fn)
+  local ok, err = pcall(fn)
+  for _, w in ipairs(reply_floats()) do pcall(vim.api.nvim_win_close, w, true) end
+  vim.fn.setreg('"', '')
+  if not ok then error(err, 0) end
+end
+
+local function set_reply_lines(lines)
+  local _, buf = reply_float()
+  assert.truthy(buf, 'reply float is current')
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+end
+
+-- A comment on line 5 with an agent reply, approved
+local function approved_on_line_5()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local id = qf.comments()[1].id
+  assert.equals(store.respond(id, 'Will fix'), 'responded', 'respond')
+  assert.equals(store.set_approve(id, true), 'replied', 'approve')
+  vim.fn.cursor(5, 1)
+  return id
+end
+
+local REPLY_NOT_SAVED = 'review: the reply was not saved ('
+
+assert.run_test(':ReviewReply types a reply in a float; it ends the approval', function()
+  local id = approved_on_line_5()
+  assert.equals(store.is_approved(store.get(id)), true, 'approved first')
+  with_reply_floats(function()
+    vim.cmd('ReviewReply')
+    local win, buf = reply_float()
+    assert.truthy(win, 'float is current')
+    assert.equals(vim.api.nvim_buf_get_name(buf), 'review://reply/' .. id, 'named for the comment')
+    assert.equals(vim.api.nvim_win_get_config(win).title[1][1], ' Reply ', 'titled')
+
+    local printed = capture_print(function() keys('<CR>') end)
+    assert.equals(printed[1], 'Comment text is empty (q to cancel)', 'empty text is refused')
+    assert.truthy(reply_float(), 'the float stays open')
+    assert.equals(#store.turns(store.get(id)), 2, 'nothing written')
+
+    set_reply_lines({ 'looks good' })
+    printed = capture_print(function() keys('<CR>') end)
+    assert.equals(printed[1], 'replied', 'says replied')
+    assert.falsy(reply_float(), 'the float closed')
+  end)
+  local c = store.get(id)
+  assert.equals(turn_list(c),
+    'agent:reply:Will fix user:approve:nil user:reply:looks good', 'the turns')
+  local lines = edit_mod.thread_lines(c, 80)
+  assert.equals(lines[#lines], 'You: looks good', 'the turn line')
+  assert.equals(store.is_approved(c), false, 'no longer approved')
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewReply saved with :w keeps both lines in one turn', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local id = qf.comments()[1].id
+  local n = #replies()
+  with_reply_floats(function()
+    vim.cmd('ReviewReply')
+    local win = reply_float()
+    assert.truthy(win, 'float is current')
+    set_reply_lines({ 'first line', 'second line' })
+    local printed = capture_print(function() vim.cmd('write') end)
+    assert.equals(printed[1], 'replied', 'says replied')
+    vim.wait(100, function() return not vim.api.nvim_win_is_valid(win) end)
+    assert.falsy(vim.api.nvim_win_is_valid(win), 'float closed')
+
+    assert.equals(#replies(), n + 1, 'one reply event')
+    assert.equals(turn_list(store.get(id)), 'user:reply:first line\nsecond line', 'one turn')
+    vim.fn.cursor(5, 1)
+    qf.view_comment()
+    local shown = {}
+    for _, w in ipairs(reply_floats()) do
+      vim.list_extend(shown, vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(w), 0, -1, false))
+    end
+    assert.truthy(vim.tbl_contains(shown, 'You: first line'), 'the view shows the first line')
+    assert.truthy(vim.tbl_contains(shown, 'second line'), 'and the second')
+  end)
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewReply with text writes it and opens no float', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local id = qf.comments()[1].id
+  with_reply_floats(function()
+    local printed = capture_print(function() vim.cmd('ReviewReply looks good') end)
+    assert.equals(printed[1], 'replied', 'says replied')
+    assert.length(reply_floats(), 0, 'no float')
+    assert.equals(vim.api.nvim_get_current_buf(), file_buf, 'still in the file')
+  end)
+  assert.equals(turn_list(store.get(id)), 'user:reply:looks good', 'the turn')
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewReply with two comments asks which, and replies only to the chosen one', function()
+  local ids = two_on_line_5()
+  local pickers = {}
+  local original = vim.ui.select
+  with_reply_floats(function()
+    -- Answers after the command returned, from another line
+    local answer
+    vim.ui.select = function(items, opts, on_choice)
+      table.insert(pickers, { prompt = opts.prompt, rows = vim.tbl_map(opts.format_item, items) })
+      answer = function() on_choice(items[2]) end
+    end
+    local ok, err = pcall(function()
+      vim.cmd('ReviewReply')
+      assert.length(pickers, 1, 'one picker')
+      assert.equals(pickers[1].prompt, 'Reply to which comment?', 'the title')
+      assert.length(reply_floats(), 0, 'no float yet')
+      vim.fn.cursor(1, 1)
+      answer()
+    end)
+    vim.ui.select = original
+    if not ok then error(err, 0) end
+
+    local win, buf = reply_float()
+    assert.truthy(win, 'the float opened after the late answer')
+    assert.equals(vim.api.nvim_buf_get_name(buf), 'review://reply/' .. ids[2], 'for the chosen comment')
+    set_reply_lines({ 'about the note' })
+    keys('<CR>')
+  end)
+  assert.equals(turn_list(store.get(ids[2])), 'user:reply:about the note', 'the chosen comment has the turn')
+  assert.equals(turn_list(store.get(ids[1])), '', 'the other has none')
+
+  -- A cancelled picker opens nothing and says nothing
+  vim.fn.cursor(5, 1)
+  local n = #replies()
+  local calls
+  local printed = capture_print(function()
+    local original_select = vim.ui.select
+    vim.ui.select = function(_, _, on_choice) on_choice(nil) end
+    local ok, err = pcall(function()
+      calls = capture_notify(function() vim.cmd('ReviewReply') end)
+    end)
+    vim.ui.select = original_select
+    if not ok then error(err, 0) end
+  end)
+  assert.length(printed, 0, 'nothing printed')
+  assert.length(calls, 0, 'nothing notified')
+  assert.length(reply_floats(), 0, 'no float')
+  assert.equals(#replies(), n, 'nothing written')
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewReply: q keeps typed text and warns; q on an empty float is silent', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local id = qf.comments()[1].id
+  local n = #replies()
+  with_reply_floats(function()
+    vim.fn.setreg('"', '')
+    vim.cmd('ReviewReply')
+    set_reply_lines({ 'hi' })
+    local calls = capture_notify(function() keys('q') end)
+    assert.falsy(reply_float(), 'the float closed')
+    assert.length(calls, 1, 'one message')
+    assert.equals(calls[1].msg, REPLY_NOT_SAVED .. 'cancelled); the text is in register "', 'the warning')
+    assert.equals(calls[1].level, vim.log.levels.WARN, 'at WARN')
+    assert.equals(vim.fn.getreg('"'), 'hi', 'the text is in the register')
+    assert.equals(#replies(), n, 'nothing written')
+
+    vim.fn.cursor(5, 1)
+    vim.cmd('ReviewReply')
+    assert.truthy(reply_float(), 'float opened again')
+    calls = capture_notify(function() keys('q') end)
+    assert.length(calls, 0, 'an empty float closes silently')
+  end)
+  assert.equals(turn_list(store.get(id)), '', 'no turn')
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewReply on a comment deleted meanwhile closes and keeps the text', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local id = qf.comments()[1].id
+  with_reply_floats(function()
+    vim.cmd('ReviewReply')
+    set_reply_lines({ 'too late' })
+    assert.equals(store.remove(id), 1, 'the comment is deleted')
+    local n = #replies()
+    local calls = capture_notify(function() keys('<CR>') end)
+    assert.falsy(reply_float(), 'the float closed')
+    assert.length(calls, 1, 'one message')
+    assert.equals(calls[1].msg, REPLY_NOT_SAVED .. 'the comment no longer exists); the text is in register "',
+      'the warning')
+    assert.equals(calls[1].level, vim.log.levels.WARN, 'at WARN')
+    assert.equals(#replies(), n, 'no reply event')
+    assert.equals(vim.fn.getreg('"'), 'too late', 'the text is in the register')
+  end)
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewReply warns when the store refuses the reply', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local id = qf.comments()[1].id
+  local original = store.reply
+  store.reply = function() return nil, 'boom' end
+  local ok, err = pcall(function()
+    with_reply_floats(function()
+      vim.cmd('ReviewReply')
+      set_reply_lines({ 'try' })
+      local calls = capture_notify(function() keys('<CR>') end)
+      assert.truthy(reply_float(), 'the float stays open')
+      assert.length(calls, 1, 'one message')
+      assert.equals(calls[1].msg, REPLY_NOT_SAVED .. 'boom); the text is in register "', 'the warning')
+      assert.equals(calls[1].level, vim.log.levels.WARN, 'at WARN')
+      assert.equals(vim.fn.getreg('"'), 'try', 'the text is in the register')
+    end)
+    vim.fn.cursor(5, 1)
+    with_reply_floats(function()
+      local calls = capture_notify(function() vim.cmd('ReviewReply x') end)
+      assert.length(reply_floats(), 0, 'no float')
+      assert.length(calls, 1, 'one message')
+      assert.equals(calls[1].msg, REPLY_NOT_SAVED .. 'boom); the text is in register "', 'the same warning')
+      assert.equals(calls[1].level, vim.log.levels.WARN, 'at WARN')
+    end)
+  end)
+  store.reply = original
+  if not ok then error(err, 0) end
+  assert.equals(turn_list(store.get(id)), '', 'no turn')
+  qf.clear_review()
+end)
+
 -- Run fn with the real input() prompt, which reads `keys` (fed beforehand)
 local function with_real_prompt(keys, fn)
   local mock = vim.fn.input

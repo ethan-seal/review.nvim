@@ -143,6 +143,7 @@ require('review').setup({
     view = '<leader>cv',
     edit = '<leader>cm',  -- Edit the text and type of the comment at cursor in a float
     approve = '<leader>cA',  -- Approve or unapprove the comment at cursor (:ReviewApprove)
+    reply = false,  -- Reply to the comment at cursor (:ReviewReply)
     export = '<leader>ce',
     clear = '<leader>cc',
     summary = '<leader>cS',
@@ -271,6 +272,8 @@ The last two end `: <text>` when the turn has text. The picker row shows only th
 - the `ReviewApproved` sign highlight (linked to `DiagnosticOk` unless you define it) on lines where every comment is approved; `ReviewOutdated` takes precedence
 - `[approved] ` in front of its picker row (after `[outdated] `, if it is outdated too)
 - ` (approved)` after its location in the export (after ` (outdated)`)
+
+`:ReviewReply [text]` (no default key; set `keymaps.reply`) adds a reply of yours to the comment at the cursor, typed in the same float as `:ReviewEdit` (`<CR>` or `:w` saves, `q` or `<Esc>` cancels, and a reply can have several lines); with `text` it is saved at once and no float opens. When several comments cover the line you pick one. The reply is shown as `You: <text>`, and a reply to an approved comment ends the approval.
 
 `:ReviewHistory` shows each turn as a `reply` row ending `<author> <kind>` (such as `agent reply` or `user approve`), plus `: <text>` (cut short) when it has text.
 

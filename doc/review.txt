@@ -113,6 +113,7 @@ options are optional; defaults are shown below.
         view = '<leader>cv',
         edit = '<leader>cm',
         approve = '<leader>cA',  -- |:ReviewApprove|
+        reply = false,  -- |:ReviewReply|
         export = '<leader>ce',
         clear = '<leader>cc',
         summary = '<leader>cS',
@@ -508,6 +509,11 @@ approved comment is shown with:
   is outdated too)
 - ` (approved)` after its location in the export (after ` (outdated)`)
 
+|:ReviewReply| (`keymaps.reply`, off by default) adds a reply of yours to
+the comment at the cursor, typed in the same float as |:ReviewEdit|; a
+reply may have several lines. It is shown as `You: <text>`, and a reply to
+an approved comment ends the approval.
+
 Deleting comments:~
 
 Use `<leader>cd` to delete the comment at the current line; when several
@@ -610,6 +616,17 @@ overlapping the selected range are deleted. In the review picker
                         answered, or once the comment is approved. Each
                         change is one `reply` event (a user `approve` or
                         `unapprove` turn), shown by |:ReviewHistory|. See
+                        |review-replies|.
+
+                                                             *:ReviewReply*
+:ReviewReply [text]     Add your reply to the comment at the current line.
+                        If several comments cover the line, you pick one
+                        first. The reply is typed in a float (<CR> or :w
+                        saves, q or <Esc> cancels; the text of a reply
+                        that was not saved is put in register `"`). With
+                        [text], the reply is saved at once and no float
+                        opens. Each reply is one `reply` event (a user
+                        `reply` turn), shown by |:ReviewHistory|. See
                         |review-replies|.
 
                                                            *:ReviewExport*
