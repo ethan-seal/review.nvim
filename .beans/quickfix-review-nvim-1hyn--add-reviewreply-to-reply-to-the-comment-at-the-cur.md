@@ -5,7 +5,7 @@ status: draft
 type: feature
 priority: normal
 created_at: 2026-11-23T00:16:50Z
-updated_at: 2026-11-28T21:10:59Z
+updated_at: 2026-11-29T16:58:26Z
 parent: quickfix-review-nvim-2upo
 blocked_by:
     - quickfix-review-nvim-9cgd
@@ -36,10 +36,10 @@ blocked_by:
 
 ### Commit 1: Add :ReviewReply to reply to the comment at the cursor
 
-`edit.reply(text)` is the cursor command for a user reply, written through the composer of quickfix-review-nvim-9cgd: exported as `require('review').reply`, registered as `ReviewReply` (`nargs = '?'`), mapped from `keymaps.reply` [E5].
+`edit.reply(text)` is the cursor command for a user reply, written through the composer of quickfix-review-nvim-hfo3: exported as `require('review').reply`, registered as `ReviewReply` (`nargs = '?'`), mapped from `keymaps.reply` [E5].
 
 - It chooses with `pick_at_cursor({ prompt = 'Reply to which comment?' }, …)` and keeps only `comment.id` [E4].
-- The reply target, in the target contract of quickfix-review-nvim-9cgd: buffer name `review://reply/<id>`, empty start, title ` Reply `, no kind, subject `the reply`, verb `saved`. Its write calls `store.reply(id, 'user', 'reply', text)` [E1]: `'replied'` is saved with the message `replied`, `'missing'` is gone, `nil, err` is refused. `<CR>` on an empty float says `Comment text is empty (q to cancel)`, as the composer does for every target.
+- The reply target, in the target contract of quickfix-review-nvim-hfo3: buffer name `review://reply/<id>`, empty start, title ` Reply `, no kind, subject `the reply`, verb `saved`. Its write calls `store.reply(id, 'user', 'reply', text)` [E1]: `'replied'` is saved with the message `replied`, `'missing'` is gone, `nil, err` is refused. `<CR>` on an empty float says `Comment text is empty (q to cancel)`, as the composer does for every target.
 - A non-blank `text` argument goes to `compose.submit` with that target and opens nothing; otherwise `compose.open` opens the float.
 
 ## Verify

@@ -5,7 +5,7 @@ status: draft
 type: task
 priority: normal
 created_at: 2026-11-28T15:01:16Z
-updated_at: 2026-11-28T21:10:59Z
+updated_at: 2026-11-29T16:58:27Z
 parent: quickfix-review-nvim-2upo
 blocked_by:
     - quickfix-review-nvim-9cgd
@@ -46,7 +46,7 @@ blocked_by:
 
 ### Commit 3: Write a new comment in the composer float
 
-The new-comment target is a comment to add on lines you chose, in the composer of quickfix-review-nvim-9cgd.
+The new-comment target is a comment to add on lines you chose, in the composer of quickfix-review-nvim-hfo3.
 
 - Its buffer name is commit 2's, kind the type, subject `<TYPE> comment`, verb `added`. Its write stores the selection taken before the float opened (quickfix-review-nvim-f0lq), never the buffer.
 - It opts into drafts: a close with text keeps the draft, the next float with that name starts with it, a write clears it. A refused write leaves the text in the open float.
