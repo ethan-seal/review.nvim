@@ -7,6 +7,7 @@ local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
 local gen = dofile(test_helper.root .. '/test/gen_journal.lua')
 local sim_fs = dofile(test_helper.root .. '/test/sim_fs.lua')
+local sim_check = dofile(test_helper.root .. '/test/sim_check.lua')
 
 print('\nRunning simulated two-writer tests...')
 
@@ -124,11 +125,7 @@ local function check(res)
   end
 end
 
-local function listing(trace)
-  local lines = {}
-  for i, t in ipairs(trace) do lines[i] = string.format('  %d. %s', i, t) end
-  return table.concat(lines, '\n')
-end
+local listing = sim_check.listing
 
 assert.run_test('property: two stores adding across seals list every successful add once', function()
   local traces = {}

@@ -226,14 +226,7 @@ local TARGETS = { 'locked', 'locked', 'in_lock', 'pid_open', 'pid_open', 'pid_op
 local COVERAGE = { 'locked', 'in_lock', 'pid_open', 'append', 'linked', 'seal', 'sync_read', 'suspend',
   'suspend_while_frozen', 'peer_timed_out' }
 
-local function seg_tmp(pid) return LOC.tmp .. '/events.tmp.' .. pid end
-
--- The path a pending fs call is about: its own, or its fd's
-local function path_of(S, call)
-  if call.path then return call.path end
-  local h = call.fd and S.handles[call.fd]
-  return h and h.path
-end
+local seg_tmp, path_of = check.seg_tmp, check.path_of
 
 -- The kinds of the pending fs call `call` of the actor `name`, whose pid is
 -- `pid`: pid_open (opening the pid file of the private folder the lock is
@@ -323,31 +316,12 @@ local function run(seed)
   end
 
   -- Instruments: the lock attempts and locked functions, the segments created
-  local orig = { with_lock = lock.with_lock, create = segment.create }
-  lock.with_lock = function(loc, fn, st, fs)
-    local me = S.actor
-    if not me or ctx.inside[me] then return orig.with_lock(loc, fn, st, fs) end
-    ctx.inside[me] = true
-    local r = vim.F.pack_len(pcall(orig.with_lock, loc, function()
-      for other in pairs(ctx.in_fn) do
-        if other ~= me and not ctx.violation then
-          ctx.violation = string.format('%s and %s are both in the locked function', other, me)
-          table.insert(S.trace, 'VIOLATION: ' .. ctx.violation)
-        end
-      end
-      ctx.in_fn[me] = true
-      local fr = vim.F.pack_len(pcall(fn))
-      ctx.in_fn[me] = nil
-      if not fr[1] then error(fr[2], 0) end
-      return unpack(fr, 2, fr.n)
-    end, st, fs))
-    ctx.inside[me] = nil
+  local orig = { create = segment.create }
+  local untrack = check.track_locked(S, ctx, function(me, r)
     if r[1] and r[2] == false and me ~= victim and victim_frozen() and tostring(r[3]):find('Timed out', 1, true) then
       res.covered.peer_timed_out = true
     end
-    if not r[1] then error(r[2], 0) end
-    return unpack(r, 2, r.n)
-  end
+  end)
   segment.create = function(dir, n, ...)
     local me = S.actor
     if me then ctx.creating[me] = n end
@@ -413,7 +387,8 @@ local function run(seed)
     if S.dirs[LOC.lock] then error('the lock directory is left', 0) end
     if S.locks[S.paths[LOC.flock]] ~= nil then error('the flock is left held', 0) end
   end)
-  lock.with_lock, segment.create = orig.with_lock, orig.create
+  untrack()
+  segment.create = orig.create
   config.options.segment_max_bytes = saved_max
   vim.notify = notify
   S.on_step, S.only = nil, nil
@@ -421,11 +396,7 @@ local function run(seed)
   return res
 end
 
-local function listing(trace)
-  local lines = {}
-  for i, t in ipairs(trace) do lines[i] = string.format('  %d. %s', i, t) end
-  return table.concat(lines, '\n')
-end
+local listing = check.listing
 
 -- Property. While a Neovim is frozen at any fs call of a seeded run, for up
 -- to 3 s, or the machine suspends for up to 60 s, two Neovims are never in

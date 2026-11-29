@@ -249,12 +249,7 @@ local function race(seed)
     saw_new = S.saw_new, compared = compared }
 end
 
--- The steps of a trace, one per line, numbered
-local function listing(trace)
-  local lines = {}
-  for i, t in ipairs(trace) do lines[i] = string.format('  %d. %s', i, t) end
-  return table.concat(lines, '\n')
-end
+local listing = dofile(test_helper.root .. '/test/sim_check.lua').listing
 
 -- gen.check over race, the failure listing the trace that ran
 local function check_race(name, fn)

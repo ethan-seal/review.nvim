@@ -12,6 +12,7 @@ local segment = require('review.store.segment')
 local snapshots = require('review.snapshots')
 local context = require('review.context')
 local storage = require('review.storage')
+local lock = require('review.store.lock')
 
 local LOC = sim_fs.LOC
 
@@ -26,6 +27,57 @@ M.TIMED_OUT = M.timed_out(LOC)
 function M.data_of(S, path)
   local ino = S.paths[path]
   return ino and S.files[ino].data
+end
+
+-- The steps of a seeded run's trace, one per line, numbered
+function M.listing(trace)
+  local lines = {}
+  for i, t in ipairs(trace) do lines[i] = string.format('  %d. %s', i, t) end
+  return table.concat(lines, '\n')
+end
+
+-- The path a pending fs call is about: its own, or its fd's
+function M.path_of(S, call)
+  if call.path then return call.path end
+  local h = call.fd and S.handles[call.fd]
+  return h and h.path
+end
+
+-- The temp of the segment a store of pid `pid` creates: in the review's
+-- local/tmp, never beside the events dir
+function M.seg_tmp(pid) return LOC.tmp .. '/events.tmp.' .. pid end
+
+-- Wrap lock.with_lock to set, in ctx, `inside` (actor name -> true) for the
+-- actors in an outermost call and `in_fn` for those in its locked function,
+-- and to flag two actors in the locked function at once: ctx.violation is
+-- the first time, also traced. after(me, r) (optional) is called after each
+-- outermost call of the actor `me`, with the packed results of the call
+-- (pcall's first). Returns: the function that undoes the wrap
+function M.track_locked(S, ctx, after)
+  local orig = lock.with_lock
+  lock.with_lock = function(loc, fn, st, fs)
+    local me = S.actor
+    if not me or ctx.inside[me] then return orig(loc, fn, st, fs) end
+    ctx.inside[me] = true
+    local r = vim.F.pack_len(pcall(orig, loc, function()
+      for other in pairs(ctx.in_fn) do
+        if other ~= me and not ctx.violation then
+          ctx.violation = string.format('%s and %s are both in the locked function', other, me)
+          table.insert(S.trace, 'VIOLATION: ' .. ctx.violation)
+        end
+      end
+      ctx.in_fn[me] = true
+      local fr = vim.F.pack_len(pcall(fn))
+      ctx.in_fn[me] = nil
+      if not fr[1] then error(fr[2], 0) end
+      return unpack(fr, 2, fr.n)
+    end, st, fs))
+    ctx.inside[me] = nil
+    if after then after(me, r) end
+    if not r[1] then error(r[2], 0) end
+    return unpack(r, 2, r.n)
+  end
+  return function() lock.with_lock = orig end
 end
 
 -- The comments gen.oracle folds from the segments of the simulated review

@@ -8,6 +8,7 @@ local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
 local gen = dofile(test_helper.root .. '/test/gen_journal.lua')
 local sim_fs = dofile(test_helper.root .. '/test/sim_fs.lua')
+local sim_check = dofile(test_helper.root .. '/test/sim_check.lua')
 
 print('\nRunning simulated journal property tests...')
 
@@ -553,11 +554,7 @@ local function run(seed, opts)
     appends = ctx.appends, behind = ctx.behind, stepped = S.stepped }
 end
 
-local function listing(trace)
-  local lines = {}
-  for i, t in ipairs(trace) do lines[i] = string.format('  %d. %s', i, t) end
-  return table.concat(lines, '\n')
-end
+local listing = sim_check.listing
 
 -- gen.check over run(seed, opts), then check(res); a failure lists the
 -- trace that ran

@@ -196,11 +196,7 @@ local function run(seed)
   return res
 end
 
-local function listing(trace)
-  local lines = {}
-  for i, t in ipairs(trace) do lines[i] = string.format('  %d. %s', i, t) end
-  return table.concat(lines, '\n')
-end
+local listing = check.listing
 
 -- Property. With a plain file at the review's lock path, every lock attempt
 -- overlapping it returns ok or the refusal within a tenth of the lock's

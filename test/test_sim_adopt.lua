@@ -176,12 +176,7 @@ local REPEATED = { seg_write = 40, snap_copy = 40, any = 200 }
 local COVERAGE = { 'seg_write', 'staging_rename', 'aside_move', 'renamed', 'aside_rm', 'marker_move', 'snap_copy',
   'done' }
 
--- The path a pending fs call is about: its own, or its fd's
-local function path_of(S, call)
-  if call.path then return call.path end
-  local h = call.fd and S.handles[call.fd]
-  return h and h.path
-end
+local path_of = check.path_of
 
 -- The kinds of the pending fs call `call` of the actor `adopt`, whose pid is
 -- `ADOPT_PID`, adopting into `loc` with `staging` its staging dir: only
@@ -478,11 +473,7 @@ local function run(seed, cut)
   return res
 end
 
-local function listing(trace)
-  local lines = {}
-  for i, t in ipairs(trace) do lines[i] = string.format('  %d. %s', i, t) end
-  return table.concat(lines, '\n')
-end
+local listing = check.listing
 
 -- The properties below hold for any crash of an adopt, and are checked over
 -- seeded runs.

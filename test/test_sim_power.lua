@@ -564,11 +564,7 @@ local function run(seed)
   return res
 end
 
-local function listing(trace)
-  local lines = {}
-  for i, t in ipairs(trace) do lines[i] = string.format('  %d. %s', i, t) end
-  return table.concat(lines, '\n')
-end
+local listing = check.listing
 
 -- Property. After the power is cut at any fs call of a seeded run, and the
 -- machine reboots, the review the plugin opens holds what the surviving

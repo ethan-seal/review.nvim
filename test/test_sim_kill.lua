@@ -41,9 +41,7 @@ local function private_dirs(S)
   return out
 end
 
--- The temp of the segment a store of pid `pid` creates: in the review's
--- local/tmp, never beside the events dir
-local function seg_tmp(pid) return LOC.tmp .. '/events.tmp.' .. pid end
+local seg_tmp = check.seg_tmp
 -- The marker files an in-repo review gets on first use, and what each holds
 local GITIGNORE, GITATTRIBUTES = LOC.dir .. '/local/.gitignore', EVENTS .. '/.gitattributes'
 local MARKERS = { [GITIGNORE] = '*\n', [GITATTRIBUTES] = '*.jsonl merge=union\n' }
@@ -54,12 +52,7 @@ local function marker_of_temp(path, pid)
   end
 end
 
--- The path a pending fs call is about: its own, or its fd's
-local function path_of(S, call)
-  if call.path then return call.path end
-  local h = call.fd and S.handles[call.fd]
-  return h and h.path
-end
+local path_of = check.path_of
 
 local data_of = check.data_of
 
@@ -589,11 +582,7 @@ local function run(seed)
   return res
 end
 
-local function listing(trace)
-  local lines = {}
-  for i, t in ipairs(trace) do lines[i] = string.format('  %d. %s', i, t) end
-  return table.concat(lines, '\n')
-end
+local listing = check.listing
 
 -- Property. After a Neovim is killed at any fs call of a seeded run, with
 -- no cleanup, the review the others open holds what the files hold
