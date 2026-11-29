@@ -1,7 +1,9 @@
 -- The simulated fs's locks (test/sim_fs.lua) against the disk: seeded
 -- sequences of flock calls on up to three open file descriptions of one
--- file, and of the mkdir lock's calls on a lock dir holding a pid file, run
--- through file.disk in this process and on the simulated fs, give the same
+-- file, and of the mkdir lock's calls on a lock dir holding a pid file and on
+-- the private folder it is published from (renamed onto the lock dir, which
+-- may be missing, empty or hold a pid file), run through file.disk in this
+-- process and on the simulated fs, give the same
 -- result and errno at every step
 local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
@@ -25,12 +27,16 @@ local SLOTS, LENGTH = 3, 40
 local function steps(seed, base)
   local rng = gen.rng(seed * 7 + 3)
   local F, L, A = base .. '/journal.lock', base .. '/lock', base .. '/lock.aside'
+  local P = base .. '/lock.0a1b2c3d.tmp.1001'
   local open, out = {}, {}
   local dir_steps = {
     { what = 'mkdir', path = L }, { what = 'rmdir', path = L }, { what = 'rmdir', path = A },
     { what = 'pid', path = L .. '/pid' }, { what = 'unlink', path = L .. '/pid' },
     { what = 'unlink', path = A .. '/pid' }, { what = 'rename', path = L, to = A },
     { what = 'rename', path = A, to = L },
+    { what = 'mkdir', path = P }, { what = 'pid', path = P .. '/pid' }, { what = 'pid', path = P .. '/pid' },
+    { what = 'rename', path = P, to = L }, { what = 'rename', path = P, to = L },
+    { what = 'unlink', path = P .. '/pid' }, { what = 'rmdir', path = P },
   }
   for _ = 1, LENGTH do
     local step
@@ -90,7 +96,13 @@ local function run(fs, list)
     elseif step.what == 'unlink' then
       r = uv_result(fs.unlink(step.path))
     elseif step.what == 'rename' then
-      r = uv_result(fs.rename(step.path, step.to))
+      -- What the folder renamed onto holds, as the fs under test sees it
+      local onto = ''
+      if step.to:match('/lock$') then
+        local names = fs.stat(step.to) and fs.list(step.to)
+        onto = ' onto ' .. (names and (#names == 0 and 'an empty folder' or 'a folder with a file') or 'nothing')
+      end
+      r = uv_result(fs.rename(step.path, step.to)) .. onto
     end
     out[i] = r
   end
@@ -121,8 +133,9 @@ local function listing(seed)
   return table.concat(lines, '\n')
 end
 
-assert.run_test('property: sim lock: flock, mkdir, rmdir and rename give the disk\'s results', function()
+assert.run_test('property: sim lock: flock, mkdir, rmdir and rename (a private folder published onto the lock dir) give the disk\'s results', function()
   local contended, busy = 0, 0
+  local published = {}
   gen.check('sim lock', function(seed)
     local disk, sim, list, base = compare(seed)
     for i, step in ipairs(list) do
@@ -131,10 +144,16 @@ assert.run_test('property: sim lock: flock, mkdir, rmdir and rename give the dis
       end
       if step.what == 'lock' and disk[i] ~= 'true' then contended = contended + 1 end
       if step.what == 'mkdir' and disk[i] == 'EEXIST' then busy = busy + 1 end
+      if step.what == 'rename' and step.to:match('/lock$') and step.path:match('%.tmp%.') then
+        published[disk[i]] = true
+      end
     end
   end, { listing = listing })
   assert.truthy(contended > 0, 'some flock was contended')
   assert.truthy(busy > 0, 'some mkdir found the lock dir')
+  for _, case in ipairs({ 'ok onto nothing', 'ok onto an empty folder', 'ENOTEMPTY onto a folder with a file' }) do
+    assert.truthy(published[case], 'some private folder was renamed: ' .. case .. ' (' .. vim.inspect(published) .. ')')
+  end
 end)
 
 -- The scheduler's clock (test/sim_fs.lua S.run): waits are timers on one

@@ -28,6 +28,18 @@ local LOC = sim_fs.LOC
 local EVENTS = LOC.events
 local PID_FILE = LOC.lock .. '/pid'
 local LOCK_EX_NB = 6
+-- A folder beside the lock, `<lock>.<8 hex>.tmp.<pid>`: the one a taker
+-- publishes its lock from, or a broken lock set aside
+local PRIVATE = '^' .. vim.pesc(LOC.lock) .. '%.%x%x%x%x%x%x%x%x%.tmp%.%d+'
+local function private_path(path) return path ~= nil and path:match(PRIVATE .. '$') ~= nil end
+local function private_pid_path(path) return path ~= nil and path:match(PRIVATE .. '/pid$') ~= nil end
+local function private_dirs(S)
+  local out = {}
+  for path in pairs(S.dirs) do
+    if private_path(path) then table.insert(out, path) end
+  end
+  return out
+end
 
 -- The temp of the segment a store of pid `pid` creates: in the review's
 -- local/tmp, never beside the events dir
@@ -121,22 +133,28 @@ assert.run_test('sim kill: killed holding the flock and the mkdir lock, mid-appe
   assert.truthy(other.services.pid_alive(1001), 'a later store given the pid is alive')
 end)
 
-assert.run_test('sim kill: killed between the lock\'s mkdir and its pid file\'s open: the directory\'s mtime is its mkdir\'s', function()
-  local made = {}
-  local S = kill_one(function(call) return call.op == 'open' and call.path == PID_FILE end, nil, mkdir_stamp(made))
-  assert.truthy(S.dirs[LOC.lock], 'the lock directory stays')
-  assert.falsy(S.paths[PID_FILE], 'the open is not done')
-  assert.equals(ts(S.dirs[LOC.lock].mtime), made.mtime, 'its mtime is its mkdir\'s')
+assert.run_test('sim kill: killed between the private folder\'s mkdir and its pid file\'s open: the lock path is untouched, the folder stays empty', function()
+  local S = kill_one(function(call) return call.op == 'open' and private_pid_path(call.path) end)
+  assert.falsy(S.dirs[LOC.lock], 'no lock directory')
+  local dirs = private_dirs(S)
+  assert.length(dirs, 1, 'the private folder stays')
+  assert.falsy(S.paths[dirs[1] .. '/pid'], 'the open is not done')
 end)
 
-assert.run_test('sim kill: killed after the pid file\'s open, before its write lands: no pid, and the directory\'s mtime is the open\'s', function()
-  local made = {}
-  local S = kill_one(function(call, S) return call.op == 'write' and path_of(S, call) == PID_FILE end, 0,
-    mkdir_stamp(made))
-  assert.equals(data_of(S, PID_FILE), '', 'an empty pid file')
-  local opened = ts(S.files[S.paths[PID_FILE]].mtime)
-  assert.equals(ts(S.dirs[LOC.lock].mtime), opened, 'the directory\'s mtime is the open\'s')
-  assert.not_equals(opened, made.mtime, 'a later stamp than its mkdir\'s')
+assert.run_test('sim kill: killed after the pid file\'s open, before its write lands: the lock path is untouched, the folder holds an empty pid file', function()
+  local S = kill_one(function(call, S) return call.op == 'write' and private_pid_path(path_of(S, call)) end, 0)
+  assert.falsy(S.dirs[LOC.lock], 'no lock directory')
+  local dirs = private_dirs(S)
+  assert.length(dirs, 1, 'the private folder stays')
+  assert.equals(data_of(S, dirs[1] .. '/pid'), '', 'an empty pid file')
+end)
+
+assert.run_test('sim kill: killed before the rename that publishes the lock: it is not published, the private folder holds its whole pid', function()
+  local S = kill_one(function(call) return call.op == 'rename' and private_path(call.from) and call.to == LOC.lock end)
+  assert.falsy(S.dirs[LOC.lock], 'no lock directory')
+  local dirs = private_dirs(S)
+  assert.length(dirs, 1, 'the private folder stays')
+  assert.equals(data_of(S, dirs[1] .. '/pid'), '1001\n', 'holding its whole pid')
 end)
 
 assert.run_test('sim kill: killed between a segment\'s link and its temp\'s removal: a later removal of the temp changes the segment\'s ctime', function()
@@ -165,7 +183,7 @@ assert.run_test('sim kill: killed at a link or a rename: it is not done', functi
     S.bind(PID_FILE, '999\n')
   end)
   assert.equals(data_of(S, PID_FILE), '999\n', 'the lock directory is not moved')
-  for path in pairs(S.dirs) do assert.falsy(path:find('.stale-', 1, true), 'nothing moved aside: ' .. path) end
+  assert.length(private_dirs(S), 0, 'nothing moved aside')
 end)
 
 ---------------------------------------------------------------------------
@@ -182,36 +200,40 @@ local C_PID = 1003
 local EARLIER_PID = 999
 -- Where a kill is aimed: the first fs call of that kind (see kinds_of) the
 -- victim parks at once it has parked at `after` calls; 'any': that call
-local TARGETS = { 'pid_open', 'pid_write', 'pid_write', 'locked', 'append', 'temp_write', 'marker_write', 'snap_write',
+local TARGETS = { 'pid_open', 'pid_write', 'pid_write', 'locked', 'unlocked', 'append', 'temp_write', 'marker_write', 'snap_write',
   'snap_renamed', 'linked', 'seal', 'break', 'any', 'any' }
 -- What the default seeds must cover: kills landing in each kind (locked:
--- leaving a lock directory the next lock attempt alone finds; pid_write_live:
+-- leaving a lock directory the next lock attempt alone finds; unlocked:
+-- a release cut between its pid's removal and its directory's, leaving an
+-- empty lock directory; pid_write_live:
 -- a pid file torn to a prefix naming a live store; marker_missing: a marker
 -- temp torn before any change made the marker), C and a third store on
 -- the dead pid, a store on it writing a torn temp anew (a segment's, a
 -- marker's), a store that timed C out taking the lock, or dying, and a
 -- clock step inside a lock attempt
-local COVERAGE = { 'pid_open', 'pid_write_live', 'locked', 'append', 'temp_write', 'marker_write', 'marker_missing',
+local COVERAGE = { 'pid_open', 'pid_write_live', 'locked', 'unlocked', 'append', 'temp_write', 'marker_write', 'marker_missing',
   'snap_write', 'snap_renamed', 'linked', 'seal', 'break', 'reuse_C', 'reuse_D', 'temp_rewritten', 'marker_rewritten',
   'blocker_takes', 'blocker_dies', 'step_in_attempt' }
 
 -- The kinds of the pending fs call `call` of the actor `name`, whose pid is
--- `pid`: pid_open (opening the lock's pid file: between the lock's mkdir
--- and the pid write), pid_write, append (a write to a segment), temp_write
+-- `pid`: pid_open (opening the pid file of the private folder the lock is
+-- published from: between its mkdir and the pid write), pid_write (a write
+-- to it), append (a write to a segment), temp_write
 -- (to its new segment's temp), marker_write (to the temp of a marker file),
 -- snap_write (to the temp of a snapshot), snap_renamed (a snapshot renamed
 -- to its name, its folder not yet fsync'ed), linked (removing its temp,
 -- already linked to a segment), locked (in the locked function: both locks
--- held), seal (in the creation of segment 2 or later), break (moving a stale
+-- held), unlocked (removing the lock directory, its pid file already
+-- gone), seal (in the creation of segment 2 or later), break (moving a stale
 -- lock aside, or removing it there)
 local function kinds_of(S, ctx, name, pid, call)
   local k = {}
   if not call then return k end
   local path = path_of(S, call)
   local tmp = seg_tmp(pid)
-  if call.op == 'open' and path == PID_FILE and call.flags == 'w' then k.pid_open = true end
+  if call.op == 'open' and private_pid_path(path) and call.flags == 'w' then k.pid_open = true end
   if call.op == 'write' then
-    if path == PID_FILE then k.pid_write = true end
+    if private_pid_path(path) then k.pid_write = true end
     if path == tmp then k.temp_write = true end
     if path and marker_of_temp(path, pid) then k.marker_write = true end
     if path and path:match('^' .. vim.pesc(EVENTS) .. '/%d+%.jsonl$') then k.append = true end
@@ -223,9 +245,12 @@ local function kinds_of(S, ctx, name, pid, call)
   end
   check.snapshot_kinds(ctx, name, pid, call, path, k)
   if ctx.in_fn[name] then k.locked = true end
+  if call.op == 'rmdir' and path == LOC.lock then k.unlocked = true end
   if (ctx.creating[name] or 0) >= 2 then k.seal = true end
-  local aside = LOC.lock .. '.stale-'
-  if (call.op == 'rename' and call.from == LOC.lock) or (path and path:sub(1, #aside) == aside) then
+  -- The folders a break moves the lock to, named like the private folders
+  -- of a taker: told apart by the rename that moved the lock there
+  if call.op == 'rename' and call.from == LOC.lock then ctx.asides[call.to] = true end
+  if (call.op == 'rename' and call.from == LOC.lock) or (path and (ctx.asides[path] or ctx.asides[path:match('^(.*)/pid$')])) then
     k['break'] = true
   end
   return k
@@ -306,10 +331,11 @@ local function run(seed)
   stores.two = S.new_store(gen.rng(seed * 19 + 4), PIDS.two, nil, cache_size())
   -- by_pid: the store names by pid; inside: the actors in lock.with_lock;
   -- in_fn: in its locked function; creating: the segment each creates;
-  -- appending: the lines each appends; acked: the bodies of the adds that
+  -- appending: the lines each appends; asides: the folders a lock was
+  -- broken to; acked: the bodies of the adds that
   -- returned success; lock_done: an attempt alone after the kill succeeded
   local ctx = { by_pid = { [PIDS.one] = 'one', [PIDS.two] = 'two' }, inside = {}, in_fn = {}, creating = {},
-    appending = {}, acked = {}, snap_rng = gen.rng(seed * 19 + 13), killed = false, lock_done = false }
+    appending = {}, asides = {}, acked = {}, snap_rng = gen.rng(seed * 19 + 13), killed = false, lock_done = false }
   local untrack = check.track_snapshot_writes(S, ctx)
 
   local function add(name, body) check.add(S, ctx, abs, name, body) end
@@ -435,6 +461,7 @@ local function run(seed)
     if k.temp_write then
       ctx.torn = { tmp = path_of(S, call), ino = S.handles[call.fd].ino, n = ctx.creating[victim] }
     end
+    local path_of_killed = call and path_of(S, call)
     local marker = k.marker_write and marker_of_temp(path_of(S, call), dead)
     local marker_ino = marker and S.paths[marker]
     if marker then
@@ -454,11 +481,11 @@ local function run(seed)
       stores.three, ctx.by_pid[dead] = third.store, 'three'
       res.covered.reuse_D = true
     end
-    for _, kind in ipairs({ 'pid_open', 'append', 'temp_write', 'marker_write', 'snap_write', 'snap_renamed', 'linked',
+    for _, kind in ipairs({ 'pid_open', 'unlocked', 'append', 'temp_write', 'marker_write', 'snap_write', 'snap_renamed', 'linked',
       'seal', 'break' }) do
       if k[kind] then res.covered[kind] = true end
     end
-    local torn_pid = k.pid_write and tonumber((data_of(S, PID_FILE) or ''):match('^%d+'))
+    local torn_pid = k.pid_write and tonumber((data_of(S, path_of_killed) or ''):match('^%d+'))
     if torn_pid and S.alive[torn_pid] then res.covered.pid_write_live = true end
   end
 
@@ -526,10 +553,10 @@ local function run(seed)
     if ctx.torn and S.paths[segment.path(EVENTS, ctx.torn.n)] == ctx.torn.ino then
       error('the torn temp of segment ' .. ctx.torn.n .. ' reached its name', 0)
     end
-    -- Every temp is under local/tmp, and both markers are whole: the next
+    -- Every temp but a lock's private folder is under local/tmp, and both markers are whole: the next
     -- change made them
     for path in pairs(S.paths) do
-      if path:find('.tmp.', 1, true) and path:sub(1, #LOC.tmp + 1) ~= LOC.tmp .. '/' then
+      if path:find('.tmp.', 1, true) and path:sub(1, #LOC.tmp + 1) ~= LOC.tmp .. '/' and not private_pid_path(path) then
         error('a temp outside local/tmp: ' .. path, 0)
       end
     end
@@ -642,7 +669,8 @@ end)
 ---------------------------------------------------------------------------
 -- A step of the wall clock against the lock, by example
 
--- A lock directory with no pid, left by a killed store, `age` s old when
+-- A lock directory holding nothing (a release killed between its pid's
+-- removal and its own), `age` s old when
 -- the wall clock steps by each of `steps` (ms); `holder`, a pid of a live
 -- store, names the lock instead. Then a store takes the lock alone, with
 -- `during` (optional: { picks, ms }) a step that many picks into the
@@ -667,29 +695,12 @@ local function take_after(age, steps, holder, during)
   return S, r[1], r[2], S.now_ns - t0
 end
 
-assert.run_test('sim clock step: a lock with no pid 5 s old and a 10 s step forward: the taker breaks it at once, where it would time out without the step', function()
-  local _, ok, _, took = take_after(5, { 10000 })
-  assert.truthy(ok, 'the taker took the lock')
-  assert.truthy(took < WAIT_NS / 10, 'at once, not after the wait')
-  local _, ok2, err2, took2 = take_after(5, {})
-  assert.falsy(ok2, 'without the step it does not')
-  assert.equals(err2, TIMED_OUT, 'it times out')
-  assert.truthy(took2 > WAIT_NS, 'after its deadline')
-end)
-
-assert.run_test('sim clock step: a lock with no pid 12 s old and a 5 s step back: the taker times out, where it would break it without the step', function()
-  local _, ok, err = take_after(12, { -5000 })
-  assert.falsy(ok, 'the taker did not take the lock')
-  assert.equals(err, TIMED_OUT, 'it times out')
-  local _, ok2, _, took2 = take_after(12, {})
-  assert.truthy(ok2, 'without the step it breaks it')
-  assert.truthy(took2 < WAIT_NS / 10, 'at once')
-end)
-
-assert.run_test('sim clock step: a lock with no pid 5 s old and an hour\'s step back: the taker breaks it at once', function()
-  local _, ok, _, took = take_after(5, { -3600000 })
-  assert.truthy(ok, 'the taker took the lock')
-  assert.truthy(took < WAIT_NS / 10, 'at once, not after the wait')
+assert.run_test('sim clock step: a lock with no pid is broken at once, with or without a clock step', function()
+  for _, case in ipairs({ { 5, {} }, { 5, { 10000 } }, { 12, {} }, { 12, { -5000 } }, { 5, { -3600000 } } }) do
+    local _, ok, _, took = take_after(case[1], case[2])
+    assert.truthy(ok, string.format('the taker took the lock, %d s old, steps %s', case[1], vim.inspect(case[2])))
+    assert.truthy(took < WAIT_NS / 10, 'at once, not after the wait')
+  end
 end)
 
 assert.run_test('sim clock step: a step back of an hour inside a lock wait: the deadline is the monotonic clock\'s, one second', function()

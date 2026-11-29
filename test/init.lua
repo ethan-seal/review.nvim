@@ -75,8 +75,8 @@ function M.flock_path(file) return (file or M.storage_file) .. '.journal.lock' e
 function M.remove_storage(file)
   file = file or M.storage_file
   os.remove(file)
-  -- Stale locks broken by renaming them aside
-  for _, p in ipairs(vim.fn.glob(M.lock_path(file) .. '.stale-*', true, true)) do vim.fn.delete(p, 'rf') end
+  -- Lock folders set aside, or left before their publish
+  for _, p in ipairs(vim.fn.glob(M.lock_path(file) .. '.*.tmp.*', true, true)) do vim.fn.delete(p, 'rf') end
   vim.fn.delete(M.lock_path(file), 'rf')
   os.remove(M.flock_path(file))
   vim.fn.delete(file .. '.snapshots', 'rf')

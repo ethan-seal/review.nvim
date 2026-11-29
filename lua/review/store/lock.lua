@@ -135,6 +135,14 @@ local function release(store, lockdir, fs)
   if read_pid(lockdir, fs) == store.services.pid() then unlock(lockdir, fs) end
 end
 
+-- A private folder name beside `lockdir`, for a lock being taken or a
+-- broken one set aside: `<lockdir>.<8 hex>.tmp.<pid>`, which the startup
+-- sweep (store/maintenance.lua) removes once its pid is dead
+local function private_name(store, lockdir)
+  local svc = store.services
+  return string.format('%s.%s.tmp.%d', lockdir, hex(svc.random(4)), svc.pid())
+end
+
 -- Break a stale lock: rename it aside, then remove it. Of two processes
 -- that both judged it stale, only one rename succeeds, so the other never
 -- removes a lock taken since. `judged` is the pid stale() judged it by: the
@@ -143,39 +151,42 @@ end
 -- a fresh lock could be broken; take() recovers from that ('lost').
 local function break_lock(store, lockdir, judged, fs)
   if read_pid(lockdir, fs) ~= judged then return end
-  local svc = store.services
-  local aside = string.format('%s.stale-%d-%s', lockdir, svc.pid(), hex(svc.random(4)))
+  local aside = private_name(store, lockdir)
   if fs.rename(lockdir, aside) then unlock(aside, fs) end
 end
 
--- Take `lockdir`: mkdir it and write `store`'s pid inside, then read
--- the pid back, in case a breaker moved the dir away meanwhile.
--- Returns: 'ok', 'busy' (it exists), 'lost' (someone else's now), or nil
--- and an error
+-- Take `lockdir` by publishing it: a private folder beside it, mode 0700,
+-- gets `store`'s pid file (whole), then is renamed onto `lockdir` in one
+-- step, so the lock never exists without its pid: a Neovim killed, or a
+-- machine cut, before the rename leaves the private folder (swept at a later
+-- startup) and no lock. A rename onto a folder holding a file fails, so a lock
+-- another process holds is never replaced; onto an empty one it replaces it.
+-- The pid is then read back, in case a breaker moved the folder away meanwhile.
+-- Returns: 'ok', 'busy' (a folder is at `lockdir`), 'lost' (not published,
+-- or someone else's now), or nil and an error
 local function take(store, lockdir, fs)
-  local ok, err, name = fs.mkdir(lockdir, 448) -- 0700
-  if not ok then
-    if name == 'EEXIST' then return 'busy' end
-    return nil, 'Could not lock ' .. lockdir .. ': ' .. tostring(err)
-  end
   local me = store.services.pid()
+  local priv = private_name(store, lockdir)
+  local ok, err = fs.mkdir(priv, 448) -- 0700
+  if not ok then return nil, 'Could not lock ' .. lockdir .. ': ' .. tostring(err) end
   local line = tostring(me) .. '\n'
-  local fd = fs.open(lockdir .. '/pid', 'w', 420)
+  local fd = fs.open(priv .. '/pid', 'w', 420)
   local wrote = fd and fs.write(fd, line, 0) == #line
   if fd then fs.close(fd) end
   if not wrote then
-    -- Moved away by a breaker before the pid was written: try again
-    if not fs.stat(lockdir) then return 'lost' end
-    -- rmdir only removes an empty dir, but in a race of three that may be
-    -- another taker's fresh lockdir (moved in after a breaker moved ours
-    -- away): that taker then reads no pid of its own, sees 'lost' and retries
-    fs.rmdir(lockdir)
+    unlock(priv, fs)
     return nil, 'Could not lock ' .. lockdir .. ': could not write its pid'
+  end
+  if not fs.rename(priv, lockdir) then
+    unlock(priv, fs)
+    -- Windows can't rename onto a folder, and its error for that is
+    -- unverified: any folder there is busy, whatever the error
+    return fs.stat(lockdir) and 'busy' or 'lost'
   end
   return read_pid(lockdir, fs) == me and 'ok' or 'lost'
 end
 
--- Run fn with `lockdir` held by `store`: mkdir'ed, with its pid inside. A
+-- Run fn with `lockdir` held by `store`: published with its pid inside. A
 -- stale lock (see stale) is broken; one whose holder is alive, however old,
 -- is waited on for up to a second.
 local function with_mkdir(store, lockdir, fn, fs)

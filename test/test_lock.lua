@@ -197,7 +197,7 @@ run_test('under the flock, an old mkdir lock with a dead pid is removed', functi
   seed_old_lock(loc.lock, child.pid)
   assert.truthy(lock.with_lock(loc, function() end), 'taken')
   assert.equals(vim.fn.isdirectory(loc.lock), 0, 'the dead lock dir is removed')
-  assert.length(vim.fn.glob(loc.lock .. '.stale-*', true, true), 0, 'nothing left aside')
+  assert.length(vim.fn.glob(loc.lock .. '.*.tmp.*', true, true), 0, 'nothing left aside')
   remove_lock_files(loc)
 end)
 
@@ -210,27 +210,33 @@ local function pid_in(dir)
   return pid
 end
 
-run_test('under the flock, a mkdir lock with a live pid, or a fresh one with none, is waited on and kept', function()
+run_test('under the flock, a mkdir lock with a live pid is waited on and kept, its private folder gone', function()
   local loc = loc_at(vim.fn.tempname())
   local live = sleeper().pid
-  for _, case in ipairs({
-    { 'live pid', live, lock.with_lock },
-    { 'no pid', nil, lock.with_lock },
-  }) do
-    seed_old_lock(loc.lock, case[2])
-    local ran = false
-    local start = uv.hrtime()
-    local ok, err = case[3](loc, function() ran = true end)
-    local waited = (uv.hrtime() - start) / 1e6
-    assert.falsy(ok, case[1] .. ': not taken')
-    assert.truthy(tostring(err):find('Timed out', 1, true), case[1] .. ': times out: ' .. tostring(err))
-    assert.falsy(ran, case[1] .. ': fn not run')
-    assert.truthy(waited >= 900, case[1] .. ': waited about a second, got ' .. waited .. 'ms')
-    assert.falsy(lock.held(loc.flock), case[1] .. ': the flock is released')
-    assert.equals(vim.fn.isdirectory(loc.lock), 1, case[1] .. ': the lock dir is kept')
-    assert.equals(pid_in(loc.lock), case[2], case[1] .. ': with its pid')
-    vim.fn.delete(loc.lock, 'rf')
-  end
+  seed_old_lock(loc.lock, live)
+  local ran = false
+  local start = uv.hrtime()
+  local ok, err = lock.with_lock(loc, function() ran = true end)
+  local waited = (uv.hrtime() - start) / 1e6
+  assert.falsy(ok, 'not taken')
+  assert.truthy(tostring(err):find('Timed out', 1, true), 'times out: ' .. tostring(err))
+  assert.falsy(ran, 'fn not run')
+  assert.truthy(waited >= 900, 'waited about a second, got ' .. waited .. 'ms')
+  assert.falsy(lock.held(loc.flock), 'the flock is released')
+  assert.equals(vim.fn.isdirectory(loc.lock), 1, 'the lock dir is kept')
+  assert.equals(pid_in(loc.lock), live, 'with its pid')
+  assert.length(vim.fn.glob(loc.lock .. '.*.tmp.*', true, true), 0, 'no private folder left')
+  remove_lock_files(loc)
+end)
+
+run_test('under the flock, an empty mkdir lock folder is taken', function()
+  local loc = loc_at(vim.fn.tempname())
+  seed_old_lock(loc.lock, nil)
+  local ran = false
+  assert.truthy(lock.with_lock(loc, function() ran = true end), 'taken')
+  assert.truthy(ran, 'fn ran')
+  assert.equals(vim.fn.isdirectory(loc.lock), 0, 'released')
+  assert.length(vim.fn.glob(loc.lock .. '.*.tmp.*', true, true), 0, 'no private folder left')
   remove_lock_files(loc)
 end)
 
@@ -241,7 +247,7 @@ run_test('under the flock, a mkdir lock naming this process is broken', function
   assert.truthy(lock.with_lock(loc, function() ran = true end), 'taken')
   assert.truthy(ran, 'fn ran')
   assert.equals(vim.fn.isdirectory(loc.lock), 0, 'the lock dir is gone')
-  assert.length(vim.fn.glob(loc.lock .. '.stale-*', true, true), 0, 'nothing left aside')
+  assert.length(vim.fn.glob(loc.lock .. '.*.tmp.*', true, true), 0, 'nothing left aside')
   remove_lock_files(loc)
 end)
 
@@ -333,7 +339,7 @@ local errno_ok, errno_err = pcall(function()
     end)
     assert.truthy(inner, 'the nested call ran')
     assert.equals(pid_after, uv.os_getpid(), 'the outer lock is still this process\'s')
-    assert.length(vim.fn.glob(loc.lock .. '.stale-*', true, true), 0, 'not broken aside')
+    assert.length(vim.fn.glob(loc.lock .. '.*.tmp.*', true, true), 0, 'not broken aside')
     assert.equals(vim.fn.isdirectory(loc.lock), 0, 'released')
     remove_lock_files(loc)
   end)
@@ -379,7 +385,7 @@ local errno_ok, errno_err = pcall(function()
     assert.truthy(nested_ran, 'the nested call ran')
     assert.equals(fake.calls, 1, 'the nested call did not try flock')
     assert.equals(pid_after, uv.os_getpid(), 'the outer lock is still this process\'s')
-    assert.length(vim.fn.glob(loc.lock .. '.stale-*', true, true), 0, 'not broken aside')
+    assert.length(vim.fn.glob(loc.lock .. '.*.tmp.*', true, true), 0, 'not broken aside')
     assert.length(calls, 1, 'one warning')
     assert.truthy(calls[1].msg:find('errno 37', 1, true), 'naming the errno: ' .. calls[1].msg)
     local second
@@ -505,22 +511,23 @@ local fallback_ok, fallback_err = pcall(function()
       if fh then fh:close() end
     end), 'broken and taken')
     assert.equals(held, uv.os_getpid(), 'this process holds it')
-    assert.length(vim.fn.glob(dir .. '.stale-*', true, true), 0, 'no stale lock left aside')
+    assert.length(vim.fn.glob(dir .. '.*.tmp.*', true, true), 0, 'no stale lock left aside')
     assert.equals(vim.fn.isdirectory(dir), 0, 'released')
   end)
 
-  run_test('a lock moved away by a breaker before its pid is written is taken again', function()
+  run_test('a lock moved away between its publish and its read-back is taken again', function()
     local dir = vim.fn.tempname() .. '-lock'
     local original_open = io.open
     local moved = false
     local disk = require('review.file').disk
-    local fs_open = disk.open
-    disk.open = function(path, flags, mode)
-      if not moved and path == dir .. '/pid' and flags == 'w' then
+    local fs_rename = disk.rename
+    disk.rename = function(from, to)
+      local ok, err, name = fs_rename(from, to)
+      if ok and not moved and to == dir then
         moved = true
-        uv.fs_rename(dir, dir .. '.stale-test')
+        uv.fs_rename(dir, dir .. '.moved-test')
       end
-      return fs_open(path, flags, mode)
+      return ok, err, name
     end
     local runs, held = 0, nil
     local ok, a, b = pcall(with_lock, dir, function()
@@ -529,14 +536,15 @@ local fallback_ok, fallback_err = pcall(function()
       held = fh and tonumber(fh:read('*l'))
       if fh then fh:close() end
     end)
-    disk.open = fs_open
-    vim.fn.delete(dir .. '.stale-test', 'rf')
+    disk.rename = fs_rename
+    vim.fn.delete(dir .. '.moved-test', 'rf')
     assert.truthy(ok, 'no error raised: ' .. tostring(a))
     assert.truthy(moved, 'the lock was moved away once')
     assert.equals(a, true, 'taken on retry: ' .. tostring(b))
     assert.equals(runs, 1, 'fn ran once')
     assert.equals(held, uv.os_getpid(), 'this process holds it')
     assert.equals(vim.fn.isdirectory(dir), 0, 'released')
+    assert.length(vim.fn.glob(dir .. '.*.tmp.*', true, true), 0, 'no private folder left')
   end)
 
   run_test('a stale lock whose pid changed since it was judged is not broken', function()
@@ -560,7 +568,7 @@ local fallback_ok, fallback_err = pcall(function()
     assert.truthy(ok, 'no error raised')
     assert.falsy(taken, 'not taken')
     assert.equals(left, 1, 'the retaken lock is left alone')
-    assert.length(vim.fn.glob(dir .. '.stale-*', true, true), 0, 'nothing moved aside')
+    assert.length(vim.fn.glob(dir .. '.*.tmp.*', true, true), 0, 'nothing moved aside')
   end)
 
   run_test('a stale lock that can never be broken times out rather than spinning', function()
@@ -568,11 +576,13 @@ local fallback_ok, fallback_err = pcall(function()
     local child = vim.system({ 'true' })
     child:wait()
     seed_lock(dir, child.pid)
-    -- Every rename (of the stale lock aside) fails; after LIMIT calls the real
-    -- one is back, so a regression breaks the lock instead of hanging the suite
+    -- Every rename from the lock path (of the stale lock aside) fails; after
+    -- LIMIT calls the real one is back, so a regression breaks the lock
+    -- instead of hanging the suite
     local LIMIT = 1000000
     local original_rename, calls = uv.fs_rename, 0
     uv.fs_rename = function(a, b)
+      if a ~= dir then return original_rename(a, b) end
       calls = calls + 1
       if calls > LIMIT then return original_rename(a, b) end
       return nil, 'EPERM: operation not permitted', 'EPERM'
@@ -654,36 +664,31 @@ local fallback_ok, fallback_err = pcall(function()
     assert.equals(vim.fn.isdirectory(dir), 0, 'released')
   end)
 
-  run_test('a fresh lock with no pid yet is waited on', function()
+  run_test('an empty lock folder is taken, whatever its mtime', function()
     local dir = vim.fn.tempname() .. '-lock'
-    vim.fn.mkdir(dir, 'p')
-    local ok, err = with_lock(dir, function() error('must not run') end)
-    local left = vim.fn.isdirectory(dir)
-    vim.fn.delete(dir, 'rf')
-    assert.falsy(ok, 'not taken')
-    assert.truthy(tostring(err):find('Timed out', 1, true), 'times out: ' .. tostring(err))
-    assert.equals(left, 1, 'the dir is left')
+    for _, at in ipairs({ os.time(), os.time() - 20, os.time() + 3600 }) do
+      vim.fn.mkdir(dir, 'p')
+      uv.fs_utime(dir, at, at)
+      local ran = false
+      assert.truthy(with_lock(dir, function() ran = true end), 'taken, mtime ' .. at)
+      assert.truthy(ran, 'ran, mtime ' .. at)
+      assert.equals(vim.fn.isdirectory(dir), 0, 'released, mtime ' .. at)
+      assert.length(vim.fn.glob(dir .. '.*.tmp.*', true, true), 0, 'no private folder left, mtime ' .. at)
+    end
   end)
 
-  run_test('a lock with no pid and a time far ahead of the clock is broken; one a little ahead is waited on', function()
+  run_test('a lock folder holding a pid file at publish is waited on, its private folder gone', function()
     local dir = vim.fn.tempname() .. '-lock'
-    vim.fn.mkdir(dir, 'p')
-    local ahead = os.time() + 3600
-    uv.fs_utime(dir, ahead, ahead)
-    local ran = false
-    assert.truthy(with_lock(dir, function() ran = true end), 'an hour ahead, no pid: broken')
-    assert.truthy(ran, 'ran')
-    assert.equals(vim.fn.isdirectory(dir), 0, 'released')
-
-    vim.fn.mkdir(dir, 'p')
-    local near = os.time() + 5
-    uv.fs_utime(dir, near, near)
+    local holder = sleeper()
+    seed_lock(dir, holder.pid)
     local ok, err = with_lock(dir, function() error('must not run') end)
     local left = vim.fn.isdirectory(dir)
+    local private = vim.fn.glob(dir .. '.*.tmp.*', true, true)
     vim.fn.delete(dir, 'rf')
     assert.falsy(ok, 'not taken')
     assert.equals(err, 'Timed out waiting for the lock ' .. dir, 'times out')
     assert.equals(left, 1, 'the dir is left')
+    assert.length(private, 0, 'no private folder left')
   end)
 end)
 package.loaded.ffi, package.preload.ffi = saved_ffi, saved_preload

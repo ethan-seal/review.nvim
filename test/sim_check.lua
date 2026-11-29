@@ -193,16 +193,16 @@ function M.snapshot_kinds(ctx, name, pid, call, path, k)
 end
 
 -- What a taker `st` meets in the lock of the review `loc` (default M.LOC's):
--- no lock directory, or one naming no pid (a missing or empty pid file, or
--- one torn before any digit), the taker's pid, a live store's or a dead
--- one (its leading digits)
+-- no lock directory, or one naming no pid (a missing pid file: `empty`, or
+-- an empty one, or one torn before any digit), the taker's pid, a live
+-- store's or a dead one (its leading digits)
 function M.lock_state(S, st, loc)
   loc = loc or LOC
   local d = S.dirs[loc.lock]
   if not d then return { kind = 'free' } end
   local data = M.data_of(S, loc.lock .. '/pid')
   local p = data and tonumber(data:match('^%d+'))
-  if not p then return { kind = 'no pid', mtime = d.mtime.sec } end
+  if not p then return { kind = 'no pid', mtime = d.mtime.sec, empty = data == nil } end
   if p == st.services.pid() then return { kind = 'own pid', pid = p } end
   return { kind = S.alive[p] and 'live pid' or 'dead pid', pid = p }
 end
@@ -239,8 +239,9 @@ end
 -- A lock attempt made alone by `me` after `label` (e.g. 'the kill'), against
 -- today's behaviour (store/lock.lua stale, docs/journal.md): it succeeds
 -- within its deadline, but times out on a lock naming a live store other
--- than the taker (a reused pid, or a torn pid file naming one), and on one
--- naming no pid while its age is within STALE_SECONDS either way at every
+-- than the taker (a reused pid, or a torn pid file naming one). It succeeds
+-- on an empty lock folder (the taker publishes over it), and on one holding
+-- a pid file naming no pid while its age is within STALE_SECONDS either way at every
 -- pick of the attempt, a step inside it included. It succeeds on one whose
 -- age is beyond at every pick, and either happens otherwise: a step out and
 -- back between two of the store's age checks goes unseen (Rule C2,
@@ -261,6 +262,12 @@ function M.check_attempt(S, ctx, label, me, before, t0, r, ages, loc)
   if before.kind == 'live pid' then
     if not timed_out then why = 'expected ' .. timed_out_err end
     ctx.blocker = ctx.by_pid[before.pid]
+  elseif before.kind == 'no pid' and before.empty then
+    if not ok then
+      why = 'expected success on an empty lock folder'
+    elseif t1 - t0 > M.WAIT_NS then
+      why = 'succeeded after its deadline'
+    end
   elseif before.kind == 'no pid' then
     local within, beyond = true, true
     for _, age in ipairs(ages) do

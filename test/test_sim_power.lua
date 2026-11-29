@@ -307,6 +307,15 @@ local sync = require('review.store.sync')
 local LOC = sim_fs.LOC
 local EVENTS = LOC.events
 local PID_FILE = LOC.lock .. '/pid'
+-- The pid file of the folder beside the lock (`<lock>.<8 hex>.tmp.<pid>`) a
+-- taker publishes its lock from
+local function private_pid_path(path)
+  return path ~= nil
+    and path:match('^' .. vim.pesc(LOC.lock) .. '%.%x%x%x%x%x%x%x%x%.tmp%.%d+/pid$') ~= nil
+end
+local function private_path(path)
+  return path ~= nil and path:match('^' .. vim.pesc(LOC.lock) .. '%.%x%x%x%x%x%x%x%x%.tmp%.%d+$') ~= nil
+end
 local STEPS, MAX_BYTES = 10, 700
 -- The two stores' pids: one's pid file torn after "100" names two
 local PIDS = { one = 1001, two = 100 }
@@ -328,9 +337,10 @@ local COVERAGE = { 'append', 'append_done', 'linked', 'mkdir', 'dirsync', 'locke
 -- write to a segment), append_done (closing a segment inside log.append,
 -- after its fsync), linked (removing the temp of a segment already linked
 -- to its name: between the link and its directory's fsync), mkdir (making
--- a directory but the lock's), dirsync (an fsync of a directory), locked
--- (in the locked function: both locks held), pid_open (opening the lock's
--- pid file: between the lock's mkdir and the pid write), snap_write (a
+-- a directory but a lock's private folder), dirsync (an fsync of a directory), locked
+-- (in the locked function: both locks held), pid_open (opening the pid
+-- file of the lock's private folder: between its mkdir and the pid write),
+-- snap_write (a
 -- write to the temp of a snapshot), snap_renamed (a snapshot renamed to its
 -- name, its folder not yet fsync'ed), pid_write
 local function kinds_of(S, ctx, name, call)
@@ -341,10 +351,10 @@ local function kinds_of(S, ctx, name, call)
   local tmp = LOC.tmp .. '/events.tmp.' .. PIDS[name]
   local segment_path = path and path:match('^' .. vim.pesc(EVENTS) .. '/%d+%.jsonl$')
   if call.op == 'write' then
-    if path == PID_FILE then k.pid_write = true end
+    if private_pid_path(path) then k.pid_write = true end
     if segment_path then k.append = true end
   end
-  if call.op == 'open' and path == PID_FILE and call.flags == 'w' then k.pid_open = true end
+  if call.op == 'open' and private_pid_path(path) and call.flags == 'w' then k.pid_open = true end
   if call.op == 'close' and segment_path and ctx.appending[name] then k.append_done = true end
   check.snapshot_kinds(ctx, name, PIDS[name], call, path, k)
   if call.op == 'unlink' and path == tmp and S.paths[tmp] then
@@ -352,7 +362,7 @@ local function kinds_of(S, ctx, name, call)
       if p ~= tmp and ino == S.paths[tmp] then k.linked = true end
     end
   end
-  if call.op == 'mkdir' and path ~= LOC.lock then k.mkdir = true end
+  if call.op == 'mkdir' and not private_path(path) then k.mkdir = true end
   if call.op == 'fsync' and h and h.dir then k.dirsync = true end
   if ctx.in_fn[name] then k.locked = true end
   return k

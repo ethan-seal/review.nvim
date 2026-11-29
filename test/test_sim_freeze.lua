@@ -24,12 +24,16 @@ local sync = require('review.store.sync')
 
 local LOC = sim_fs.LOC
 local PID_FILE = LOC.lock .. '/pid'
+-- The pid file of the folder beside the lock (`<lock>.<8 hex>.tmp.<pid>`) a
+-- taker publishes its lock from
+local function private_pid_path(path)
+  return path ~= nil
+    and path:match('^' .. vim.pesc(LOC.lock) .. '%.%x%x%x%x%x%x%x%x%.tmp%.%d+/pid$') ~= nil
+end
 local PROBE = sim_fs.ROOT .. '/probe'
 local data_of = check.data_of
 local EVENTS = LOC.events
--- store/lock.lua's WAIT_MS and the error of a timed-out attempt: today's
--- behaviour, which the lock property expects
-local WAIT_NS, TIMED_OUT = check.WAIT_NS, check.TIMED_OUT
+-- The error of an attempt that timed out on the flock
 local TIMED_OUT_FLOCK = 'Timed out waiting for the lock ' .. LOC.flock
 
 ---------------------------------------------------------------------------
@@ -205,63 +209,11 @@ assert.run_test('sim freeze: each call happens whole: a write of a store frozen 
 end)
 
 ---------------------------------------------------------------------------
--- The lock's wall-clock age across a suspend, by example
-
--- A lock directory with no pid, left by a store killed before its pid write
--- (the real kill of the simulator), `age` s old once the machine suspends
--- for `suspend_ms`; then a store takes the lock alone. Returns the
--- attempt's ok and error, and how long it ran on the monotonic clock (ns).
-local function take_after_suspend(age, suspend_ms)
-  local S = new_sim()
-  local victim = S.new_store(gen.rng(2), 1001)
-  local killed
-  S.on_step = function()
-    local call = S.pending.one
-    if not killed and call and call.op == 'open' and call.path == PID_FILE then
-      killed = true
-      S.kill('one')
-    end
-  end
-  local notify = vim.notify
-  vim.notify = function() end
-  local ok, err = pcall(S.run, { { name = 'one', store = victim, co = coroutine.create(function()
-    store.add({ filename = abs, lnum = 1, kind = 'note', body = 'killed' })
-  end) } })
-  vim.notify = notify
-  if not ok then error(err, 0) end
-  S.on_step = nil
-  assert.truthy(killed, 'the store was killed before its pid write')
-  assert.falsy(S.paths[PID_FILE], 'its lock has no pid')
-  S.now_ns = S.now_ns + age * 1e9
-  S.suspend(suspend_ms)
-  local st = S.new_store(gen.rng(3), 1002)
-  local t0, r = S.now_ns, nil
-  S.run({ { name = 'taker', store = st, co = coroutine.create(function()
-    r = vim.F.pack_len(lock.with_lock(LOC, function() return true end, st, S.fs))
-  end) } })
-  return r[1], r[2], S.now_ns - t0
-end
-
-assert.run_test('sim suspend: a lock with no pid 5 s old and a 10 s suspend: the first taker breaks it at once', function()
-  local ok, _, took = take_after_suspend(5, 10000)
-  assert.truthy(ok, 'the taker took the lock')
-  assert.truthy(took < WAIT_NS / 10, 'at once, not after the wait')
-end)
-
-assert.run_test('sim suspend: a lock with no pid 5 s old and a 2 s suspend: the taker times out', function()
-  local ok, err, took = take_after_suspend(5, 2000)
-  assert.falsy(ok, 'the taker did not take the lock')
-  assert.equals(err, TIMED_OUT, 'it times out')
-  assert.truthy(took > WAIT_NS, 'after its deadline')
-end)
-
----------------------------------------------------------------------------
 -- The property: frozen store
 
 local STEPS, MAX_BYTES = 10, 700
 local PIDS = { one = 1001, two = 1002 }
 -- Freezes last up to 3 s (past the lock's 1 s wait), suspends up to 60 s
--- (past the 10 s after which a lock with no pid is stale)
 local MAX_FREEZE_MS, MAX_SUSPEND_MS = 3000, 60000
 -- Where a freeze is aimed: the first fs call of that kind (see kinds_of)
 -- the victim parks at once it has parked at `after` calls; 'any': that call
@@ -284,8 +236,8 @@ local function path_of(S, call)
 end
 
 -- The kinds of the pending fs call `call` of the actor `name`, whose pid is
--- `pid`: pid_open (opening the lock's pid file: between the lock's mkdir
--- and the pid write), append (a write to a segment), linked (removing its
+-- `pid`: pid_open (opening the pid file of the private folder the lock is
+-- published from: between its mkdir and the pid write), append (a write to a segment), linked (removing its
 -- temp, already linked to a segment), sync_read (reading a segment),
 -- locked (in the locked function: both locks held), in_lock (taking or
 -- releasing the lock, outside the locked function), seal (in the creation
@@ -296,7 +248,7 @@ local function kinds_of(S, ctx, name, pid, call)
   local path = path_of(S, call)
   local tmp = seg_tmp(pid)
   local is_segment = path and path:match('^' .. vim.pesc(EVENTS) .. '/%d+%.jsonl$')
-  if call.op == 'open' and path == PID_FILE and call.flags == 'w' then k.pid_open = true end
+  if call.op == 'open' and private_pid_path(path) and call.flags == 'w' then k.pid_open = true end
   if call.op == 'write' and is_segment then k.append = true end
   if call.op == 'read' and is_segment then k.sync_read = true end
   if call.op == 'unlink' and path == tmp and S.paths[tmp] then
@@ -329,12 +281,6 @@ local function run(seed)
   local freeze_ms = size == 1 and plan:int(20, 400) / 1000 or (size == 2 and plan:int(1, 999) or plan:int(1000, MAX_FREEZE_MS))
   local mode = plan:pick({ 'none', 'freeze', 'pick', 'freeze' })
   local suspend_ms = plan:int(1, 2) == 1 and plan:int(1, 9999) or plan:int(10000, MAX_SUSPEND_MS)
-  -- A freeze before the lock's pid write, then a long suspend: the lock
-  -- directory is old on the wall clock, and no pid names its holder
-  if target == 'pid_open' and plan:int(1, 2) == 1 then
-    mode, suspend_ms = 'freeze', plan:int(10000, MAX_SUSPEND_MS)
-    freeze_ms = plan:int(5, 150) / 1000
-  end
   local suspend_after = plan:int(0, target == 'pid_open' and 3 or 40)
   local suspend_pick = plan:int(1, 200)
   table.insert(S.trace, string.format('plan: freeze %s at %s after %d calls for %g ms; suspend %s for %d ms',
