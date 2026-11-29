@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-jto9
 title: Keep private file contents out of repository reviews
-status: todo
+status: completed
 type: epic
 priority: normal
 created_at: 2026-11-21T14:31:33Z
-updated_at: 2026-11-28T22:12:24Z
+updated_at: 2026-11-29T03:40:49Z
 ---
 
 ## Review

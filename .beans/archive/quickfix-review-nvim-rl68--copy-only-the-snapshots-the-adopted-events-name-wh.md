@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-rl68
 title: Copy only the snapshots the adopted events name when adopting a review
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-11-19T21:27:15Z
-updated_at: 2026-11-22T01:34:31Z
+updated_at: 2026-11-29T03:40:49Z
 parent: quickfix-review-nvim-jto9
 ---
 
