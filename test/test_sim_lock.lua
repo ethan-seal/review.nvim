@@ -2,8 +2,8 @@
 -- sequences of flock calls on up to three open file descriptions of one
 -- file, and of the mkdir lock's calls on a lock dir holding a pid file and on
 -- the private folder it is published from (renamed onto the lock dir, which
--- may be missing, empty or hold a pid file), run through file.disk in this
--- process and on the simulated fs, give the same
+-- may be missing, empty, hold a pid file or be a plain file), run through
+-- file.disk in this process and on the simulated fs, give the same
 -- result and errno at every step
 local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
@@ -36,6 +36,7 @@ local function steps(seed, base)
     { what = 'rename', path = A, to = L },
     { what = 'mkdir', path = P }, { what = 'pid', path = P .. '/pid' }, { what = 'pid', path = P .. '/pid' },
     { what = 'rename', path = P, to = L }, { what = 'rename', path = P, to = L },
+    { what = 'file', path = L }, { what = 'stat', path = L .. '/pid' }, { what = 'stat', path = L .. '/pid' },
     { what = 'unlink', path = P .. '/pid' }, { what = 'rmdir', path = P },
   }
   for _ = 1, LENGTH do
@@ -80,6 +81,12 @@ local function run(fs, list)
     elseif step.what == 'lock' or step.what == 'unlock' then
       local ok, errno = fs.flock(fds[step.slot], step.what == 'lock' and LOCK_EX_NB or LOCK_UN)
       r = tostring(ok) .. (ok and '' or (' errno ' .. tostring(errno)))
+    elseif step.what == 'file' then
+      local fd, _, code = fs.open(step.path, 'w', 420)
+      if fd then fs.close(fd) end
+      r = fd and 'ok' or tostring(code)
+    elseif step.what == 'stat' then
+      r = uv_result(fs.stat(step.path))
     elseif step.what == 'pid' then
       local fd, _, code = fs.open(step.path, 'w', 420)
       if fd then
@@ -134,7 +141,7 @@ local function listing(seed)
 end
 
 assert.run_test('property: sim lock: flock, mkdir, rmdir and rename (a private folder published onto the lock dir) give the disk\'s results', function()
-  local contended, busy = 0, 0
+  local contended, busy, planted, below = 0, 0, 0, 0
   local published = {}
   gen.check('sim lock', function(seed)
     local disk, sim, list, base = compare(seed)
@@ -144,6 +151,8 @@ assert.run_test('property: sim lock: flock, mkdir, rmdir and rename (a private f
       end
       if step.what == 'lock' and disk[i] ~= 'true' then contended = contended + 1 end
       if step.what == 'mkdir' and disk[i] == 'EEXIST' then busy = busy + 1 end
+      if step.what == 'file' and disk[i] == 'ok' then planted = planted + 1 end
+      if step.what == 'stat' and disk[i] == 'ENOTDIR' then below = below + 1 end
       if step.what == 'rename' and step.to:match('/lock$') and step.path:match('%.tmp%.') then
         published[disk[i]] = true
       end
@@ -151,6 +160,8 @@ assert.run_test('property: sim lock: flock, mkdir, rmdir and rename (a private f
   end, { listing = listing })
   assert.truthy(contended > 0, 'some flock was contended')
   assert.truthy(busy > 0, 'some mkdir found the lock dir')
+  assert.truthy(planted > 0, 'some plain file was made at the lock path')
+  assert.truthy(below > 0, 'some stat of the pid path below a plain file gave ENOTDIR')
   for _, case in ipairs({ 'ok onto nothing', 'ok onto an empty folder', 'ENOTEMPTY onto a folder with a file' }) do
     assert.truthy(published[case], 'some private folder was renamed: ' .. case .. ' (' .. vim.inspect(published) .. ')')
   end

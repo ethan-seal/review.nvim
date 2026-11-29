@@ -18,6 +18,8 @@
 --   releases it.
 -- - Directories: mkdir of an existing path fails EEXIST; rmdir removes only
 --   an empty directory; rename moves a directory with its entries.
+-- - Paths: a call on a path below a file fails ENOTDIR, as the kernel does
+--   (open(2)); below a missing directory, ENOENT.
 -- - Times: two clocks, as on a machine. The monotonic one, S.now_ns, runs
 --   the stores' hrtime and their waits and deadlines; the wall one, S.wall,
 --   is it plus the offset S.step moves and the 1700000000 s epoch, and
@@ -177,8 +179,21 @@ function M.new(rng)
   local function fail(code, path)
     return nil, code .. ': ' .. path, code
   end
-  -- The failure of a path that is not there
-  local function missing(path) return fail('ENOENT', path) end
+  -- The failure of a path that is not there: ENOTDIR where a proper
+  -- ancestor of it is a file, else ENOENT. `what` (optional) is traced
+  -- with the code.
+  local function missing(path, what)
+    local code, up = 'ENOENT', parent(path)
+    while up and up ~= '' do
+      if S.paths[up] then
+        code = 'ENOTDIR'
+        break
+      end
+      up = parent(up)
+    end
+    if what then note(what .. ' -> ' .. code) end
+    return fail(code, path)
+  end
   local function is_dir(path) return S.dirs[path] ~= nil end
   local function exists(path) return S.paths[path] ~= nil or is_dir(path) end
   -- An entry was created in or removed from the directory `path`, at `t`
@@ -346,8 +361,8 @@ function M.new(rng)
       return dir_stat(path)
     end
     local ino = S.paths[path]
-    note(op .. ' ' .. name(path) .. ' -> ' .. (ino and ('ino ' .. ino) or 'ENOENT'))
-    if not ino then return missing(path) end
+    if not ino then return missing(path, op .. ' ' .. name(path)) end
+    note(op .. ' ' .. name(path) .. ' -> ino ' .. ino)
     return stat_of(S.files[ino])
   end
 
@@ -374,8 +389,7 @@ function M.new(rng)
     end
     if not ino then
       if flags == 'r' or not is_dir(parent(path) or '') then
-        note('open ' .. name(path) .. ' -> ENOENT')
-        return missing(path)
+        return missing(path, 'open ' .. name(path))
       end
       local f = S.bind(path, '', true)
       f.mode = mode or 420
@@ -573,8 +587,7 @@ function M.new(rng)
     local real = path:gsub('/+$', '')
     if real == '' and path ~= '' then real = '/' end
     if not exists(real) then
-      note('realpath ' .. name(path) .. ' -> ENOENT')
-      return missing(path)
+      return missing(path, 'realpath ' .. name(path))
     end
     return real
   end
