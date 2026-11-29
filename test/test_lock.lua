@@ -789,6 +789,30 @@ local fallback_ok, fallback_err = pcall(function()
     end
   end)
 
+  run_test('one failed read of its own pid file as the lock is taken is retried: fn runs once, the lock is released', function()
+    local dir = vim.fn.tempname() .. '-lock'
+    local disk = require('review.file').disk
+    local fs_open = disk.open
+    local failed = false
+    disk.open = function(path, flags, mode)
+      if path == dir .. '/pid' and flags == 'r' and not failed then
+        failed = true
+        return nil, 'EMFILE: too many open files', 'EMFILE'
+      end
+      return fs_open(path, flags, mode)
+    end
+    local runs = 0
+    local ok, err = pcall(with_lock, dir, function() runs = runs + 1 end)
+    disk.open = fs_open
+    local left = vim.fn.isdirectory(dir)
+    vim.fn.delete(dir, 'rf')
+    assert.truthy(ok, 'no error raised: ' .. tostring(err))
+    assert.truthy(failed, 'the read failed')
+    assert.equals(err, true, 'taken')
+    assert.equals(runs, 1, 'fn ran once')
+    assert.equals(left, 0, 'released')
+  end)
+
   run_test('a lock judged missing, then released and published by another taker, is kept and nothing is moved aside', function()
     local disk = require('review.file').disk
     local fs_open, fs_rmdir, fs_rename = disk.open, disk.rmdir, disk.rename

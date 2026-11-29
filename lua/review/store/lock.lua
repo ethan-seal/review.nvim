@@ -106,6 +106,12 @@ local function read_pid(lockdir, fs)
   return 'torn'
 end
 
+-- Whether the lock `lockdir` names `store`'s own pid.
+local function holds(store, lockdir, fs)
+  local kind, pid = read_pid(lockdir, fs)
+  return kind == 'pid' and pid == store.services.pid()
+end
+
 -- A lock left by a process that is gone. A lock naming a live process is
 -- never stale, however old: its holder may be slow or paused, and breaking
 -- it would let two writers in. A lock is published with its whole pid (see
@@ -137,8 +143,7 @@ end
 -- now, which is left alone. The check and the removal are not atomic, which
 -- narrows, but does not close, that window.
 local function release(store, lockdir, fs)
-  local kind, pid = read_pid(lockdir, fs)
-  if kind == 'pid' and pid == store.services.pid() then unlock(lockdir, fs) end
+  if holds(store, lockdir, fs) then unlock(lockdir, fs) end
 end
 
 -- A private folder name beside `lockdir`, for a lock being taken or a
@@ -218,8 +223,7 @@ local function take(store, lockdir, fs)
     -- unverified: any folder there is busy, whatever the error
     return fs.stat(lockdir) and 'busy' or 'lost'
   end
-  local kind, pid = read_pid(lockdir, fs)
-  return kind == 'pid' and pid == me and 'ok' or 'lost'
+  return holds(store, lockdir, fs) and 'ok' or 'lost'
 end
 
 -- The error for an entry at `lockdir` that is not a folder, or nil. Judged
