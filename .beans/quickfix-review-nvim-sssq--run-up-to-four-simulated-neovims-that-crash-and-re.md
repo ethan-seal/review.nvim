@@ -21,35 +21,36 @@ blocked_by:
 | Situation | What you'll see |
 |---|---|
 | A crash run finds the review wrong | `crash: failed on seed <n> (QFR_SEED=<n> replays it)`, the steps that ran with each crash and restart, then the check that failed |
-| The default seeds never reach one of the required crash points or outcomes | `crash: the default seeds never reached: <names>` |
+| The default seeds never reach a required crash situation (My choices) | `crash: the default seeds never reached: <names>` |
 
 **Breaks or can't be undone:** nothing.
 
-**Not in this bean:** other faults in the same run, quickfix-review-nvim-5imt; more seeds and long runs, quickfix-review-nvim-91zq; the shared checks and lock observer it uses, quickfix-review-nvim-b9m6.
+**Not in this bean:** other faults, quickfix-review-nvim-5imt; more seeds, quickfix-review-nvim-91zq; the shared checks, quickfix-review-nvim-b9m6.
 
 **My choices, unconfirmed:**
 - Each seed draws two to four Neovims.
-- Each run draws a crash chance per step (`S.picks`) for each live Neovim: 1 in 1000, 1 in 200 or 1 in 50.
-- A crashed Neovim restarts after 0 to 200 steps. One restart in four reuses the dead pid; the others get a new one.
-- The required list is the old run's crash points, plus: two, three and four Neovims; a Neovim crashed twice; and a restart on the dead pid.
+- Each run draws a crash chance per file operation of each Neovim: 1 in 1000, 1 in 200 or 1 in 50.
+- A crashed Neovim restarts after 0 to 200 picks. One restart in four reuses the dead pid.
+- The situations to reach: a crash in each kind of call the old kill test crashed in, the outcomes those crashes produced, two to four Neovims, a Neovim crashed twice, and a restart on the dead pid.
 
-**Background.** `S.kill` ends an actor for good [E1]. The killed-store run kills one of two stores once, at a call of a kind drawn from `TARGETS` or once it is done; then a store C adds until it takes the lock [E2]. A write in flight lands a uniform 0 to n of its n bytes, so none and all come up once in n + 1 [E3]. Its runs take 1610 steps at the median [E4].
+**Terms:** *pick*: one scheduler resume of a simulated Neovim, up to its next file operation or wait. Code: `S.picks`.
+
+**Background.** `S.kill` ends an actor for good [E1]. The killed-store run kills one store once, at a call of a kind drawn from `TARGETS` or once it is done [E2]; then a store C adds until it takes the lock. A write in flight lands a uniform 0 to n of its n bytes, so none and all come up once in n + 1 [E3].
 
 ## The edit
 
 ### Commit 1: Start a killed Neovim again in the simulator
 
-A simulated Neovim becomes a slot that starts, dies and starts again. Each start is a new process with an empty store over the same files.
-- `S.start(name, pid, fn)` starts the slot: a new store on `pid`, random bytes from a generator seeded from the run's seed, the slot and the start's number, and a new coroutine running `fn`. It also gets a new actor table, so no wait, freeze or idle state carries over.
-- `S.run` keeps the list it runs in `S`, so a start during a run joins it, replacing the dead entry. `S.start` refuses a slot that is still alive.
-- `S.kill(name, bytes)` keeps its meaning. Its default for `bytes` becomes none, a seeded part, or all, a third each; a one-byte write lands none or all.
+A simulated Neovim becomes a slot that starts, dies and starts again; each start is a new process with an empty store over the same files.
+- `S.start(name, pid, fn)`: a new store on `pid`, coroutine and actor table, with random bytes from a generator seeded by the next draw of the run's own start stream. It joins the running `S.run`, whose list `S` now keeps, replacing the dead entry; it refuses a live slot, and resets the slot's `S.calls`.
+- `S.kill` also drops the victim's `S.flock_failed` entry, and `S.only` when it names it. Its default `bytes` becomes none, a seeded part, or all, a third each. The power-loss and adopt runs, which use the default, are retuned if their coverage drops, never shortened.
 - The trace names each start and its pid.
 
 ### Commit 2: Crash and restart Neovims at any call in a seeded run
 
-`crash` runs the slots the seed draws, each taking seeded adds, syncs and snapshot reads, with the old run's wall-clock steps (`S.plan_clock`, and a step inside one attempt alone in two). Before each step, each live slot crashes with the run's chance; a crashed slot restarts with steps of its own.
-- **Per crash**, with quickfix-review-nvim-b9m6's shared checks: the crashed append, torn temps and markers; the first lock attempt made alone afterwards through `check_attempt`; the kinds of call it landed on.
-- **The ending** (Rule R2): every dead slot restarts; each slot adds alone until it takes the lock, `check_attempt` on each, a timeout on a live pid letting that pid's slot go next. Then every slot syncs and must equal the oracle, holding every acknowledged add, with the lock free.
+`crash` runs the seed's slots on seeded adds, syncs and snapshot reads, with the old run's clock steps. At each pick, each live slot parked at a file operation crashes with the run's chance, and restarts later with a new workload.
+- **Per crash**, with quickfix-review-nvim-b9m6's checks: the crashed append, torn temps and markers, the next attempt alone (`check_attempt`), the kinds of call hit. The kill hook clears the run's records of the process (`creating`, `appending`, `snap_atomic`, a step watch); every start updates `ctx.by_pid`.
+- **Rule R2**: no draws while `S.only` is set. In the ending draws stop, dead slots restart, and each slot adds alone until it takes the lock; a timeout on a live pid lets that pid's slot go next. Then every slot syncs and must equal the oracle, with every acknowledged add and the lock free.
 
 ### Commit 3: Remove the killed-store run
 
@@ -59,9 +60,8 @@ The killed-store property, its run, `TARGETS`, `COVERAGE` and its same-seed test
 
 **Property.** After any sequence of crashes and restarts, every Neovim that syncs shows what the files hold, and the files hold every add that returned success.
 
-- **Rule 1, torn at a write only** (`test/sim_fs.lua` `S.kill`): a crash leaves a torn segment tail or pid file, never a torn rename or name.
-- **Rule R1, a start is a new process.** Memory, descriptors, flocks and the test's own records of the process die with it; quickfix-review-nvim-b9m6 keys those records by process. A start draws random bytes the dead process never drew, so ids, eids and lock folder names never repeat. Only files carry over. A reused pid looks alive to a lock from the moment it starts.
-- **Rule R2, the ending settles.** Every slot is alive and has taken the lock alone before the final comparison. So a crash-left lock is cleared by its own pid or broken as dead, and the comparison never runs against a run cut short.
+- **Rule R1, a start is a new process.** Memory, descriptors, flocks and every record of the process die with it: the lock observer's (quickfix-review-nvim-b9m6), the simulator's (commit 1) and the run's (commit 2). A start draws from a stream no dead process drew from, so ids, eids and lock folder names never repeat. A reused pid looks alive to a lock from the moment it starts. Crashes stay torn at a write only (`S.kill` Rule 1).
+- **Rule R2, checks see a still world.** No crash or restart lands while a checked attempt runs alone, so the lock state `check_attempt` read at its start stays true. In the ending draws stop and every slot takes the lock alone before the final comparison, so a crash-left lock is cleared or broken and the comparison never runs on a run cut short.
 
 ## Verify
 
@@ -79,7 +79,7 @@ scripts/test.sh
 
 - [ ] (commit 1) A killed slot started again runs as a new pid with an empty store, and the old coroutine never makes another fs call. A second start of a live slot raises. Two starts of one slot draw different random bytes.
 - [ ] (commit 1) Over 3000 seeded kills, a write in flight lands none, part and all, each between 25 % and 42 %. The power-loss and adopt properties still meet their coverage lists over the default seeds.
-- [ ] (commit 2) Over the default seeds, every name on the required list is reached.
+- [ ] (commit 2) Over the default seeds, crashes land in each of: taking, holding and releasing the lock, opening and writing the pid file, an append, a segment, marker and snapshot temp write, a snapshot just named, a linked segment, a seal, a stale-lock break. Also reached: a torn pid file naming a live process, a marker temp torn before its marker existed, a restart rewriting a torn temp, a clock step inside a checked attempt, runs of two, three and four Neovims, a slot crashed twice, a restart on the dead pid.
 - [ ] (commit 2) One seed run twice gives the same trace.
 
 ### Manual
@@ -102,8 +102,6 @@ scripts/test.sh
 ### Code
 
 **E1.** `test/sim_fs.lua` `S.kill` marks the actor killed, and `S.run` resumes only actors not killed, so a killed actor never runs again.
-
-**E4.** Measured 2026-11-29, before commit 4373d7c, by wrapping `sim_fs.new` in a throwaway runner over `test/test_sim_kill.lua`: the median `S.picks` over the 225 simulations the file made (200 property seeds, fixed tests included) was 1610, the maximum 31131.
 
 ### Lists
 
