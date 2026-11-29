@@ -36,6 +36,11 @@
 --   theirs the simulation's.
 -- - Durable state: beside what processes see, the disk keeps what a power
 --   cut would leave (S.durable, cut by S.power_loss).
+-- - A failing seed: a seed that breaks a property on today's code is a
+--   plugin bug until shown otherwise. No check is weakened to make it
+--   pass, nor any Rule of the clocks (C1-C3), the kill (1-2) or the power
+--   cut (P1-P2): the work stops as blocked with the seed and the steps
+--   that ran, and the plugin's fix is filed first.
 local M = {}
 
 local state = require('review.store.state')
