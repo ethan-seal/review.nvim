@@ -1,8 +1,8 @@
--- Checks of a simulated review (test/sim_fs.lua) after a Neovim is gone, shared
--- by the tests that end one (test_sim_kill.lua, test_sim_power.lua): the
--- comments its files hold, what a lock attempt meets, and how it must end.
--- Each takes the simulation `S`, and what the caller keeps: its context, the
--- trace label.
+-- Checks of a simulated review (test/sim_fs.lua), and helpers for its seeded
+-- runs, shared by the simulated tests (test_sim_*.lua): the trace listing,
+-- the comments its files hold, what a lock attempt meets and how it must
+-- end, the locked function tracked. Each takes the simulation `S`, and what
+-- the caller keeps: its context, the trace label.
 local M = {}
 
 local root = vim.env.QFR_TEST_ROOT
