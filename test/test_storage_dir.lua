@@ -2383,6 +2383,40 @@ storage_test('save of a tracked file writes its snapshot and updates the anchor'
   assert.length(test_helper.log_ops(events, 'update'), 1, 'one update event')
 end)
 
+-- qfr.lua adopt into a repo copies a review whose comments are on files git
+-- commits
+
+-- A plain project `name` (not in a repo) whose old review, in stdpath, holds
+-- one comment on `<name>.txt` written relative to its root and one on the
+-- same file written absolute (as logged before filenames were relative);
+-- returns the root and the review's dir
+local function plain_review(name)
+  local a, file = make_plain(name)
+  local old = stdpath_dir(a)
+  write_absolute_review(old, {
+    { id = 'rel', filename = name .. '.txt', lnum = 1 },
+    { id = 'abs', filename = file, lnum = 2 },
+  })
+  return a, old
+end
+
+storage_test('qfr.lua adopt into a repo copies comments on committable files, at the new root', function()
+  local _, old = plain_review('cfa')
+  local b = make_repo('cfb')
+  vim.fn.writefile({ 'u1', 'u2', 'u3' }, b .. '/cfa.txt')
+  cd(b)
+  restart()
+  local _, store = mods()
+  local ok, res = adopt_review(old)
+  assert.truthy(ok, 'adopted: ' .. tostring(res))
+  local all = by_id(store.all())
+  assert.length(store.all(), 2, 'both comments are adopted')
+  assert.equals(all.rel.filename, b .. '/cfa.txt', 'the relative one, at the new root')
+  assert.equals(all.abs.filename, b .. '/cfa.txt', 'the absolute one, remapped to the new root')
+  assert.length(test_helper.log_ops(repo_dir(b) .. '/events', 'add'), 2, 'both adds are in the repo journal')
+  assert.length(rebases_in(repo_dir(b)), 1, 'one rebase event')
+end)
+
 -- Put the test configuration back for the files that run after this one
 cd(original_cwd)
 vim.env.XDG_DATA_HOME = original_data_home
