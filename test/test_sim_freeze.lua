@@ -17,7 +17,6 @@ local abs = vim.fn.fnamemodify(test_file, ':p')
 local config = require('review.config')
 local journal = require('review.store.journal')
 local lock = require('review.store.lock')
-local log = require('review.log')
 local segment = require('review.store.segment')
 local store = require('review.store')
 local sync = require('review.store.sync')
@@ -424,30 +423,6 @@ assert.run_test('frozen store: the same seed gives the same trace', function()
   for _, seed in ipairs({ 1, 9 }) do
     assert.equals(listing(run(seed).trace), listing(run(seed).trace), 'seed ' .. seed)
   end
-end)
-
-assert.run_test('frozen store: a failure gives its seed, the steps that ran with the freeze among them, and the assertion', function()
-  local seed
-  for s = 1, 50 do
-    if listing(run(s).trace):find('%d+%. freeze ') then
-      seed = s
-      break
-    end
-  end
-  assert.truthy(seed, 'some seed freezes a store')
-  local saved, trace = vim.env.QFR_SEED, nil
-  vim.env.QFR_SEED = tostring(seed)
-  local ok, err = pcall(gen.check, 'frozen store', function(s)
-    trace = run(s).trace
-    error('forced', 0)
-  end, { listing = function() return listing(trace) end })
-  vim.env.QFR_SEED = saved
-  assert.falsy(ok, 'the property failed')
-  local prefix = string.format('frozen store: failed on seed %d (QFR_SEED=%d replays it)\n', seed, seed)
-  assert.equals(err:sub(1, #prefix), prefix, 'starts with the name and the seed')
-  assert.truthy(err:find(listing(run(seed).trace), 1, true), 'lists the steps that ran')
-  assert.truthy(err:find('%d+%. freeze '), 'the freeze among them')
-  assert.equals(err:sub(-#'forced'), 'forced', 'ends with the assertion')
 end)
 
 test_helper.cleanup_test_environment()

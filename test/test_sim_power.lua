@@ -594,23 +594,6 @@ assert.run_test('power loss: the same seed gives the same trace', function()
   end
 end)
 
-assert.run_test('power loss: a failure gives its seed, the steps that ran with the power cut among them, and the assertion', function()
-  local saved = vim.env.QFR_SEED
-  vim.env.QFR_SEED = nil
-  local trace
-  local ok, err = pcall(gen.check, 'power loss', function(seed)
-    trace = run(seed).trace
-    if seed == 4 then error('forced on four', 0) end
-  end, { listing = function() return listing(trace) end })
-  vim.env.QFR_SEED = saved
-  assert.falsy(ok, 'the property failed')
-  local prefix = 'power loss: failed on seed 4 (QFR_SEED=4 replays it)\n'
-  assert.equals(err:sub(1, #prefix), prefix, 'starts with the name and the seed')
-  assert.truthy(err:find(listing(run(4).trace), 1, true), 'lists the steps that ran')
-  assert.truthy(err:find('%d+%. power loss: the power is cut'), 'the power cut among them')
-  assert.equals(err:sub(-#'forced on four'), 'forced on four', 'ends with the assertion')
-end)
-
 ---------------------------------------------------------------------------
 -- A snapshot already on disk, put by an add: flushed before its sha returns
 

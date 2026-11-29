@@ -595,28 +595,22 @@ end
 --   rewrite writes only bytes every store notices at its next sync; one
 --   behind the tail is seen at the next move-on.
 
-assert.run_test('property: races: a sync that does not reload holds the bytes its reader accepted, and once every actor stops two syncs reach the files\' comments', function()
-  local compared = 0
+assert.run_test('property: races: a sync that does not reload holds the bytes its reader accepted, once every actor stops two syncs reach the files\' comments, and a headed next segment there at the locked sync takes the add', function()
+  local compared, appends = 0, 0
   local regions = { tail = 0, behind = 0, sealed = 0 }
   check_runs('races', { settle = true }, function(res)
     compared = compared + res.compared
+    appends = appends + res.appends
     for k, v in pairs(res.regions) do regions[k] = regions[k] + v end
+    if res.behind then error(res.behind, 0) end
   end)
   assert.truthy(compared > 0, 'some sync was compared')
+  assert.truthy(appends > 0, 'some comment was appended')
   if (vim.env.QFR_SEED or '') == '' then
     for _, region in ipairs({ 'tail', 'sealed' }) do
       assert.truthy(regions[region] > 0, 'some rewrite landed ' .. region .. ': ' .. vim.inspect(regions))
     end
   end
-end)
-
-assert.run_test('property: no append behind: a headed next segment there at the locked sync takes the add', function()
-  local appends = 0
-  check_runs('no append behind', nil, function(res)
-    appends = appends + res.appends
-    if res.behind then error(res.behind, 0) end
-  end)
-  assert.truthy(appends > 0, 'some comment was appended')
 end)
 
 assert.run_test('property: it settles: without git steps, at most two syncs reach the files\' comments', function()
@@ -733,22 +727,6 @@ assert.run_test('simulated journal: the same seed gives the same trace', functio
   for _, seed in ipairs({ 1, 9 }) do
     assert.equals(listing(run(seed, WITH_BACK).trace), listing(run(seed, WITH_BACK).trace), 'seed ' .. seed)
   end
-end)
-
-assert.run_test('simulated journal: a failure gives its seed, the trace that ran and the assertion', function()
-  local saved = vim.env.QFR_SEED
-  vim.env.QFR_SEED = nil
-  local trace
-  local ok, err = pcall(gen.check, 'races', function(seed)
-    trace = run(seed, WITH_BACK).trace
-    if seed == 4 then error('forced on four', 0) end
-  end, { listing = function() return listing(trace) end })
-  vim.env.QFR_SEED = saved
-  assert.falsy(ok, 'the property failed')
-  local prefix = 'races: failed on seed 4 (QFR_SEED=4 replays it)\n'
-  assert.equals(err:sub(1, #prefix), prefix, 'starts with the name and the seed')
-  assert.truthy(err:find(listing(run(4, WITH_BACK).trace), 1, true), 'lists the trace that ran')
-  assert.equals(err:sub(-#'forced on four'), 'forced on four', 'ends with the assertion')
 end)
 
 test_helper.cleanup_test_environment()

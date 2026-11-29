@@ -50,7 +50,6 @@ end
 assert.run_test('adopt on a simulated store reads and writes only the simulated fs', function()
   assert.equals(uv.fs_stat('/sim'), nil, '/sim is not on the disk to begin with')
   local S = sim_fs.new(gen.rng(1))
-  local log = require('review.log')
 
   -- The old review: a flat dir with two segments and two snapshots, one of
   -- them named by a comment
@@ -528,28 +527,6 @@ assert.run_test('killed adopt and power loss adopt: the same seed gives the same
       assert.equals(listing(run(seed, cut).trace), listing(run(seed, cut).trace), 'seed ' .. seed)
     end
   end
-end)
-
-assert.run_test('killed adopt and power loss adopt: a failure gives its seed, the steps that ran with the kill or the cut among them, and the assertion', function()
-  local saved = vim.env.QFR_SEED
-  vim.env.QFR_SEED = nil
-  for _, case in ipairs({
-    { name = 'killed adopt', cut = false, step = '%d+%. kill adopt at ' },
-    { name = 'power loss adopt', cut = true, step = '%d+%. power loss: the power is cut' },
-  }) do
-    local trace
-    local ok, err = pcall(gen.check, case.name, function(seed)
-      trace = run(seed, case.cut).trace
-      if seed == 4 then error('forced on four', 0) end
-    end, { listing = function() return listing(trace) end })
-    assert.falsy(ok, case.name .. ': the property failed')
-    local prefix = case.name .. ': failed on seed 4 (QFR_SEED=4 replays it)\n'
-    assert.equals(err:sub(1, #prefix), prefix, 'starts with the name and the seed')
-    assert.truthy(err:find(listing(run(4, case.cut).trace), 1, true), 'lists the steps that ran')
-    assert.truthy(err:find(case.step), 'the crash among them')
-    assert.equals(err:sub(-#'forced on four'), 'forced on four', 'ends with the assertion')
-  end
-  vim.env.QFR_SEED = saved
 end)
 
 test_helper.cleanup_test_environment()

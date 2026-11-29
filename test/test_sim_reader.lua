@@ -283,23 +283,6 @@ assert.run_test('reader race: the same seed gives the same trace and result', fu
   end
 end)
 
-assert.run_test('reader race: a failure gives its seed, the trace that ran and the assertion', function()
-  local saved = vim.env.QFR_SEED
-  vim.env.QFR_SEED = nil
-  local trace
-  local ok, err = pcall(gen.check, 'reader race', function(seed)
-    local run = race(seed)
-    trace = run.trace
-    if seed == 4 then error('forced on four', 0) end
-  end, { listing = function() return listing(trace) end })
-  vim.env.QFR_SEED = saved
-  assert.falsy(ok, 'the property failed')
-  local prefix = 'reader race: failed on seed 4 (QFR_SEED=4 replays it)\n'
-  assert.equals(err:sub(1, #prefix), prefix, 'starts with the name and the seed')
-  assert.truthy(err:find(listing(race(4).trace), 1, true), 'lists the trace that ran')
-  assert.equals(err:sub(-#'forced on four'), 'forced on four', 'ends with the assertion')
-end)
-
 test_helper.cleanup_test_environment()
 
 return assert

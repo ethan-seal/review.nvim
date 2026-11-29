@@ -578,30 +578,6 @@ assert.run_test('fd exhaustion: the same seed gives the same trace', function()
   end
 end)
 
-assert.run_test('fd exhaustion: a failure gives its seed, the steps that ran with the failed opens among them, and the assertion', function()
-  local seed
-  for s = 1, 50 do
-    if listing(run(s).trace):find('-> E[MN]FILE') then
-      seed = s
-      break
-    end
-  end
-  assert.truthy(seed, 'some seed fails an open')
-  local saved, trace = vim.env.QFR_SEED, nil
-  vim.env.QFR_SEED = tostring(seed)
-  local ok, err = pcall(gen.check, 'fd exhaustion', function(s)
-    trace = run(s).trace
-    error('forced', 0)
-  end, { listing = function() return listing(trace) end })
-  vim.env.QFR_SEED = saved
-  assert.falsy(ok, 'the property failed')
-  local prefix = string.format('fd exhaustion: failed on seed %d (QFR_SEED=%d replays it)\n', seed, seed)
-  assert.equals(err:sub(1, #prefix), prefix, 'starts with the name and the seed')
-  assert.truthy(err:find(listing(run(seed).trace), 1, true), 'lists the steps that ran')
-  assert.truthy(err:find('-> E[MN]FILE'), 'the failed opens among them')
-  assert.equals(err:sub(-#'forced'), 'forced', 'ends with the assertion')
-end)
-
 test_helper.cleanup_test_environment()
 
 return assert

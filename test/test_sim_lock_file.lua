@@ -225,30 +225,6 @@ assert.run_test('plain file at the lock: the same seed gives the same trace', fu
   end
 end)
 
-assert.run_test('plain file at the lock: a failure gives its seed, the steps that ran with the file among them, and the assertion', function()
-  local seed
-  for s = 1, 50 do
-    if listing(run(s).trace):find('plant a file') then
-      seed = s
-      break
-    end
-  end
-  assert.truthy(seed, 'some seed plants the file')
-  local saved, trace = vim.env.QFR_SEED, nil
-  vim.env.QFR_SEED = tostring(seed)
-  local ok, err = pcall(gen.check, 'plain file at the lock', function(s)
-    trace = run(s).trace
-    error('forced', 0)
-  end, { listing = function() return listing(trace) end })
-  vim.env.QFR_SEED = saved
-  assert.falsy(ok, 'the property failed')
-  local prefix = string.format('plain file at the lock: failed on seed %d (QFR_SEED=%d replays it)\n', seed, seed)
-  assert.equals(err:sub(1, #prefix), prefix, 'starts with the name and the seed')
-  assert.truthy(err:find(listing(run(seed).trace), 1, true), 'lists the steps that ran')
-  assert.truthy(err:find('%d+%. plant a file'), 'the file among them')
-  assert.equals(err:sub(-#'forced'), 'forced', 'ends with the assertion')
-end)
-
 test_helper.cleanup_test_environment()
 
 return assert

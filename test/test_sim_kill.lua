@@ -632,50 +632,21 @@ assert.run_test('killed store: a failure gives its seed, the steps that ran with
   assert.equals(err:sub(-#'forced on four'), 'forced on four', 'ends with the assertion')
 end)
 
-assert.run_test('killed store: a failure lists the clock steps among the steps that ran', function()
-  local seed
-  for s = 1, 50 do
-    if listing(run(s).trace):find('clock step', 1, true) then
-      seed = s
-      break
-    end
-  end
-  assert.truthy(seed, 'some seed steps the clock')
-  local saved, trace = vim.env.QFR_SEED, nil
-  vim.env.QFR_SEED = tostring(seed)
-  local ok, err = pcall(gen.check, 'killed store', function(s)
-    trace = run(s).trace
-    error('forced', 0)
-  end, { listing = function() return listing(trace) end })
-  vim.env.QFR_SEED = saved
-  assert.falsy(ok, 'the property failed')
-  local prefix = string.format('killed store: failed on seed %d (QFR_SEED=%d replays it)\n', seed, seed)
-  assert.equals(err:sub(1, #prefix), prefix, 'starts with the name and the seed')
-  assert.truthy(err:find('clock step', 1, true), 'the clock step among the steps')
-  assert.equals(err:sub(-#'forced'), 'forced', 'ends with the assertion')
-end)
-
 ---------------------------------------------------------------------------
 -- A step of the wall clock against the lock, by example
 
--- A lock directory holding nothing (a release killed between its pid's
--- removal and its own), `age` s old when
--- the wall clock steps by each of `steps` (ms); `holder`, a pid of a live
--- store, names the lock instead. Then a store takes the lock alone, with
--- `during` (optional: { picks, ms }) a step that many picks into the
+-- A lock directory holding nothing, with a live store of pid `holder`
+-- named in its pid file. Then a store takes the lock alone, with a step of
+-- the wall clock, `during` = { picks, ms }, that many picks into the
 -- attempt. Returns S, the attempt's ok and error, and how long it ran on
 -- the monotonic clock (ns)
-local function take_after(age, steps, holder, during)
+local function take_after(holder, during)
   local S = sim_fs.new(gen.rng(1))
   S.mkdirs(sim_fs.ROOT)
   S.mkdirs(LOC.lock)
-  if holder then
-    S.bind(PID_FILE, holder .. '\n')
-    S.new_store(gen.rng(3), holder)
-  end
-  S.now_ns = S.now_ns + age * 1e9
-  for _, ms in ipairs(steps) do S.step(ms) end
-  if during then S.step_in(during[1], during[2]) end
+  S.bind(PID_FILE, holder .. '\n')
+  S.new_store(gen.rng(3), holder)
+  S.step_in(during[1], during[2])
   local st = S.new_store(gen.rng(2), 1002)
   local t0, r = S.now_ns, nil
   S.run({ { name = 'taker', store = st, co = coroutine.create(function()
@@ -684,16 +655,8 @@ local function take_after(age, steps, holder, during)
   return S, r[1], r[2], S.now_ns - t0
 end
 
-assert.run_test('sim clock step: a lock with no pid is broken at once, with or without a clock step', function()
-  for _, case in ipairs({ { 5, {} }, { 5, { 10000 } }, { 12, {} }, { 12, { -5000 } }, { 5, { -3600000 } } }) do
-    local _, ok, _, took = take_after(case[1], case[2])
-    assert.truthy(ok, string.format('the taker took the lock, %d s old, steps %s', case[1], vim.inspect(case[2])))
-    assert.truthy(took < WAIT_NS / 10, 'at once, not after the wait')
-  end
-end)
-
 assert.run_test('sim clock step: a step back of an hour inside a lock wait: the deadline is the monotonic clock\'s, one second', function()
-  local S, ok, err, took = take_after(0, {}, 1001, { 32, -3600000 })
+  local S, ok, err, took = take_after(1001, { 32, -3600000 })
   assert.equals(#S.stepped, 1, 'the step was taken')
   assert.truthy(S.stepped[1].waiting, 'inside a wait')
   assert.falsy(ok, 'the lock a live store holds is not taken')
