@@ -33,13 +33,13 @@ updated_at: 2026-11-29T02:02:13Z
 |---|---|---|---|
 | quickfix-review-nvim-fy4w | Run the simulated tests with the review kept in the repo | tests | yes |
 | quickfix-review-nvim-6ttv | Make the tests' waits use fake time so they run fast | tests | yes |
-| quickfix-review-nvim-kjcc (bug) | Stop adds timing out after a Neovim crashed while saving a comment and the clock was then set back | every add after a crash and a clock set back | yes |
-| quickfix-review-nvim-7crw (bug) | Keep a new project's first review after a power cut | the first add in a new project | yes |
-| quickfix-review-nvim-bccp (finding) | Whether a crash or a full disk while a comment is being saved can make every later add time out until the lock folder is deleted: yes, on Linux | every add after such a crash | answered |
-| quickfix-review-nvim-w7n0 (bug) | Clear a lock left by a Neovim killed while taking it, after 10 s | every add after such a crash | yes |
+| quickfix-review-nvim-kjcc (bug) | Stop adding a comment from timing out after a Neovim crashed while saving a comment and the clock was then set back | every comment added after a crash and a clock set back | yes |
+| quickfix-review-nvim-7crw (bug) | Keep a new project's first review after a power cut | the first comment added in a new project | yes |
+| quickfix-review-nvim-bccp (finding) | Whether a crash or a full disk while a comment is being saved can make adding any later comment time out until the lock folder is deleted: yes, on Linux | every comment added after such a crash | answered |
+| quickfix-review-nvim-w7n0 (bug) | Clear a lock left by a Neovim killed while taking it, after 10 s | every comment added after such a crash | yes |
 | quickfix-review-nvim-ypnq | Let the tests set the clock forward or back | tests | after 6ttv, kjcc |
 | quickfix-review-nvim-8dkr | Freeze a simulated Neovim or suspend the machine | tests | after 6ttv, ypnq |
-| quickfix-review-nvim-djkn | Cut the power at any step of a seeded run | tests | after 6ttv, ypnq, fy4w, 7crw |
+| quickfix-review-nvim-djkn | Cut the power at any step of a test run, each replayable with `QFR_SEED` | tests | after 6ttv, ypnq, fy4w, 7crw |
 
 ## Shared hazards
 
