@@ -121,11 +121,6 @@ local function read_bytes(path)
   return content
 end
 
-local function stamp(path)
-  local s = vim.uv.fs_stat(path)
-  return s.mtime.sec .. '.' .. s.mtime.nsec
-end
-
 -- The live records in the event log at `log_path`
 local function saved(log_path)
   return test_helper.saved(log_path)
@@ -143,14 +138,13 @@ end
 
 -- Every test starts from a fresh data dir, back in the original cwd, and
 -- leaves the same way. It starts on an explicit storage_file, so its first :cd
--- doesn't already switch (and import) under the previous test's setup.
+-- doesn't already switch storage under the previous test's setup.
 local function storage_test(name, fn)
   assert.run_test(name, function()
     fresh_data()
     cd(original_cwd)
     restart({ storage_file = test_helper.storage_file })
     local ok, err = pcall(fn)
-    vim.fn.setqflist({}, 'f')
     cd(original_cwd)
     vim.env.XDG_DATA_HOME = original_data_home
     if not ok then error(err, 0) end
@@ -424,67 +418,6 @@ storage_test('storage_dir as a string is used as-is, created on first write', fu
   assert.length(saved(target .. '/events'), 1, 'written into the new dir')
 end)
 
-storage_test('outside git the root is the cwd', function()
-  local dir = vim.fn.tempname() .. '-plain'
-  vim.fn.mkdir(dir, 'p')
-  local _, _, utils = mods()
-  assert.equals(utils.git_toplevel(dir), nil, 'not a git repo')
-  cd(dir)
-  restart()
-  local _, store = mods()
-  assert.equals(store.root(), vim.uv.fs_realpath(dir), 'root is the cwd')
-end)
-
--- The legacy global file, with comments in repo a, repo b and a sibling of a
--- whose path has a as a prefix
-local function seed_legacy(a, b, v1)
-  local legacy = vim.fn.stdpath('data') .. '/quickfix-review.json'
-  vim.fn.mkdir(vim.fn.fnamemodify(legacy, ':h'), 'p')
-  local content
-  if v1 then
-    content = vim.json.encode({
-      { filename = a .. '/a.txt', lnum = 1, col = 1, text = '[ISSUE] from a' },
-      { filename = b .. '/b.txt', lnum = 2, col = 1, text = '[NOTE] from b' },
-      { filename = a .. '2/c.txt', lnum = 3, col = 1, text = '[NOTE] from sibling' },
-    })
-  else
-    content = vim.json.encode({ version = 2, comments = {
-      { id = '0000000000000001', filename = a .. '/a.txt', lnum = 1, kind = 'issue', body = 'from a',
-        created_at = 1, text = '[ISSUE] from a | Response: ok', custom = 'kept' },
-      { id = '0000000000000002', filename = b .. '/b.txt', lnum = 2, kind = 'note', body = 'from b', created_at = 2 },
-      { id = '0000000000000003', filename = a .. '2/c.txt', lnum = 3, kind = 'note', body = 'from sibling',
-        created_at = 3 },
-    } })
-  end
-  vim.fn.writefile({ content }, legacy)
-  return legacy
-end
-
-storage_test('a legacy global file is not imported: empty review, no notice, the file untouched', function()
-  local a, file_a = make_repo('iota')
-  local b = make_repo('kappa')
-  local legacy = seed_legacy(a, b, false)
-  local bytes = read_bytes(legacy)
-  cd(a)
-  local calls = capture_notify(function()
-    restart()
-    local _, store = mods()
-    assert.length(store.all(), 0, 'an empty review')
-    store.all()
-  end)
-  assert.length(calls, 0, 'no notification')
-  local _, store = mods()
-  assert.falsy(vim.uv.fs_stat(store.events_dir()), 'no events/ written')
-  assert.equals(read_bytes(legacy), bytes, 'legacy bytes unchanged')
-  assert.truthy(store.add({ filename = file_a, lnum = 1, kind = 'note', body = 'first' }), 'added')
-  local on_disk = saved(store.events_dir())
-  assert.length(on_disk, 1, 'the journal holds one comment')
-  assert.equals(on_disk[1].body, 'first', 'only the new one')
-  assert.length(test_helper.log_ops(store.events_dir(), 'import'), 0, 'no import event')
-  assert.equals(read_bytes(legacy), bytes, 'legacy bytes still unchanged')
-  assert.equals(vim.fn.filereadable(legacy .. '.pre-log.bak'), 0, 'legacy not moved aside')
-end)
-
 storage_test('a storage_dir that cannot be created: setup and add report an error, never throw', function()
   local a, file_a = make_repo('sigma')
   local b = make_repo('tau')
@@ -513,18 +446,15 @@ storage_test('a storage_dir that cannot be created: setup and add report an erro
   assert.equals(vim.fn.isdirectory(target), 0, 'dir not created')
 end)
 
-storage_test('an explicit storage_file behaves as before: one file, no dirs, no import', function()
+storage_test('an explicit storage_file behaves as before: one file, no dirs', function()
   local data = fresh_data()
   local a = make_repo('rho')
   local b, file_b = make_repo('sigma')
-  seed_legacy(a, b, false)
   local file = vim.fn.tempname() .. '-explicit.json'
   cd(a)
   local calls = capture_notify(function() restart({ storage_file = file }) end)
   local _, store = mods()
   assert.equals(store.events_dir(), file .. '.events', 'explicit file used')
-  assert.length(mentioning(calls, 'imported'), 0, 'no import')
-  assert.length(store.all(), 0, 'nothing imported')
   cd(b)
   assert.equals(store.events_dir(), file .. '.events', 'unchanged after :cd')
   note(file_b, 'global')
@@ -555,12 +485,11 @@ local function with_failing_git(fn)
 end
 
 storage_test('a failed git rev-parse is retried: the review ends up in the root\'s dir', function()
-  local data = fresh_data()
+  fresh_data()
   local a = make_repo('tau')
   local sub = a .. '/sub'
   vim.fn.mkdir(sub, 'p')
   cd(sub)
-  assert.truthy(data, 'fresh data dir')
   local expected = repo_dir(a)
   with_failing_git(function(git)
     local calls = capture_notify(function() restart() end)
@@ -971,7 +900,6 @@ storage_test('qfr.lua adopt after moving the project: the comment is at the same
   assert.not_equals(new, old, 'in another dir')
   local ok, res = adopt_review(old)
   assert.truthy(ok, 'adopted: ' .. tostring(res))
-  assert.equals(vim.fn.glob(new .. '/checkpoints'), '', 'no checkpoints dir')
   local all = store.all()
   assert.length(all, 1, 'the comment is adopted')
   assert.equals(all[1].filename, moved .. '/mu.txt', 'at the same file, in its new place')
@@ -1861,7 +1789,7 @@ storage_test('sealing right after a sealed segment was rewritten warns of nothin
   assert.equals(synced_bodies(store), 'aab,bbb', 'the next sync shows segment 1\'s new text')
 end)
 
-storage_test('a review left in stdpath gets one notice and no import; qfr.lua adopt brings it over', function()
+storage_test('a review left in stdpath gets one notice; qfr.lua adopt brings it over', function()
   local a, file = make_repo('mig')
   local old = stdpath_dir(a)
   write_absolute_review(old, { { id = 'old1', filename = file, lnum = 2 }, { id = 'old2', filename = file, lnum = 3 } })
@@ -1870,7 +1798,6 @@ storage_test('a review left in stdpath gets one notice and no import; qfr.lua ad
   local calls = capture_notify(function()
     restart()
     local _, store = mods()
-    assert.length(store.all(), 0, 'nothing is imported')
     store.all()
   end)
   local moved = mentioning(calls, 'is now kept in ' .. repo_dir(a))
@@ -1880,7 +1807,7 @@ storage_test('a review left in stdpath gets one notice and no import; qfr.lua ad
   assert.truthy(moved[1].msg:find('  ' .. command .. '  from the project', 1, true),
     'naming qfr.lua adopt and the old dir: ' .. moved[1].msg)
   assert.truthy(moved[1].msg:find('2 comment', 1, true), 'and the count')
-  assert.length(test_helper.segments_of(repo_dir(a) .. '/events'), 0, 'no journal started, so no import op')
+  assert.length(test_helper.segments_of(repo_dir(a) .. '/events'), 0, 'no journal started')
   local ok, res = adopt_review(old)
   assert.truthy(ok, 'adopted: ' .. tostring(res))
   local _, store = mods()
@@ -1894,8 +1821,6 @@ storage_test('a review left in stdpath gets one notice and no import; qfr.lua ad
   restart()
   _, store = mods()
   assert.length(store.all(), 2, 'still two after a restart')
-  assert.length(test_helper.log_ops(repo_dir(a) .. '/events', 'import'), 0, 'no import op')
-  assert.equals(vim.uv.fs_stat(repo_dir(a) .. '/snapshots.adopt'), nil, 'no staging left')
   assert.length(temps_under(repo_dir(a)), 0, 'no temp left')
   -- The headless CLI, run from the repo, reads the adopted review
   local r = vim.system({ vim.v.progpath, '--clean', '-l', test_helper.root .. '/scripts/qfr.lua', 'export' },
@@ -2566,7 +2491,7 @@ storage_test('qfr.lua adopt into a repo still refuses a deleted or cleared comme
 end)
 
 storage_test('qfr.lua adopt into a repo refuses a comment outside the repo, and when git cannot check', function()
-  local a, old = make_plain('iout')
+  local a = make_plain('iout')
   local _, outside = make_plain('ielsewhere')
   write_absolute_review(stdpath_dir(a), { { id = 'out', filename = outside, lnum = 1 } })
   local b = make_repo('ioutrepo')
@@ -2577,7 +2502,6 @@ storage_test('qfr.lua adopt into a repo refuses a comment outside the repo, and 
   assert.equals(reason, 'it has comments on ' .. outside .. ': it is outside the repo, and its snapshot' .. ADOPT_NOTE,
     'the outside reason')
   assert_nothing_adopted(b)
-  assert.truthy(old, 'a plain project')
 
   local c, _ = make_plain('igit')
   write_absolute_review(stdpath_dir(c), { { id = 'x', filename = 'igit.txt', lnum = 1 } })

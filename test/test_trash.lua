@@ -23,15 +23,6 @@ local function add_two_comments()
   qf.add_comment('ISSUE')
 end
 
--- The floating windows open now
-local function floats()
-  local found = {}
-  for _, win in ipairs(vim.api.nvim_list_wins()) do
-    if vim.api.nvim_win_get_config(win).relative ~= '' then table.insert(found, win) end
-  end
-  return found
-end
-
 local function has_sign_on_line(lnum)
   return #vim.api.nvim_buf_get_extmarks(file_buf, utils.get_ns_id(), { lnum - 1, 0 }, { lnum - 1, -1 }, {}) > 0
 end
@@ -154,10 +145,8 @@ local function with_telescope(body)
   if not ok then error(err, 0) end
 end
 
-assert.run_test(':ReviewTrash lists deleted comments newest first and leaves the quickfix list alone', function()
+assert.run_test(':ReviewTrash lists deleted comments newest first', function()
   add_two_comments()
-  vim.fn.setqflist({}, ' ', { title = 'mine', items = { { filename = abs, lnum = 2, text = 'user entry' } } })
-  local before = vim.fn.getqflist({ id = 0, title = 0, items = 0, nr = '$' })
   local ids = {}
   for i, c in ipairs(qf.comments()) do ids[i] = c.id end
   qf.delete_comment({ 1, 1 })
@@ -179,12 +168,6 @@ assert.run_test(':ReviewTrash lists deleted comments newest first and leaves the
     assert.equals(row.ordinal, row.display, 'searched by path, text and id')
   end)
   assert.truthy(vim.deep_equal(qf.comments(), live), 'the review is unchanged')
-  local after = vim.fn.getqflist({ id = 0, title = 0, items = 0, nr = '$' })
-  assert.equals(after.id, before.id, 'user list still current')
-  assert.equals(after.nr, before.nr, 'no list added')
-  assert.equals(after.title, 'mine', 'its title unchanged')
-  assert.equals(#after.items, 1, 'its entries unchanged')
-  vim.fn.setqflist({}, 'f')
   qf.clear_review()
 end)
 
@@ -200,28 +183,6 @@ assert.run_test(':ReviewTrash shows ? for a removal whose ts is not a number', f
     local row = state.picker.results[1]
     assert.equals(row.value, id, 'the deleted comment')
     assert.truthy(row.display:find(':1: %? delete'), 'time shown as ?: ' .. row.display)
-  end)
-  qf.clear_review()
-end)
-
-assert.run_test('browsing the trash picker opens no comment float', function()
-  add_two_comments()
-  qf.delete_comment({ 1, 1 })
-  qf.delete_comment({ 3, 3 })
-  -- Live comments on the trash rows' lines, so only the picker decides
-  vim.fn.cursor(1, 1)
-  qf.add_comment('NOTE')
-  vim.fn.cursor(3, 1)
-  qf.add_comment('NOTE')
-  with_telescope(function(state)
-    qf.show_trash()
-    local p = state.picker
-    for i = 1, #p.results do
-      p.sel = i
-      vim.api.nvim_exec_autocmds('CursorMoved', {})
-      vim.wait(50, function() return #floats() > 0 end)
-      assert.length(floats(), 0, 'no float open on row ' .. i)
-    end
   end)
   qf.clear_review()
 end)

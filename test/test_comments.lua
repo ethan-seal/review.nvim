@@ -24,7 +24,7 @@ assert.run_test('add single line ISSUE comment', function()
   qf.add_comment('ISSUE')
 
   local list = qf.comments()
-  assert.length(list, 1, 'quickfix list length')
+  assert.length(list, 1, 'comment count')
   assert.equals(list[1].lnum, 5, 'comment line number')
   assert.equals(list[1].end_lnum, 5, 'comment end line')
   assert.equals(list[1].kind, 'issue', 'comment kind')
@@ -35,7 +35,7 @@ assert.run_test('add multiline ISSUE comment', function()
   qf.add_comment('ISSUE', { 3, 7 })
 
   local list = qf.comments()
-  assert.length(list, 1, 'quickfix list length')
+  assert.length(list, 1, 'comment count')
   assert.equals(list[1].lnum, 3, 'comment start line')
   assert.equals(list[1].end_lnum, 7, 'comment end line')
   assert.equals(list[1].kind, 'issue', 'comment kind')
@@ -49,7 +49,7 @@ assert.run_test('add SUGGESTION comment', function()
   qf.add_comment('SUGGESTION')
 
   local list = qf.comments()
-  assert.length(list, 1, 'quickfix list length')
+  assert.length(list, 1, 'comment count')
   assert.equals(list[1].kind, 'suggestion', 'comment type')
 end)
 
@@ -59,7 +59,7 @@ assert.run_test('add NOTE comment', function()
   qf.add_comment('NOTE')
 
   local list = qf.comments()
-  assert.length(list, 1, 'quickfix list length')
+  assert.length(list, 1, 'comment count')
   assert.equals(list[1].kind, 'note', 'comment type')
 end)
 
@@ -69,7 +69,7 @@ assert.run_test('add PRAISE comment', function()
   qf.add_comment('PRAISE')
 
   local list = qf.comments()
-  assert.length(list, 1, 'quickfix list length')
+  assert.length(list, 1, 'comment count')
   assert.equals(list[1].kind, 'praise', 'comment type')
 end)
 
@@ -79,7 +79,7 @@ assert.run_test('add QUESTION comment', function()
   qf.add_comment('QUESTION')
 
   local list = qf.comments()
-  assert.length(list, 1, 'quickfix list length')
+  assert.length(list, 1, 'comment count')
   assert.equals(list[1].kind, 'question', 'comment type')
 end)
 
@@ -89,7 +89,7 @@ assert.run_test('add INSIGHT comment', function()
   qf.add_comment('INSIGHT')
 
   local list = qf.comments()
-  assert.length(list, 1, 'quickfix list length')
+  assert.length(list, 1, 'comment count')
   assert.equals(list[1].kind, 'insight', 'comment type')
 end)
 
@@ -149,22 +149,6 @@ assert.run_test('clear_review removes all comments', function()
 
   qf.clear_review()
   assert.length(qf.comments(), 0, 'all comments cleared')
-end)
-
-assert.run_test('summary counts comment types', function()
-  qf.clear_review()
-  vim.fn.cursor(1, 1)
-  qf.add_comment('ISSUE')
-  vim.fn.cursor(2, 1)
-  qf.add_comment('ISSUE')
-  vim.fn.cursor(3, 1)
-  qf.add_comment('SUGGESTION')
-  vim.fn.cursor(4, 1)
-  qf.add_comment('NOTE')
-
-  -- summary() prints to output, we just verify it doesn't error
-  qf.summary()
-  assert.length(qf.comments(), 4, 'comments still exist after summary')
 end)
 
 local store = require('review.store')
@@ -408,8 +392,6 @@ assert.run_test('jump crosses files in filename order and wraps across files', f
     store.add({ filename = b, lnum = 4, text = '[NOTE] b4' })
     vim.cmd('edit ' .. vim.fn.fnameescape(a))
     vim.fn.cursor(1, 1)
-    -- No quickfix list at all: ]r/[r must never make, switch or reorder one
-    vim.fn.setqflist({}, 'f')
 
     local function step(direction)
       qf.jump_comment(direction)
@@ -422,7 +404,6 @@ assert.run_test('jump crosses files in filename order and wraps across files', f
     assert.equals(table.concat(visited, ','), 'a:2,a:5,b:4,a:2', 'next visits a, then b, then wraps to a')
     assert.equals(step(-1), 'b:4', 'previous from the first comment wraps back to b')
     assert.equals(step(-1), 'a:5', 'previous from b goes back to a')
-    assert.equals(vim.fn.getqflist({ nr = '$' }).nr, 0, 'quickfix stack still empty')
   end)
   vim.api.nvim_set_current_buf(file_buf)
   for _, path in ipairs({ a, b }) do

@@ -1,5 +1,5 @@
 -- Tests for persistence: the review lives in the plugin, every change is
--- appended to its event log on disk, and the quickfix list is only a view of it
+-- appended to its event log on disk
 local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
 
@@ -20,7 +20,6 @@ local storage_file = test_helper.storage_file
 local log_file = test_helper.segment_path(1)
 
 local function reset()
-  vim.fn.setqflist({}, 'f')
   test_helper.remove_storage()
   qf.clear_review()
 end
@@ -28,11 +27,6 @@ end
 -- The live comments in the log of `path` (default: the test storage file)
 local function saved(path)
   return test_helper.saved(test_helper.events_path(path))
-end
-
--- A version 2 file holding these comments
-local function envelope(list)
-  return vim.json.encode({ version = 2, comments = list })
 end
 
 -- Simulate quitting and reopening Neovim: drop every module and set up again
@@ -99,7 +93,6 @@ assert.run_test('every change is written through to disk', function()
   qf.delete_comment({ 3, 3 })
   assert.length(saved(), 0, 'deletion saved')
   assert.length(test_helper.log_ops(log_file, 'delete'), 1, 'as a delete event')
-  assert.equals(vim.fn.filereadable(storage_file), 0, 'no comments.json written')
   assert.equals(vim.fn.glob(storage_file .. '*.tmp.*'), '', 'no temp files left behind')
   assert.falsy(require('review.store.lock').held(test_helper.flock_path()), 'no lock left behind')
 end)
@@ -140,57 +133,6 @@ assert.run_test('adding after a restart keeps earlier comments', function()
   assert.length(saved(), 2, 'earlier comment not overwritten')
 end)
 
-assert.run_test('replacing the quickfix list does not touch the review', function()
-  reset()
-  vim.fn.cursor(1, 1)
-  qf.add_comment('ISSUE')
-  qf.load_review()
-
-  -- What LSP references or :grep would do
-  vim.fn.setqflist({ { filename = test_file, lnum = 2, text = 'lsp reference' } }, 'r')
-  vim.fn.setqflist({ { filename = test_file, lnum = 4, text = 'grep hit' } }, ' ')
-
-  vim.fn.cursor(5, 1)
-  qf.add_comment('NOTE')
-
-  local list = saved()
-  assert.length(list, 2, 'only review comments saved')
-  assert.equals(list[1].kind, 'issue', 'first comment intact')
-  assert.equals(list[2].kind, 'note', 'second comment intact')
-  assert.equals(vim.fn.getqflist()[1].text, 'grep hit', 'other quickfix list left alone')
-end)
-
-assert.run_test('review commands and load_review leave the quickfix and location lists alone', function()
-  reset()
-  vim.fn.setqflist({}, 'f')
-  vim.fn.setqflist({ { filename = test_file, lnum = 1, text = 'older list' } }, ' ')
-  vim.fn.setqflist({ { filename = test_file, lnum = 1, text = 'one' }, { filename = test_file, lnum = 4, text = 'two' } }, ' ')
-  vim.fn.setqflist({}, 'a', { idx = 2 })
-  vim.fn.setloclist(0, { { filename = test_file, lnum = 3, text = 'loc' } }, ' ')
-  local function lists()
-    local q = vim.fn.getqflist({ id = 0, idx = 0, nr = 0, items = 0 })
-    local stack = vim.fn.getqflist({ nr = '$' }).nr
-    local l = vim.fn.getloclist(0, { id = 0, idx = 0, nr = 0, items = 0 })
-    return { q.id, q.idx, q.nr, #q.items, stack, l.id, l.idx, l.nr, #l.items }
-  end
-  local before = lists()
-
-  vim.fn.cursor(2, 1)
-  qf.add_comment('SUGGESTION')
-  qf.load_review()
-  vim.fn.cursor(3, 1)
-  qf.add_comment('NOTE')
-  qf.delete_comment({ 3, 3 })
-  qf.restore_comment()
-  qf.load_review()
-
-  assert.truthy(vim.deep_equal(lists(), before), 'lists, selection and history unchanged: '
-    .. vim.inspect(lists()) .. ' vs ' .. vim.inspect(before))
-  assert.length(qf.comments(), 2, 'review loaded')
-  vim.fn.setqflist({}, 'f')
-  vim.fn.setloclist(0, {}, 'f')
-end)
-
 assert.run_test('changes made on disk are picked up', function()
   reset()
   vim.fn.cursor(1, 1)
@@ -222,43 +164,6 @@ assert.run_test('clearing persists', function()
   local trash = vim.tbl_values(require('review.store').trash())
   assert.length(trash, 1, 'the cleared comment is in the trash')
   assert.equals(trash[1].kind, 'issue', 'with its content')
-end)
-
-assert.run_test('an existing storage_file JSON is ignored: empty review, no notice, the file untouched', function()
-  reset()
-  local abs = vim.fn.fnamemodify(test_file, ':p')
-  local json = envelope({
-    { id = '00000000000000e1', filename = abs, lnum = 1, end_lnum = 1, kind = 'issue', body = 'old',
-      created_at = 1700000000 },
-  })
-  local fh = io.open(storage_file, 'wb')
-  fh:write(json)
-  fh:close()
-
-  local calls = capture_notify(function()
-    qf = restart()
-    assert.length(qf.comments(), 0, 'an empty review')
-  end)
-  assert.length(calls, 0, 'no notification: ' .. vim.inspect(calls))
-  assert.equals(read_bytes(storage_file), json, 'file untouched')
-  assert.falsy(vim.uv.fs_stat(log_file), 'no journal written')
-
-  calls = capture_notify(function()
-    vim.fn.cursor(2, 1)
-    qf.add_comment('NOTE')
-    vim.api.nvim_exec_autocmds('CursorHold', {})
-    qf.comments()
-  end)
-  assert.length(errors_mentioning(calls, ''), 0, 'no error: ' .. vim.inspect(calls))
-  local on_disk = saved()
-  assert.length(on_disk, 1, 'the journal holds only the new comment')
-  assert.equals(on_disk[1].lnum, 2, 'the new one')
-  assert.length(test_helper.log_ops(log_file, 'import'), 0, 'no import event')
-  qf = restart()
-  assert.length(qf.comments(), 1, 'one comment after a restart')
-  assert.equals(read_bytes(storage_file), json, 'file still untouched')
-  assert.equals(vim.fn.filereadable(storage_file .. '.pre-log.bak'), 0, 'not renamed')
-  os.remove(storage_file)
 end)
 
 assert.run_test('a historical import is skipped on load; adds load, across a restart', function()
@@ -410,7 +315,7 @@ assert.run_test('an add into a read-only storage dir is not reported as added', 
   if not ok then error(err, 0) end
 end)
 
-assert.run_test('a comments.json in an unwritable storage dir: an empty review, and an add fails to lock', function()
+assert.run_test('an add into an unwritable storage dir: an empty review, and the add fails to lock', function()
   local uv = vim.uv or vim.loop
   if uv.getuid and uv.getuid() == 0 then
     print('  (skipped: running as root ignores directory permissions)')
@@ -420,13 +325,6 @@ assert.run_test('a comments.json in an unwritable storage dir: an empty review, 
   local dir = vim.fn.tempname()
   vim.fn.mkdir(dir, 'p')
   local abs = vim.fn.fnamemodify(test_file, ':p')
-  local json = envelope({
-    { id = '00000000000000e1', filename = abs, lnum = 1, end_lnum = 1, kind = 'issue', body = 'one',
-      created_at = 1700000000 },
-  })
-  local fh = io.open(dir .. '/comments.json', 'wb')
-  fh:write(json)
-  fh:close()
   vim.fn.setfperm(dir, 'r-xr-xr-x')
 
   local ok, err = pcall(function()
@@ -448,7 +346,6 @@ assert.run_test('a comments.json in an unwritable storage dir: an empty review, 
     assert.equals(added, false, 'store.add returns false')
     assert.length(errors_mentioning(calls, 'Could not lock'), 1, 'one lock error: ' .. vim.inspect(calls))
     assert.length(errors_mentioning(calls, ''), 1, 'and no other error')
-    assert.equals(read_bytes(dir .. '/comments.json'), json, 'file untouched')
   end)
 
   vim.fn.setfperm(dir, 'rwxr-xr-x')
@@ -711,7 +608,6 @@ end)
 -- Start the review's journal with an add event of each record (raw JSON),
 -- as an older version or another tool would have logged it
 local function seed_logged(...)
-  vim.fn.setqflist({}, 'f')
   test_helper.remove_storage()
   local lines = {}
   for i, json in ipairs({ ... }) do lines[i] = test_helper.add_line(json, i) end

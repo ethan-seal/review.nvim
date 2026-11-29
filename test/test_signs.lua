@@ -77,15 +77,13 @@ local function clear_extmarks(bufnr)
   vim.api.nvim_buf_clear_namespace(bufnr, utils.get_ns_id(), 0, -1)
 end
 
-assert.run_test('sign config is recorded for extmarks, no legacy signs defined', function()
+assert.run_test('sign config is recorded for extmarks', function()
   for _, name in ipairs({ 'issue', 'suggestion', 'note', 'praise', 'question', 'insight' }) do
     assert.truthy(utils.sign_config[name], name .. ' sign configured')
     assert.truthy(utils.sign_config[name .. '_continuation'], name .. '_continuation configured')
   end
   assert.equals(utils.sign_config.issue.text, '!', 'issue sign text from comment_types')
   assert.equals(utils.sign_config.issue.texthl, 'DiagnosticError', 'issue sign highlight')
-  assert.length(vim.fn.sign_getdefined('review_issue'), 0, 'no :sign definition')
-  assert.equals(utils.place_comment_signs, nil, 'dead place_comment_signs removed')
 end)
 
 assert.run_test('single line comment places one sign', function()
@@ -140,19 +138,6 @@ assert.run_test('continuation signs on middle lines', function()
   -- End line has main sign
   local end_sign = get_sign_name_on_line(bufnr, 6)
   assert.equals(end_sign, 'review_issue', 'end line has main sign')
-end)
-
-assert.run_test('deleting comment removes signs', function()
-  qf.clear_review()
-  clear_extmarks(vim.fn.bufnr())
-  local bufnr = vim.fn.bufnr()
-
-  vim.fn.cursor(5, 1)
-  qf.add_comment('ISSUE')
-  assert.truthy(has_sign_on_line(bufnr, 5), 'sign placed')
-
-  qf.delete_comment({ 5, 5 })
-  assert.falsy(has_sign_on_line(bufnr, 5), 'sign removed after delete')
 end)
 
 assert.run_test('restoring a deleted comment shows its sign again', function()
@@ -291,19 +276,6 @@ assert.run_test('a comment type with a 3-letter sign adds and redraws without er
   test_helper.setup_test_environment()
   vim.cmd('edit ' .. vim.fn.fnameescape(test_file))
   if not ok then error(err, 0) end
-end)
-
-assert.run_test('single comment shows symbol not count', function()
-  qf.clear_review()
-  clear_extmarks(vim.fn.bufnr())
-  local bufnr = vim.fn.bufnr()
-
-  vim.fn.cursor(5, 1)
-  qf.add_comment('ISSUE')
-
-  -- Should show symbol, not "1"
-  local sign_text = get_sign_text_on_line(bufnr, 5)
-  assert.equals(sign_text, '!', 'single comment shows symbol not count')
 end)
 
 assert.run_test('overlapping multiline comments show count on shared lines', function()

@@ -278,7 +278,7 @@ assert.run_test('the preview shows the whole wrapped thread, then the numbered c
   if not ok then error(err, 0) end
 end)
 
-assert.run_test('Enter opens a shifted comment with its preview and leaves the quickfix list alone', function()
+assert.run_test('Enter opens a shifted comment with its preview', function()
   local path = vim.fn.tempname() .. '-picked.txt'
   vim.fn.writefile({ 'a', 'b', 'c', 'd', 'e' }, path)
   local function floats()
@@ -296,11 +296,6 @@ assert.run_test('Enter opens a shifted comment with its preview and leaves the q
     vim.api.nvim_set_current_buf(home)
     vim.cmd('bwipeout! ' .. buf)
     vim.fn.writefile({ 'x', 'y', 'a', 'b', 'c', 'd', 'e' }, path)
-    vim.fn.setqflist({}, 'f')
-    vim.fn.setqflist({}, ' ', { title = 'other', items = {
-      { filename = path, lnum = 1, text = 'one' }, { filename = path, lnum = 2, text = 'two' } } })
-    vim.fn.setqflist({}, 'a', { idx = 2 })
-    local before = vim.fn.getqflist({ id = 0, idx = 0, items = 0, nr = '$' })
     with_telescope(function(state)
       qf.pick()
       assert.length(state.picker.results, 1, 'one row')
@@ -312,14 +307,8 @@ assert.run_test('Enter opens a shifted comment with its preview and leaves the q
       vim.fn.fnamemodify(path, ':p'), 'in the picked file')
     assert.equals(vim.fn.line('.'), 5, 'on the shifted line')
     assert.length(floats(), 1, 'preview open')
-    local after = vim.fn.getqflist({ id = 0, idx = 0, items = 0, nr = '$' })
-    assert.equals(after.id, before.id, 'same list current')
-    assert.equals(after.idx, 2, 'selection unchanged')
-    assert.equals(#after.items, 2, 'entries unchanged')
-    assert.equals(after.nr, before.nr, 'stack depth unchanged')
   end)
   vim.api.nvim_exec_autocmds('CursorMoved', {})
-  vim.fn.setqflist({}, 'f')
   pcall(vim.cmd, 'bwipeout! ' .. vim.fn.fnameescape(path))
   os.remove(path)
   qf.clear_review()

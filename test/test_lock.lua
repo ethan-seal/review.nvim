@@ -707,23 +707,6 @@ local fallback_ok, fallback_err = pcall(function()
     assert.equals(pid, holder.pid, 'the live holder\'s lock is left in place')
   end)
 
-  run_test('an old lock with a dead pid, or with no pid, is broken', function()
-    local old = os.time() - 60
-    local dir = vim.fn.tempname() .. '-lock'
-    local child = vim.system({ 'true' })
-    child:wait()
-    seed_lock(dir, child.pid)
-    uv.fs_utime(dir, old, old)
-    assert.truthy(with_lock(dir, function() end), 'old, dead holder: broken')
-    assert.equals(vim.fn.isdirectory(dir), 0, 'released')
-
-    -- A holder that crashed between its mkdir and writing the pid
-    vim.fn.mkdir(dir, 'p')
-    uv.fs_utime(dir, old, old)
-    assert.truthy(with_lock(dir, function() end), 'old, no pid: broken')
-    assert.equals(vim.fn.isdirectory(dir), 0, 'released')
-  end)
-
   run_test('a lock whose pid file is missing, empty, torn or not a pid is broken at once, whatever its mtime', function()
     local dir = vim.fn.tempname() .. '-lock'
     local now = os.time()

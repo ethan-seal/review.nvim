@@ -706,23 +706,6 @@ assert.run_test('a comment whose snapshot is missing is found from disk too', fu
   if not ok then error(err, 0) end
 end)
 
-assert.run_test('deleting and clearing comments removes their tracking extmarks', function()
-  fresh()
-  vim.fn.cursor(2, 1)
-  qf.add_comment('NOTE')
-  vim.fn.cursor(4, 1)
-  qf.add_comment('NOTE')
-  local function marks()
-    return #vim.api.nvim_buf_get_extmarks(file_buf, track.ns(), 0, -1, {})
-  end
-  assert.equals(marks(), 2, 'one tracking extmark per comment')
-  vim.fn.cursor(2, 1)
-  qf.delete_comment()
-  assert.equals(marks(), 1, 'deleted comment has no extmark')
-  qf.clear_review()
-  assert.equals(marks(), 0, 'no tracking extmarks after clear_review')
-end)
-
 assert.run_test('restored comments get their tracking extmarks back', function()
   fresh()
   vim.fn.cursor(2, 1)

@@ -60,10 +60,8 @@ M.root = vim.env.QFR_TEST_ROOT
 M.storage_file = vim.fn.tempname() .. '-review.json'
 
 -- The journal (events) and the lock of a review kept in the explicit
--- storage file `file` (see store/location.lua), and where an older version
--- of the plugin kept its checkpoints
+-- storage file `file` (see store/location.lua)
 function M.events_path(file) return (file or M.storage_file) .. '.events' end
-function M.checkpoints_path(file) return (file or M.storage_file) .. '.checkpoints' end
 -- Segment `n` (default 1) of the journal of `file`
 function M.segment_path(n, file) return string.format('%s/%06d.jsonl', M.events_path(file), n or 1) end
 function M.lock_path(file) return (file or M.storage_file) .. '.lock' end
@@ -81,7 +79,6 @@ function M.remove_storage(file)
   os.remove(M.flock_path(file))
   vim.fn.delete(file .. '.snapshots', 'rf')
   vim.fn.delete(M.events_path(file), 'rf')
-  vim.fn.delete(M.checkpoints_path(file), 'rf')
   for _, p in ipairs(vim.fn.glob(M.events_path(file) .. '.tmp.*', true, true)) do os.remove(p) end
 end
 
@@ -149,65 +146,6 @@ function M.saved(events)
   local state = reduce.new()
   for _, r in ipairs(M.log_records(events or M.events_path())) do reduce.apply(state, r) end
   return state.comments
-end
-
--- Plant the checkpoint files an older version of the plugin left in `dir`
--- for the journal `events` (an events dir), as of its bytes now: a valid
--- one at the end of its last segment (the replayed state, real content
--- hashes and refs), one of a stale state_v, a corrupt one and a writer's
--- temp file. Built by hand, in the format such a version wrote
--- (STATE_VERSION 4), so nothing of this plugin is needed to make them.
--- Returns: { valid, stale, corrupt, tmp } (their paths)
-function M.plant_checkpoints(dir, events)
-  local segs = M.segments_of(events)
-  local last = segs[#segs]
-  local function bytes(path)
-    local fh = assert(io.open(path, 'rb'))
-    local data = fh:read('*a')
-    fh:close()
-    return data
-  end
-  local data = bytes(last.path)
-  local sealed = {}
-  for i = 1, #segs - 1 do
-    local b = bytes(segs[i].path)
-    sealed[i] = { size = #b, sha = vim.fn.sha256(b) }
-  end
-  local refs, seen = {}, {}
-  local nl = data:find('\n', 1, true)
-  for sha in data:sub(nl + 1):gmatch('%f[%x]' .. ('%x'):rep(64) .. '%f[^%x]') do
-    if not seen[sha:lower()] then
-      seen[sha:lower()] = true
-      table.insert(refs, sha:lower())
-    end
-  end
-  local reduce = require('review.reduce')
-  local state = reduce.new()
-  for _, r in ipairs(M.log_records(events)) do reduce.apply(state, r) end
-  local header = vim.json.decode(data:sub(1, nl - 1))
-  local _, lines = data:gsub('\n', '')
-  local function doc(state_v)
-    return vim.json.encode({
-      v = 3, state_v = state_v, journal_id = header.journal_id, seg = last.n, offset = #data, lines = lines,
-      state = { comments = state.comments, trash = vim.empty_dict(), removed = {} }, imports = {}, refs = refs,
-      prefix_sha = vim.fn.sha256(data), sealed = sealed,
-    })
-  end
-  vim.fn.mkdir(dir, 'p')
-  local function put(name, content)
-    local path = dir .. '/' .. name
-    local fh = assert(io.open(path, 'wb'))
-    fh:write(content)
-    fh:close()
-    return path
-  end
-  local name = string.format('%06d-%012d.json', last.n, #data)
-  return {
-    valid = put(name, doc(4)),
-    stale = put(string.format('%06d-%012d.json', last.n, #data - 1), doc(3)),
-    corrupt = put(string.format('%06d-%012d.json', last.n + 1, 1), '{not json'),
-    tmp = put(name .. '.tmp.4194303', 'x'),
-  }
 end
 
 function M.setup_test_environment()
@@ -475,15 +413,6 @@ function M.rewrite_before(mod, name, on, file, bytes, nth)
   end
   function handle.restore() mod[name] = original end
   return handle
-end
-
-function M.print_comments()
-  local list = review.comments()
-  print('Review (' .. #list .. ' comments):')
-  for i, item in ipairs(list) do
-    print(string.format('  %d. %s:%d-%d - %s',
-      i, vim.fn.fnamemodify(item.filename, ':.'), item.lnum, item.end_lnum or item.lnum, require('review.store').headline(item)))
-  end
 end
 
 return M

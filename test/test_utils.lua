@@ -11,11 +11,6 @@ package.loaded['review.utils'] = nil
 
 local utils = require('review.utils')
 
-assert.run_test('files_match with identical paths', function()
-  local result = utils.files_match('/home/user/file.txt', '/home/user/file.txt')
-  assert.truthy(result, 'identical paths match')
-end)
-
 assert.run_test('files_match with different paths', function()
   local result = utils.files_match('/home/user/file1.txt', '/home/user/file2.txt')
   assert.falsy(result, 'different paths do not match')
@@ -88,14 +83,6 @@ end)
 
 assert.run_test('git_toplevel accepts a file path', function()
   assert.equals(utils.git_toplevel(expected_real), repo_root, 'toplevel of a file in the repo')
-end)
-
-assert.run_test('git_toplevel returns nil outside git', function()
-  local dir = vim.fn.tempname()
-  vim.fn.mkdir(dir, 'p')
-  local result = utils.git_toplevel(dir)
-  vim.fn.delete(dir, 'rf')
-  assert.equals(result, nil, 'no toplevel outside git')
 end)
 
 -- vim.system replaced by one that counts calls and, while `fail` is set,

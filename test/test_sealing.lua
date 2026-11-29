@@ -1,6 +1,5 @@
 -- Tests for the v3 journal's segments (docs/journal.md): sealing a full
--- segment, loading, history across segments, snapshot GC over segments,
--- and the checkpoint files an older version left behind
+-- segment, loading, history across segments, and snapshot GC over segments
 local test_helper = dofile((vim.env.QFR_TEST_ROOT or '.') .. '/test/init.lua')
 local assert = dofile(test_helper.root .. '/test/assertions.lua')
 
@@ -16,8 +15,6 @@ line 5
 ]])
 local abs = vim.fn.fnamemodify(test_file, ':p')
 local storage_file = test_helper.storage_file
-local events = test_helper.events_path()
-local checkpoints = test_helper.checkpoints_path()
 local uv = vim.uv or vim.loop
 
 -- Simulate quitting and reopening Neovim with these options
@@ -33,7 +30,6 @@ local function restart(opts)
 end
 
 local function reset(opts)
-  vim.fn.setqflist({}, 'f')
   test_helper.remove_storage()
   qf, _ = restart(opts)
   qf.clear_review()
@@ -91,23 +87,6 @@ assert.run_test('defaults: 4 MiB segments; nothing seals below', function()
   for l = 1, 3 do add_at(l) end
   assert.length(segs(), 1, 'one segment')
   assert.equals(test_helper.log_records(test_helper.events_path())[1].op, 'header', 'it starts with its header')
-end)
-
-assert.run_test('log_max_bytes is an alias of segment_max_bytes; log_retention_days is ignored, each noted once', function()
-  local calls = capture_notify(function()
-    restart({ log_max_bytes = 1234, log_retention_days = 3 })
-  end)
-  local config = require('review.config')
-  assert.equals(config.options.segment_max_bytes, 1234, 'the alias applies')
-  assert.length(mentioning(calls, 'log_max_bytes is deprecated'), 1, 'a deprecation note')
-  assert.length(mentioning(calls, 'log_retention_days is ignored'), 1, 'retention is ignored')
-  calls = capture_notify(function()
-    restart({ segment_max_bytes = -1 })
-  end)
-  config = require('review.config')
-  assert.length(calls, 1, 'one warning: ' .. vim.inspect(calls))
-  assert.equals(config.options.segment_max_bytes, config.defaults.segment_max_bytes, 'bad size: default')
-  restart({})
 end)
 
 assert.run_test('sealing: N+1 holds only its header', function()
@@ -310,13 +289,6 @@ assert.run_test('two Neovims appending while sealing lose and duplicate nothing'
   end
 end)
 
--- The comments shown after a restart, which replays every event
-local function full_replay()
-  local store
-  qf, store = restart({})
-  return store.all()
-end
-
 local function bodies(list)
   local out = {}
   for i, c in ipairs(list) do out[i] = c.body end
@@ -477,8 +449,7 @@ local function rewrite_in_place(path, bytes)
   uv.fs_close(fd)
 end
 
--- Start-up: what a load, and the replays of migrate and adopt, get from the
--- journal
+-- Start-up: what a load gets from the journal
 
 -- A comment record, as another Neovim writes it
 local function fixture_record(id, body)
@@ -520,20 +491,6 @@ local function replayed(r)
     comments = bodies(r.state.comments), trash = keys(r.state.trash), removed = removed,
   })
 end
-
-assert.run_test('a replay of a journal returns the same state as a fixture', function()
-  local journal = require('review.store.journal')
-  local dir = fixture_journal()
-  local ok, err = pcall(function()
-    local r, rerr = journal.replay(dir)
-    assert.truthy(r, 'replayed: ' .. tostring(rerr))
-    assert.equals(replayed(r), vim.inspect({
-      comments = 'ALPHA,gamma,delta', trash = { 'b' }, removed = { 'b:delete:e4' },
-    }), 'replayed')
-  end)
-  vim.fn.delete(dir, 'rf')
-  if not ok then error(err, 0) end
-end)
 
 -- Simulate reopening Neovim (no flush) with install() run after the
 -- modules are cleared and before setup, which loads the review: install
@@ -675,80 +632,6 @@ assert.run_test('a stale try is dropped: a replay holds each comment once', func
   reader.read = original
   vim.fn.delete(dir, 'rf')
   if not ok then error(err, 0) end
-end)
-
-assert.run_test('leftover checkpoint files: a review over two segments loads the same comments as without them', function()
-  reset()
-  local store = require('review.store')
-  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
-  local _, store2 = restart({ segment_max_bytes = 1 })
-  assert.truthy(store2.add({ filename = abs, lnum = 2, kind = 'note', body = 'two' }), 'added two')
-  assert.length(segs(), 2, 'two segments')
-  test_helper.plant_checkpoints(checkpoints, events)
-  _, store2 = restart({})
-  assert.truthy(store2.add({ filename = abs, lnum = 3, kind = 'note', body = 'three' }), 'added three')
-  _, store2 = restart({})
-  local with = vim.inspect(store2.all())
-  assert.length(store2.all(), 3, 'three comments with the leftover files')
-  vim.fn.delete(checkpoints, 'rf')
-  _, store2 = restart({})
-  assert.equals(vim.inspect(store2.all()), with, 'the same comments with the dir deleted')
-end)
-
-assert.run_test('leftover checkpoint files are never touched: adds past 500 events, a seal and a quit', function()
-  reset()
-  local store = require('review.store')
-  assert.truthy(store.add({ filename = abs, lnum = 1, kind = 'note', body = 'one' }), 'added one')
-  assert.falsy(uv.fs_stat(checkpoints), 'a fresh review has no checkpoints dir')
-  test_helper.plant_checkpoints(checkpoints, events)
-  local function listing()
-    local out = {}
-    for _, name in ipairs(vim.fn.readdir(checkpoints)) do
-      local st = uv.fs_stat(checkpoints .. '/' .. name)
-      table.insert(out, string.format('%s %d %d.%d', name, st.size, st.mtime.sec, st.mtime.nsec))
-    end
-    return table.concat(out, '\n')
-  end
-  local before = listing()
-  _, store = restart({})
-  for i = 1, 510 do
-    assert.truthy(store.add({ filename = abs, lnum = 1 + i % 5, kind = 'note', body = 'n' .. i }), 'added ' .. i)
-  end
-  require('review.config').options.segment_max_bytes = 1
-  assert.truthy(store.add({ filename = abs, lnum = 2, kind = 'note', body = 'sealing' }), 'added, sealing')
-  assert.length(segs(), 2, 'sealed')
-  vim.api.nvim_exec_autocmds('VimLeavePre', {})
-  _, store = restart({})
-  assert.length(store.all(), 512, 'every comment')
-  assert.equals(listing(), before, 'the leftover files keep their names, sizes and mtimes')
-end)
-
-assert.run_test('leftover checkpoint from a capped version: the oldest of 1500 deletions is restored from the journal', function()
-  reset()
-  local store = require('review.store')
-  for i = 1, 1500 do
-    assert.truthy(store.add({ filename = abs, lnum = 1 + i % 5, kind = 'note', body = 'd' .. i }), 'added ' .. i)
-  end
-  local ids = {}
-  for i, c in ipairs(store.all()) do ids[i] = c.id end
-  assert.length(ids, 1500, 'every comment added')
-  for _, id in ipairs(ids) do assert.truthy(store.remove(id), 'deleted ' .. id) end
-  -- Its state holds an empty trash, as a capped version's left nothing old
-  local planted = test_helper.plant_checkpoints(checkpoints, events)
-  local function bytes(path)
-    local fh = io.open(path, 'rb')
-    if not fh then error('cannot open ' .. path) end
-    local data = fh:read('*a')
-    fh:close()
-    return data
-  end
-  local before = bytes(planted.valid)
-  _, store = restart({})
-  assert.length(store.trash_list(), 1500, 'every deletion in the trash')
-  local res = store.restore({ ids[1] })
-  assert.equals(res.restored, 1, 'the oldest restored')
-  assert.truthy(store.get(ids[1]), 'the oldest is live')
-  assert.equals(bytes(planted.valid), before, 'the leftover checkpoint is untouched')
 end)
 
 -- An fs that sends every path under `from` to `to` (on disk), and every

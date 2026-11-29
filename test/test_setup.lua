@@ -352,7 +352,6 @@ assert.run_test('commands work before setup()', function()
       assert.truthy(cok, ':' .. cmd .. ' does not error: ' .. tostring(cerr))
     end
     vim.ui.input = original_input
-    assert.equals(vim.fn.exists(':ReviewAdopt'), 0, ':ReviewAdopt is gone (qfr.lua adopt replaces it)')
   end)
   vim.fn.setreg = original_setreg
   os.remove(storage_file)
@@ -523,14 +522,6 @@ assert.run_test('keymaps = false: setup completes with no plugin maps', function
   end)
   test_helper.setup_test_environment()
   if not ok then error(err, 0) end
-end)
-
-assert.run_test(':ReviewSave, its map and save_review() are gone', function()
-  local ok, err = pcall(vim.cmd, 'ReviewSave')
-  assert.falsy(ok, ':ReviewSave fails')
-  assert.truthy(tostring(err):find('E492: Not an editor command: ReviewSave', 1, true), 'E492: ' .. tostring(err))
-  assert.equals(vim.fn.maparg('<leader>cw', 'n'), '', 'no map at <leader>cw')
-  assert.equals(qf.save_review, nil, 'save_review is nil')
 end)
 
 assert.run_test('keymaps.save warns once and maps nothing; keymaps = false warns nothing', function()

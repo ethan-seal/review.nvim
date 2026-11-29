@@ -16,7 +16,7 @@ local storage_file = test_helper.storage_file
 local events = test_helper.events_path()
 local uv = vim.uv or vim.loop
 
--- Simulate quitting (with no checkpoint) and reopening Neovim
+-- Simulate quitting and reopening Neovim
 local function restart()
   for name, _ in pairs(package.loaded) do
     if name:match('^review') then package.loaded[name] = nil end
@@ -28,7 +28,6 @@ end
 
 -- A fresh instance with no review on disk
 local function fresh_review()
-  vim.fn.setqflist({}, 'f')
   test_helper.remove_storage()
   return restart()
 end

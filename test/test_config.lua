@@ -97,12 +97,7 @@ assert.run_test('options hold the defaults before setup()', function()
   end
   assert.equals(fresh.options.storage_file, nil, 'no storage_file by default')
   assert.equals(fresh.options.storage_dir, nil, 'default storage_dir')
-  assert.equals(fresh.options.auto_show, nil, 'no auto_show option')
   assert.equals(fresh.options.segment_max_bytes, 4 * 1024 * 1024, 'seal segments at 4 MiB')
-  assert.equals(fresh.options.checkpoint_every, nil, 'no checkpoint interval')
-  assert.equals(fresh.options.checkpoint_keep, nil, 'no checkpoint count')
-  assert.equals(fresh.options.log_max_bytes, nil, 'no v2 rotation option')
-  assert.equals(fresh.options.log_retention_days, nil, 'no retention option')
 end)
 
 assert.run_test('a bad segment_max_bytes falls back with a warning; a good one is kept; v2 ones are deprecated', function()
