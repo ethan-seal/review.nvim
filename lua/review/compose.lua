@@ -12,7 +12,8 @@
 --   subject  what is being saved, for messages ('the comment')
 --   verb     what is done to it ('edited'), for messages
 --   write    function(text, kind) -> 'saved' | 'unchanged' | 'gone', message
---            (optional, printed), or nil and a reason (a string, optional)
+--            (optional, printed, except after 'gone', which keeps the text
+--            and warns), or nil and a reason (a string, optional)
 local M = {}
 
 local config = require('review.config')
@@ -38,15 +39,22 @@ function M.keep_and_warn(subject, verb, text, reason)
 end
 
 -- Run the target's write on `text`. Returns whether the float may close:
--- true after a save, nothing to change, or a comment that is gone (their
--- message is printed, after `close` when given); false after a refusal, which
--- keeps the text and warns.
+-- true after a save, nothing to change, or a comment that is gone (a save's
+-- message is printed, after `close` when given; a gone comment keeps the text
+-- and warns, before `close`); false after a refusal, which keeps the text and
+-- warns.
 function M.submit(target, text, kind, close)
   local result, msg = target.write(text, kind)
   if result == nil then
     -- The float stays open: with the register, the only copy of the text
     M.keep_and_warn(target.subject, target.verb, text, msg)
     return false
+  end
+  if result == 'gone' then
+    -- Kept before the float closes, so the close does not warn again
+    M.keep_and_warn(target.subject, target.verb, text, 'the comment no longer exists')
+    if close then close() end
+    return true
   end
   if close then close() end
   if msg and msg ~= '' then print(msg) end

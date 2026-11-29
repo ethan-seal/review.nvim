@@ -1973,6 +1973,8 @@ assert.run_test('compose.submit closes after a save and keeps the text after a r
     r.unchanged = compose.submit(target('unchanged'), 'text')
     r.boom = compose.submit(target(nil, 'boom'), 'kept text')
     local boom_reg = vim.fn.getreg('"')
+    r.gone = compose.submit(target('gone', 'ignored'), 'gone text')
+    r.gone_reg = vim.fn.getreg('"')
     r.bare = compose.submit(target(nil), 'bare text')
     r.boom_reg = boom_reg
     return r
@@ -1986,7 +1988,11 @@ assert.run_test('compose.submit closes after a save and keeps the text after a r
   assert.equals(results.boom_reg, 'kept text', 'the text is in register "')
   assert.equals(results.bare, false, 'a refusal without a reason keeps the float')
   assert.equals(warned[1], 'review: the reply was not saved (boom); the text is in register "', 'reason warned')
-  assert.equals(warned[2], 'review: the reply was not saved (the review could not be changed); the text is in register "',
+  assert.equals(warned[2], 'review: the reply was not saved (the comment no longer exists); the text is in register "',
+    'gone warned')
+  assert.equals(results.gone, true, 'a gone comment may close')
+  assert.equals(results.gone_reg, 'gone text', 'the gone text is in register "')
+  assert.equals(warned[3], 'review: the reply was not saved (the review could not be changed); the text is in register "',
     'fallback reason')
   assert.equals(vim.fn.getreg('"'), 'bare text', 'the last refusal is in register "')
 end)

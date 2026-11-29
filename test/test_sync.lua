@@ -139,9 +139,13 @@ assert.run_test(':ReviewEdit on a comment another Neovim deleted says so and log
   local still_open = vim.api.nvim_win_is_valid(win)
   if is_editor and still_open then pcall(vim.api.nvim_win_close, win, true) end
   if not ok then error(printed, 0) end
-  assert.truthy(vim.tbl_contains(printed, 'Comment no longer exists'), 'says so: ' .. vim.inspect(printed))
+  assert.length(printed, 0, 'nothing printed: ' .. vim.inspect(printed))
   assert.falsy(still_open, 'editor float closed')
-  assert.length(notified, 0, 'no error or warning')
+  assert.length(notified, 1, 'exactly one warning: ' .. vim.inspect(notified))
+  assert.equals(notified[1].msg,
+    'review: the comment was not edited (the comment no longer exists); the text is in register "', 'says so')
+  assert.equals(notified[1].level, vim.log.levels.WARN, 'a warning')
+  assert.equals(vim.fn.getreg('"'), 'too late', 'the text is in register "')
   assert.length(test_helper.log_ops(log_file, 'update'), 0, 'no update logged')
   reset()
 end)

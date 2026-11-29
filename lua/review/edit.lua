@@ -522,7 +522,7 @@ local function open_editor(id, comment)
     write = function(text, kind)
       local result, err = store.edit(id, text, kind)
       if result == 'edited' then return 'saved', 'Comment edited' end
-      if result == 'missing' then return 'gone', 'Comment no longer exists' end
+      if result == 'missing' then return 'gone' end
       if result == nil then return nil, err end
       return result
     end,
