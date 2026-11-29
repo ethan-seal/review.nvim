@@ -167,6 +167,75 @@ local function refusal(loc, old)
   return nil, info, replace
 end
 
+-- Build the journal to adopt in the new dir `staging` (made in
+-- `staging_dir`): a copy of each of `info.segs` of `old`, a rebase event to
+-- `from_root` when there is one, and in the repo the events/.gitattributes
+-- marker; then move it to `loc.events`, an empty journal (`replace`) aside.
+-- A failure leaves `staging` for the caller to delete; the repo's marker,
+-- moved into it, is put back here.
+-- Returns: true and the path an empty journal was moved aside to (or nil), or
+-- false and a reason
+local function stage_and_move(loc, old, info, replace, from_root, staging_dir, tmp_dir, staging)
+  if not pcall(vim.fn.mkdir, staging, 'p') or vim.fn.isdirectory(staging) == 0 then
+    return false, 'Could not create ' .. staging
+  end
+  for _, n in ipairs(info.segs) do
+    local cp, cerr = copy_file(segment.path(old.events, n), segment.path(staging, n))
+    if not cp then return false, cerr end
+  end
+  if from_root then
+    local last = segment.path(staging, info.segs[#info.segs])
+    local lmode = bit.band((uv.fs_stat(last) or { mode = 420 }).mode, 511)
+    local aok, aerr = log.append(last, { log.event('rebase', { from_root = from_root }) }, lmode)
+    if not aok then return false, 'Could not write to ' .. last .. ': ' .. tostring(aerr) end
+  end
+  -- In the repo, events/.gitattributes moves with the journal: the
+  -- existing one (its bytes kept) into the staging dir, else a new one,
+  -- so the adopted events/ is still marked (and an events/ holding only
+  -- it can be replaced). Moved back if the journal can't be moved in.
+  local marker, staged_marker, marker_moved
+  if loc.in_repo then
+    marker, staged_marker = loc.events .. '/.gitattributes', staging .. '/.gitattributes'
+    if uv.fs_lstat(marker) then
+      local mv, merr = uv.fs_rename(marker, staged_marker)
+      if not mv then return false, 'Could not move ' .. marker .. ': ' .. tostring(merr) end
+      marker_moved = true
+    else
+      local res, cerr = segment.create_file(staged_marker, location.GITATTRIBUTES, 420,
+        segment.tmp_for(staged_marker, tmp_dir))
+      if not res then return false, tostring(cerr) end
+    end
+  end
+  local function restore_marker()
+    if not marker_moved then return end
+    if vim.fn.isdirectory(loc.events) == 0 then pcall(vim.fn.mkdir, loc.events, 'p') end
+    uv.fs_rename(staged_marker, marker)
+  end
+  segment.fsync_dir(staging)
+  -- An empty journal (see empty_journal) is moved aside, and put back if
+  -- the new one can't be moved in; an empty events/ (a review never
+  -- written to) is replaced
+  local aside
+  if replace then
+    aside = staging_dir .. '/events.replaced-' .. state.pid()
+    vim.fn.delete(aside, 'rf')
+    local moved, merr = uv.fs_rename(loc.events, aside)
+    if not moved then
+      restore_marker()
+      return false, 'Could not move ' .. loc.events .. ' aside: ' .. tostring(merr)
+    end
+  elseif uv.fs_stat(loc.events) then
+    uv.fs_rmdir(loc.events)
+  end
+  local renamed, rerr = uv.fs_rename(staging, loc.events)
+  if not renamed then
+    if aside then uv.fs_rename(aside, loc.events) end
+    restore_marker()
+    return false, 'Could not move ' .. staging .. ' to ' .. loc.events .. ': ' .. tostring(rerr)
+  end
+  return true, aside
+end
+
 -- Copy the journal of the storage dir `old_dir` into the current project's
 -- (per-project) storage dir, which must hold no review. `old_dir` is read
 -- in its own layout (see location_of). Both reviews' locks are held while
@@ -209,76 +278,10 @@ function M.adopt(old_dir)
       local staging_dir = tmp_dir or loc.dir
       local staging = staging_dir .. '/events.adopt-' .. state.pid()
       vim.fn.delete(staging, 'rf')
-      if not pcall(vim.fn.mkdir, staging, 'p') or vim.fn.isdirectory(staging) == 0 then
-        return false, 'Could not create ' .. staging
-      end
-      for _, n in ipairs(info.segs) do
-        local cp, cerr = copy_file(segment.path(old.events, n), segment.path(staging, n))
-        if not cp then
-          vim.fn.delete(staging, 'rf')
-          return false, cerr
-        end
-      end
-      if from_root then
-        local last = segment.path(staging, info.segs[#info.segs])
-        local lmode = bit.band((uv.fs_stat(last) or { mode = 420 }).mode, 511)
-        local aok, aerr = log.append(last, { log.event('rebase', { from_root = from_root }) }, lmode)
-        if not aok then
-          vim.fn.delete(staging, 'rf')
-          return false, 'Could not write to ' .. last .. ': ' .. tostring(aerr)
-        end
-      end
-      -- In the repo, events/.gitattributes moves with the journal: the
-      -- existing one (its bytes kept) into the staging dir, else a new one,
-      -- so the adopted events/ is still marked (and an events/ holding only
-      -- it can be replaced). Moved back if the journal can't be moved in.
-      local marker, staged_marker, marker_moved
-      if loc.in_repo then
-        marker, staged_marker = loc.events .. '/.gitattributes', staging .. '/.gitattributes'
-        if uv.fs_lstat(marker) then
-          local mv, merr = uv.fs_rename(marker, staged_marker)
-          if not mv then
-            vim.fn.delete(staging, 'rf')
-            return false, 'Could not move ' .. marker .. ': ' .. tostring(merr)
-          end
-          marker_moved = true
-        else
-          local res, cerr = segment.create_file(staged_marker, location.GITATTRIBUTES, 420,
-            segment.tmp_for(staged_marker, tmp_dir))
-          if not res then
-            vim.fn.delete(staging, 'rf')
-            return false, tostring(cerr)
-          end
-        end
-      end
-      local function abandon()
-        if marker_moved then
-          if vim.fn.isdirectory(loc.events) == 0 then pcall(vim.fn.mkdir, loc.events, 'p') end
-          uv.fs_rename(staged_marker, marker)
-        end
+      local moved, aside = stage_and_move(loc, old, info, replace, from_root, staging_dir, tmp_dir, staging)
+      if not moved then
         vim.fn.delete(staging, 'rf')
-      end
-      segment.fsync_dir(staging)
-      -- An empty journal (see empty_journal) is moved aside, and put back if
-      -- the new one can't be moved in; an empty events/ (a review never
-      -- written to) is replaced
-      local aside
-      if replace then
-        aside = staging_dir .. '/events.replaced-' .. state.pid()
-        vim.fn.delete(aside, 'rf')
-        local moved, merr = uv.fs_rename(loc.events, aside)
-        if not moved then
-          abandon()
-          return false, 'Could not move ' .. loc.events .. ' aside: ' .. tostring(merr)
-        end
-      elseif uv.fs_stat(loc.events) then
-        uv.fs_rmdir(loc.events)
-      end
-      local renamed, rerr = uv.fs_rename(staging, loc.events)
-      if not renamed then
-        if aside then uv.fs_rename(aside, loc.events) end
-        abandon()
-        return false, 'Could not move ' .. staging .. ' to ' .. loc.events .. ': ' .. tostring(rerr)
+        return false, aside
       end
       segment.fsync_dir(loc.dir)
       if tmp_dir then segment.fsync_dir(tmp_dir) end
