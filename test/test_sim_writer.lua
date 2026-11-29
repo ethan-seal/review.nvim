@@ -314,6 +314,37 @@ assert.run_test('simulated fs: rmtree removes a tree one unlink or rmdir per ent
   assert.equals(code, 'ENOENT', 'and its error name')
 end)
 
+assert.run_test('simulated fs: a store sweeps dead pids\' temps and staging dir through its fs', function()
+  local S = sim_fs.new(gen.rng(1))
+  S.mkdirs(LOC.events)
+  S.mkdirs(LOC.tmp)
+  local st = S.new_store(gen.rng(2), 1001)
+  local dead = 4194303
+  while log.pid_alive(dead) and dead > 1 do dead = dead - 1 end
+  assert.falsy(log.pid_alive(dead), 'found a dead pid')
+  local mine = vim.uv.os_getpid()
+  local old_refs = LOC.events .. '/000001.refs.tmp.' .. dead
+  local old_tmp = LOC.tmp .. '/events.tmp.' .. dead
+  local old_live = LOC.tmp .. '/other.tmp.' .. mine
+  local staging = LOC.tmp .. '/events.adopt-' .. dead
+  for _, p in ipairs({ old_refs, old_tmp, old_live }) do S.bind(p, 'x') end
+  S.mkdirs(staging .. '/sub')
+  S.bind(staging .. '/file', 'x')
+  S.bind(staging .. '/sub/deep', 'x')
+  S.step(3700 * 1000)
+  local recent = LOC.tmp .. '/recent.tmp.' .. dead
+  S.bind(recent, 'x')
+
+  st:run(store.sweep_tmp)
+  assert.falsy(S.paths[old_refs], 'dead pid\'s day-old temp in events/: removed')
+  assert.falsy(S.paths[old_tmp], 'dead pid\'s temp in local/tmp: removed')
+  assert.falsy(S.dirs[staging] or S.dirs[staging .. '/sub'], 'dead pid\'s staging dir: removed')
+  assert.falsy(S.paths[staging .. '/file'] or S.paths[staging .. '/sub/deep'], 'and what it held')
+  assert.truthy(S.paths[old_live], 'this Neovim\'s pid: kept')
+  assert.truthy(S.paths[recent], 'under an hour old: kept')
+  assert.equals(vim.uv.fs_stat('/sim'), nil, '/sim does not exist on disk')
+end)
+
 test_helper.cleanup_test_environment()
 
 return assert

@@ -8,8 +8,6 @@ local M = {}
 local log = require('review.log')
 local state = require('review.store.state')
 
-local uv = vim.uv or vim.loop
-
 -- Temp files (<name>.tmp.<pid>) a crashed writer left behind: those of
 -- storage.atomic_write in snapshots/, of an older version's `.refs` writes in events/,
 -- and the segment.create temps beside events/; in the repo, every temp file and adopt's staging
@@ -23,19 +21,18 @@ local TMP_MAX_AGE = 3600
 
 function M.sweep_tmp(loc)
   local now = state.time()
+  local fs = state.fs()
   -- `dirs`: pid_of may also match staging dirs, removed whole
   local function sweep(dir, pid_of, dirs)
-    local handle = uv.fs_scandir(dir)
-    while handle do
-      local name = uv.fs_scandir_next(handle)
-      if not name then break end
+    local names = fs.list(dir)
+    for _, name in ipairs(names or {}) do
       local pid = tonumber(pid_of(name))
       if pid then
         local path = dir .. '/' .. name
-        local st = dirs and uv.fs_lstat(path) or uv.fs_stat(path)
+        local st = dirs and fs.lstat(path) or fs.stat(path)
         if st and (st.type == 'file' or (dirs and st.type == 'directory'))
             and now - st.mtime.sec > TMP_MAX_AGE and not log.pid_alive(pid) then
-          if st.type == 'directory' then vim.fn.delete(path, 'rf') else os.remove(path) end
+          if st.type == 'directory' then fs.rmtree(path) else fs.unlink(path) end
         end
       end
     end
