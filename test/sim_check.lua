@@ -96,6 +96,16 @@ function M.check_snapshots(S, dir)
   end
 end
 
+-- The snapshots of the acknowledged adds in ctx.acked_snaps: a list of
+-- { body, sha, lines } (the lines it was saved from), in the order of the adds
+function M.acked_snapshots(ctx)
+  local out = {}
+  for _, a in ipairs(ctx.acked_snaps or {}) do
+    table.insert(out, { body = a.body, sha = a.sha, lines = a.lines })
+  end
+  return out
+end
+
 -- Raise unless every body in ctx.acked (the adds that returned success) is
 -- among the comments the simulated journal's files hold (oracle's), and
 -- every acknowledged add anchored in a snapshot (ctx.acked_snaps) finds it
@@ -112,7 +122,7 @@ function M.check_acked(S, ctx)
       error('the add of "' .. body .. '" returned success, but the files do not hold it', 0)
     end
   end
-  for _, a in ipairs(ctx.acked_snaps or {}) do
+  for _, a in ipairs(M.acked_snapshots(ctx)) do
     local data = M.data_of(S, (ctx.loc or LOC).snapshots .. '/' .. a.sha)
     if not data then
       error('the add of "' .. a.body .. '" returned success, but its snapshot ' .. a.sha .. ' is missing', 0)
