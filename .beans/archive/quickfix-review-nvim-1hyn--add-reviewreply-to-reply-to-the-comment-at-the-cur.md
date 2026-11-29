@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-1hyn
 title: Add :ReviewReply to reply to the comment at the cursor
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-23T00:16:50Z
-updated_at: 2026-11-29T17:27:29Z
+updated_at: 2026-11-29T18:38:23Z
 parent: quickfix-review-nvim-2upo
 blocked_by:
     - quickfix-review-nvim-9cgd
