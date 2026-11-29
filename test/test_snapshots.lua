@@ -252,6 +252,79 @@ assert.run_test('sweep: stale tmp files of dead pids are removed; live-pid and r
   assert.truthy(vim.uv.fs_stat(foreign), 'a name the plugin does not write in the review dir: kept')
 end)
 
+-- An in-repo review on disk, at <fresh dir>/.review, with events/ and
+-- local/tmp made (and snapshots/ unless `no_snapshots`), run as its own store
+local function repo_review(no_snapshots)
+  local root = vim.fn.tempname() .. '-sweeprepo'
+  local loc = require('review.store.location').repo_location(root .. '/.review')
+  vim.fn.mkdir(loc.events, 'p')
+  vim.fn.mkdir(loc.tmp, 'p')
+  if not no_snapshots then vim.fn.mkdir(loc.snapshots, 'p') end
+  local st = require('review.store.state').new({ review = function() return loc end })
+  return root, loc, st
+end
+
+-- `n` distinct pids that log.pid_alive says are dead
+local function dead_pids(n)
+  local log = require('review.log')
+  local pids, pid = {}, 4194303
+  while #pids < n and pid > 1 do
+    if not log.pid_alive(pid) then table.insert(pids, pid) end
+    pid = pid - 1
+  end
+  assert.equals(#pids, n, 'found ' .. n .. ' dead pids')
+  return unpack(pids)
+end
+
+assert.run_test('sweep: adopt staging dirs of dead pids in local/tmp are removed whole; a live pid\'s and a symlink stay', function()
+  local root, loc, st = repo_review()
+  local dead, dead_link = dead_pids(2)
+  local day_ago = os.time() - 25 * 3600
+  local function staging(name)
+    local path = loc.tmp .. '/' .. name
+    vim.fn.mkdir(path, 'p')
+    write_bytes(path .. '/file', 'x')
+    vim.uv.fs_utime(path, day_ago, day_ago)
+    return path
+  end
+  local adopt = staging('events.adopt-' .. dead)
+  local replaced = staging('events.replaced-' .. dead)
+  local live = staging('events.adopt-' .. vim.uv.os_getpid())
+  local outside = vim.fn.tempname() .. '-outside'
+  vim.fn.mkdir(outside, 'p')
+  write_bytes(outside .. '/keep', 'x')
+  local link = loc.tmp .. '/events.adopt-' .. dead_link
+  assert.truthy(vim.uv.fs_symlink(outside, link), 'the link is made')
+  assert.truthy(vim.uv.fs_lutime(link, day_ago, day_ago), 'the link is a day old')
+
+  st:run(store.sweep_tmp)
+  assert.falsy(vim.uv.fs_lstat(adopt), 'dead pid\'s adopt staging dir: removed whole')
+  assert.falsy(vim.uv.fs_lstat(replaced), 'dead pid\'s replaced staging dir: removed whole')
+  assert.truthy(vim.uv.fs_stat(live .. '/file'), 'this process\'s staging dir: kept')
+  assert.equals((vim.uv.fs_lstat(link) or {}).type, 'link', 'the symlink: kept')
+  assert.truthy(vim.uv.fs_stat(outside .. '/keep'), 'the dir it points at: kept with its file')
+  vim.fn.delete(root, 'rf')
+  vim.fn.delete(outside, 'rf')
+end)
+
+assert.run_test('sweep: an in-repo review with no snapshots/ dir sweeps events/ and local/tmp without error', function()
+  local root, loc, st = repo_review(true)
+  local dead = dead_pids(1)
+  local day_ago = os.time() - 25 * 3600
+  local function plant(path)
+    write_bytes(path, 'x')
+    vim.uv.fs_utime(path, day_ago, day_ago)
+    return path
+  end
+  local in_events = plant(loc.events .. '/000001.refs.tmp.' .. dead)
+  local in_tmp = plant(loc.tmp .. '/events.tmp.' .. dead)
+  assert.falsy(vim.uv.fs_stat(loc.snapshots), 'no snapshots/ dir')
+  st:run(store.sweep_tmp)
+  assert.falsy(vim.uv.fs_stat(in_events), 'dead pid\'s temp in events/: removed')
+  assert.falsy(vim.uv.fs_stat(in_tmp), 'dead pid\'s temp in local/tmp: removed')
+  vim.fn.delete(root, 'rf')
+end)
+
 -- Two stores on one review (store/state.lua) each have their own cache and warned set
 
 local function two_stores()
