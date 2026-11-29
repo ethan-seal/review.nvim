@@ -106,6 +106,29 @@ function M.acked_snapshots(ctx)
   return out
 end
 
+-- The snapshot cache sizes the crash runs draw a store's from: none, one, the default
+M.CACHE_SIZES = { 0, 1, 8 }
+
+-- Raise unless snapshots.get, in the store `st`, returns for the sha of
+-- every acknowledged snapshot (acked_snapshots) the lines it was saved from
+-- (the same in canonical form, which get gives back as saved). The actor
+-- `name` traces it. Returns: how many it got
+function M.check_gets(S, ctx, name, st)
+  local snaps = M.acked_snapshots(ctx)
+  if #snaps == 0 then return 0 end
+  table.insert(S.trace, name .. ' get ' .. #snaps .. ' snapshots')
+  for _, a in ipairs(snaps) do
+    local got = st:run(snapshots.get, a.sha)
+    if not got then
+      error(name .. ' got nothing for the snapshot ' .. a.sha .. ' of the add of "' .. a.body .. '"', 0)
+    elseif snapshots.canonical(got) ~= snapshots.canonical(a.lines) then
+      error(name .. ' got ' .. vim.inspect(got) .. ' for the snapshot ' .. a.sha .. ' of the add of "' .. a.body
+        .. '", saved from ' .. vim.inspect(a.lines), 0)
+    end
+  end
+  return #snaps
+end
+
 -- Raise unless every body in ctx.acked (the adds that returned success) is
 -- among the comments the simulated journal's files hold (oracle's), and
 -- every acknowledged add anchored in a snapshot (ctx.acked_snaps) finds it

@@ -660,10 +660,15 @@ function M.new(rng)
   -- until S.kill kills its actor. Its pid_alive reads that table. Its wait
   -- puts its actor asleep until the clock reaches now plus what it waits,
   -- without moving the clock (see S.run): the holder moves while this
-  -- store waits, and it never sleeps.
-  function S.new_store(rng, pid, loc)
+  -- store waits, and it never sleeps. `cache_size` is its snapshot cache
+  -- size (state.new: 8 when absent); one given is traced with the pid.
+  function S.new_store(rng, pid, loc, cache_size)
     S.alive[pid] = true
+    if cache_size then
+      table.insert(S.trace, string.format('store %d keeps %d snapshots in memory', pid, cache_size))
+    end
     return state.new({
+      snapshot_cache_size = cache_size,
       review = function() return loc or M.LOC end,
       fs = fs,
       hrtime = function() return S.now_ns end,

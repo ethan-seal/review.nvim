@@ -375,10 +375,14 @@ local function run(seed)
   local c_mode = plan:pick({ 'fresh', 'own', 'live', 'live' })
   table.insert(S.trace, string.format('plan: cut at %s after %d calls; C on %s', target, after, c_mode))
   S.mkdirs(sim_fs.ROOT)
-  local stores = {
-    one = S.new_store(gen.rng(seed * 23 + 3), PIDS.one),
-    two = S.new_store(gen.rng(seed * 23 + 4), PIDS.two),
-  }
+  -- The snapshot cache sizes and the steps that load snapshots in a live
+  -- store come from a generator of their own, never a store's rng (its bytes
+  -- are the store's entropy)
+  local cache = gen.rng(seed * 23 + 14)
+  local function cache_size() return cache:pick(check.CACHE_SIZES) end
+  local stores = {}
+  stores.one = S.new_store(gen.rng(seed * 23 + 3), PIDS.one, nil, cache_size())
+  stores.two = S.new_store(gen.rng(seed * 23 + 4), PIDS.two, nil, cache_size())
   -- by_pid: the store names by pid; inside: the actors in lock.with_lock;
   -- in_fn: in its locked function; appending: the actors in log.append;
   -- acked: the bodies of the adds that returned success; lock_done: an
@@ -390,6 +394,7 @@ local function run(seed)
   local function add(name, body) check.add(S, ctx, abs, name, body) end
   local function steps(name, my)
     for i = 1, STEPS do
+      if cache:int(1, 4) == 1 then check.check_gets(S, ctx, name, stores[name]) end
       if my:int(1, 3) == 1 then
         table.insert(S.trace, name .. ' sync')
         store.all()
@@ -502,10 +507,11 @@ local function run(seed)
     -- the lock, or exits, once a timed-out attempt has met it
     local lock_pid = tonumber((data_of(S, PID_FILE) or ''):match('^%d+'))
     local c_pid = (c_mode == 'own' and lock_pid) or C_PID
-    stores.C = S.new_store(gen.rng(seed * 23 + 9), c_pid)
+    stores.C = S.new_store(gen.rng(seed * 23 + 9), c_pid, nil, cache_size())
+    alone('C', stores.C, function() check.check_gets(S, ctx, 'C', stores.C) end)
     ctx.by_pid[c_pid] = 'C'
     if c_mode == 'live' and lock_pid then
-      stores.D = S.new_store(gen.rng(seed * 23 + 5), lock_pid)
+      stores.D = S.new_store(gen.rng(seed * 23 + 5), lock_pid, nil, cache_size())
       ctx.by_pid[lock_pid] = 'D'
     end
     local cr = gen.rng(seed * 23 + 10)

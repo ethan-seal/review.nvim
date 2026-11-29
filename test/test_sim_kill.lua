@@ -296,10 +296,14 @@ local function run(seed)
     S.bind(PID_FILE, EARLIER_PID .. '\n')
     table.insert(S.trace, 'the lock an earlier Neovim, pid ' .. EARLIER_PID .. ', left')
   end
-  local stores = {
-    one = S.new_store(gen.rng(seed * 19 + 3), PIDS.one),
-    two = S.new_store(gen.rng(seed * 19 + 4), PIDS.two),
-  }
+  -- The snapshot cache sizes and the steps that load snapshots in a live
+  -- store come from a generator of their own, never a store's rng (its bytes
+  -- are the store's entropy)
+  local cache = gen.rng(seed * 19 + 14)
+  local function cache_size() return cache:pick(check.CACHE_SIZES) end
+  local stores = {}
+  stores.one = S.new_store(gen.rng(seed * 19 + 3), PIDS.one, nil, cache_size())
+  stores.two = S.new_store(gen.rng(seed * 19 + 4), PIDS.two, nil, cache_size())
   -- by_pid: the store names by pid; inside: the actors in lock.with_lock;
   -- in_fn: in its locked function; creating: the segment each creates;
   -- appending: the lines each appends; acked: the bodies of the adds that
@@ -311,6 +315,7 @@ local function run(seed)
   local function add(name, body) check.add(S, ctx, abs, name, body) end
   local function steps(name, my, syncs_only)
     for i = 1, STEPS do
+      if cache:int(1, 4) == 1 then check.check_gets(S, ctx, name, stores[name]) end
       if my:int(1, 3) == 1 or syncs_only then
         table.insert(S.trace, name .. ' sync')
         store.all()
@@ -445,7 +450,7 @@ local function run(seed)
     ctx.killed, ctx.inflight, ctx.killed_locked = true, inflight, k.locked
     if inflight and inflight.write then inflight.write.n = #S.files[inflight.write.ino].data - inflight.write.at end
     if third then
-      third.store = S.new_store(gen.rng(seed * 19 + 5), dead)
+      third.store = S.new_store(gen.rng(seed * 19 + 5), dead, nil, cache_size())
       stores.three, ctx.by_pid[dead] = third.store, 'three'
       res.covered.reuse_D = true
     end
@@ -482,7 +487,8 @@ local function run(seed)
     -- store a timed-out attempt met then takes the lock or dies
     local c_pid = reuse == 'C' and dead or C_PID
     if reuse == 'C' then res.covered.reuse_C = true end
-    stores.C = S.new_store(gen.rng(seed * 19 + 9), c_pid)
+    stores.C = S.new_store(gen.rng(seed * 19 + 9), c_pid, nil, cache_size())
+    alone('C', stores.C, function() check.check_gets(S, ctx, 'C', stores.C) end)
     ctx.by_pid[c_pid] = 'C'
     local cr = gen.rng(seed * 19 + 10)
     alone('C', stores.C, store.all)
