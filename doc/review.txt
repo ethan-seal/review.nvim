@@ -984,6 +984,11 @@ adopt {dir}             Copy the review in the storage directory {dir}
                         (a `comments.json` alone is not one), and with
                         |review-storage_file| or `storage_dir`
                         set. The message is on stderr.
+                        Into a review stored in the repo, a review with a
+                        comment (live or deleted) on a file git ignores or
+                        outside the repo is refused, so no such file's lines
+                        or snapshot are committed; so is one with a line
+                        whose file can't be checked.
 
                                                            *review-qfr-trailer*
 A fix commit names each comment it answers in a `Review-Comment: <id>`

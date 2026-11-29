@@ -2417,6 +2417,172 @@ storage_test('qfr.lua adopt into a repo copies comments on committable files, at
   assert.length(rebases_in(repo_dir(b)), 1, 'one rebase event')
 end)
 
+-- qfr.lua adopt into a repo refuses a review with a comment on a file git
+-- ignores or outside the repo
+
+local ADOPT_NOTE = ' would be committed in .review/snapshots'
+
+-- A plain project `name` with a `.env` and one comment on it written from
+-- the editor, then one more on its own file; returns the root, the review's
+-- dir and its store
+local function plain_env_review(name)
+  local a, file = make_plain(name)
+  vim.fn.writefile({ 'SECRET_TOKEN=hunter2', 'two', 'three' }, a .. '/.env')
+  cd(a)
+  restart()
+  local _, store = mods()
+  assert.length(comment_in_editor(a .. '/.env', 'secret'), 0, 'the .env comment is added')
+  comment_in_editor(file, 'fine')
+  return a, store.dir(), store
+end
+
+-- The segments and snapshots under the review dir `dir`, by path, with their
+-- bytes (its lock files are not part of the review)
+local function review_bytes(dir)
+  local out = {}
+  for rel, bytes in pairs(tree(dir)) do
+    if rel:match('^events/') or rel:match('^snapshots/') then out[rel] = bytes end
+  end
+  return out
+end
+
+-- Adopt `old` into a new repo that ignores `.env`; returns ok, the reason,
+-- the repo and the store
+local function adopt_env_into_repo(old, name)
+  local b = make_repo(name)
+  vim.fn.writefile({ '.env' }, b .. '/.gitignore')
+  cd(b)
+  restart()
+  local _, store = mods()
+  local ok, res = adopt_review(old)
+  return ok, res, b, store
+end
+
+-- Nothing of a review was put in the repo b by a refused adopt
+local function assert_nothing_adopted(b)
+  assert.length(vim.fn.glob(repo_dir(b) .. '/events/*.jsonl', true, true), 0, 'no segment in the repo')
+  assert.length(snapshot_files(repo_dir(b)), 0, 'no snapshot in the repo')
+  assert.length(temps_under(repo_dir(b)), 0, 'no staging dir left')
+end
+
+storage_test('qfr.lua adopt into a repo refuses a review with a comment on a file git ignores', function()
+  local _, old = plain_env_review('ienv')
+  local before = review_bytes(old)
+  assert.truthy(before['events/000001.jsonl']:find('hunter2', 1, true), 'the review holds the secret')
+  local ok, reason, b, store = adopt_env_into_repo(old, 'ienvrepo')
+  assert.falsy(ok, 'not adopted')
+  assert.equals(reason, 'it has comments on .env: git ignores it, and its snapshot' .. ADOPT_NOTE, 'the reason')
+  assert.truthy(vim.deep_equal(review_bytes(old), before), 'the old dir is unchanged')
+  assert_nothing_adopted(b)
+  assert.length(store.all(), 0, 'nothing loaded')
+  assert.equals(read_bytes(b .. '/.gitignore'), '.env\n', 'the repo is as it was')
+end)
+
+storage_test('qfr.lua adopt into a repo names the first refused file and counts the others', function()
+  local a, old = plain_env_review('imore')
+  local _, store = mods()
+  vim.fn.writefile({ 'x', 'y' }, a .. '/.secret')
+  vim.fn.writefile({ 'x', 'y' }, a .. '/.token')
+  assert.truthy(store.add({ filename = a .. '/.secret', lnum = 1, kind = 'note', body = 's' }), 'added')
+  assert.truthy(store.add({ filename = a .. '/.token', lnum = 1, kind = 'note', body = 't' }), 'added')
+  local b = make_repo('imorerepo')
+  vim.fn.writefile({ '.env', '.secret', '.token' }, b .. '/.gitignore')
+  cd(b)
+  restart()
+  local ok, reason = adopt_review(old)
+  assert.falsy(ok, 'not adopted')
+  assert.equals(reason, 'it has comments on .env: git ignores it, and its snapshot' .. ADOPT_NOTE
+    .. ' (and 2 more files)', 'the first in sorted order, then the count')
+  assert_nothing_adopted(b)
+end)
+
+storage_test('qfr.lua adopt into a repo still refuses a deleted or cleared comment on a file git ignores', function()
+  local a, old, store = plain_env_review('idel')
+  local id = store.all()[1].id
+  assert.equals(store.remove(id), 1, 'the .env comment is deleted')
+  for i = 1, 25 do
+    local other = a .. '/other' .. i .. '.txt'
+    vim.fn.writefile({ 'a', 'b' }, other)
+    assert.truthy(store.add({ filename = other, lnum = 1, kind = 'note', body = 'o' .. i }), 'added')
+  end
+  assert.truthy(store.remove_if(function(c) return c.body:match('^o%d+$') end), 'the others are deleted')
+  assert.length(store.all(), 1, 'one live comment left')
+  local ok, reason, b = adopt_env_into_repo(old, 'idelrepo')
+  assert.falsy(ok, 'a deleted comment refuses')
+  assert.truthy(reason:find('it has comments on .env: git ignores it', 1, true), 'naming .env: ' .. tostring(reason))
+  assert_nothing_adopted(b)
+
+  local _, old2, store2 = plain_env_review('iclr')
+  assert.truthy(store2.clear(), 'cleared')
+  ok, reason, b = adopt_env_into_repo(old2, 'iclrrepo')
+  assert.falsy(ok, 'a cleared comment refuses')
+  assert.truthy(reason:find('it has comments on .env: git ignores it', 1, true), 'naming .env: ' .. tostring(reason))
+  assert_nothing_adopted(b)
+end)
+
+storage_test('qfr.lua adopt into a repo refuses a comment outside the repo, and when git cannot check', function()
+  local a, old = make_plain('iout')
+  local _, outside = make_plain('ielsewhere')
+  write_absolute_review(stdpath_dir(a), { { id = 'out', filename = outside, lnum = 1 } })
+  local b = make_repo('ioutrepo')
+  cd(b)
+  restart()
+  local ok, reason = adopt_review(stdpath_dir(a))
+  assert.falsy(ok, 'not adopted')
+  assert.equals(reason, 'it has comments on ' .. outside .. ': it is outside the repo, and its snapshot' .. ADOPT_NOTE,
+    'the outside reason')
+  assert_nothing_adopted(b)
+  assert.truthy(old, 'a plain project')
+
+  local c, _ = make_plain('igit')
+  write_absolute_review(stdpath_dir(c), { { id = 'x', filename = 'igit.txt', lnum = 1 } })
+  local d = make_repo('igitrepo')
+  cd(d)
+  restart()
+  local original = vim.system
+  vim.system = function(cmd, opts)
+    if vim.tbl_contains(cmd, 'check-ignore') then
+      return { wait = function() return { code = 128, signal = 0, stdout = '', stderr = 'fatal: boom\n' } end }
+    end
+    return original(cmd, opts)
+  end
+  local pok, perr = pcall(function()
+    ok, reason = adopt_review(stdpath_dir(c))
+  end)
+  vim.system = original
+  if not pok then error(perr, 0) end
+  assert.falsy(ok, 'not adopted')
+  assert.equals(reason, 'it has comments on igit.txt: git could not check it: fatal: boom', 'git\'s error')
+  assert_nothing_adopted(d)
+end)
+
+storage_test('qfr.lua adopt into a repo refuses a review with a damaged event', function()
+  local log = require('review.log')
+  local env = { id = 'env1', filename = '.env', kind = 'note', body = 'secret', lnum = 1, end_lnum = 1, created_at = 1 }
+  local function attempt(name, lines)
+    local a = make_plain(name)
+    local old = stdpath_dir(a)
+    vim.fn.mkdir(old .. '/events', 'p')
+    vim.fn.writefile(lines, old .. '/events/000001.jsonl', 'b')
+    local before = review_bytes(old)
+    local b = make_repo(name .. 'repo')
+    cd(b)
+    restart()
+    local ok, reason = adopt_review(old)
+    assert.falsy(ok, name .. ': not adopted')
+    assert.equals(reason, '000001.jsonl has a damaged event, whose file can\'t be checked', name .. ': the reason')
+    assert.truthy(vim.deep_equal(review_bytes(old), before), name .. ': the old dir is unchanged')
+    assert_nothing_adopted(b)
+  end
+  local header = vim.json.encode(log.segment_header(log.new_journal_id(), 1))
+  -- A torn add on .env, with a later append glued on its end
+  local torn = vim.json.encode(log.event('add', { comment = env })):sub(1, 60)
+  local later = vim.json.encode(log.event('add', { comment = vim.tbl_extend('force', env, { id = 'ok1', filename = 'ok.txt' }) }))
+  attempt('idmg', { header, torn .. later, '' })
+  -- A delete whose add is not in the segment, and that carries no record
+  attempt('idmg2', { header, vim.json.encode(log.event('delete', { id = 'env1' })), '' })
+end)
+
 -- Put the test configuration back for the files that run after this one
 cd(original_cwd)
 vim.env.XDG_DATA_HOME = original_data_home

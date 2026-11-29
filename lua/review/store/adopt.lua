@@ -20,12 +20,17 @@
 -- (location.resolve's `<name>-<sha256(root):sub(1, 12)>`). A dir not named
 -- so (a custom storage_dir), or records logged through a symlinked path,
 -- give no root, and adopt copies the journal as it is.
+--
+-- Into a review stored in the repo, a review with a comment on a file git
+-- ignores or outside the repo is refused (see uncommittable): the repo's
+-- review is committed, with the commented lines and the file's snapshot.
 local M = {}
 
 local journal = require('review.store.journal')
 local log = require('review.log')
 local location = require('review.store.location')
 local lock = require('review.store.lock')
+local record = require('review.store.record')
 local segment = require('review.store.segment')
 local state = require('review.store.state')
 
@@ -167,6 +172,91 @@ local function refusal(loc, old)
   return nil, info, replace
 end
 
+-- The check of the segments staged for an adopt into a review in the repo.
+-- The property: after the adopt, every comment a copied event names is on a
+-- file git would commit (location.committable), because the review in the
+-- repo is committed whole: each comment's lines (its anchor) in the events,
+-- and the file's snapshot. Three rules make it hold:
+-- - Every record: every event that carries a comment's filename is read,
+--   delete and clear included (not just what journal.replay returns), so a
+--   comment that was deleted, or whose add is gone, is still checked.
+-- - Same bytes: it parses the staged copies, the bytes that are renamed in,
+--   so a rewrite of the source (an in-repo one is git's to change) cannot
+--   change what was checked.
+-- - Fails closed: a non-empty line that does not decode, bytes after the
+--   last newline, a record whose filename is not a string, or an event
+--   naming an id no record collected has, refuses: its file can't be known.
+local DAMAGED = ' has a damaged event, whose file can\'t be checked'
+
+-- The records of the comments `ev` carries, or nil if what it carries is
+-- not a list of them (the add, restore and delete events carry one as
+-- `comment`, import and clear a list as `comments`)
+local function carried(ev)
+  if ev.op == 'add' or ev.op == 'restore' or ev.op == 'delete' then
+    if ev.comment == nil then return {} end
+    return { ev.comment }
+  elseif ev.op == 'import' or ev.op == 'clear' then
+    if ev.comments == nil then return {} end
+    if type(ev.comments) ~= 'table' or not vim.islist(ev.comments) then return nil end
+    return ev.comments
+  end
+  return {}
+end
+
+-- Events that name a comment by `id` and carry no filename of their own
+local NAMING = { delete = true, restore = true, update = true, reply = true }
+
+-- Why the segments `segs` staged in `staging` can't be committed in the repo
+-- `loc`, or nil. `from_root` is the rebase event adopt will append, if any.
+-- Returns: a reason (after `Not adopting <dir>: `, see cli.lua), or nil
+local function uncommittable(loc, staging, segs, from_root)
+  local rebases, known, named, filenames = { from_root }, {}, {}, {}
+  for _, n in ipairs(segs) do
+    local path = segment.path(staging, n)
+    local name = vim.fn.fnamemodify(path, ':t')
+    local data = location.read_bytes(path)
+    if not data then return 'Could not read ' .. path end
+    local seen = {}
+    local parsed, perr = log.parse(data, 0, 0, seen, path)
+    if not parsed then return perr end
+    if next(seen) ~= nil or parsed.offset ~= #data then return name .. DAMAGED end
+    for _, ev in ipairs(parsed.events) do
+      if ev.op == 'rebase' and type(ev.from_root) == 'string' then table.insert(rebases, ev.from_root) end
+      local list = carried(ev)
+      if not list then return name .. DAMAGED end
+      for _, r in ipairs(list) do
+        if type(r) ~= 'table' or type(r.filename) ~= 'string' then return name .. DAMAGED end
+        if type(r.id) == 'string' then known[r.id] = true end
+        table.insert(filenames, r.filename)
+      end
+      if NAMING[ev.op] and type(ev.id) == 'string' then table.insert(named, { id = ev.id, seg = name }) end
+    end
+  end
+  for _, nm in ipairs(named) do
+    if not known[nm.id] then return nm.seg .. DAMAGED end
+  end
+  local files = {}
+  for _, filename in ipairs(filenames) do
+    files[record.resolve_filename(filename, loc.root, rebases)] = true
+  end
+  local sorted = vim.tbl_keys(files)
+  table.sort(sorted)
+  local first, refused = nil, 0
+  for _, file in ipairs(sorted) do
+    local ok, case, why = location.committable(file)
+    if not ok then
+      refused = refused + 1
+      first = first or { file = file, case = case, why = why }
+    end
+  end
+  if not first then return nil end
+  local reason = 'it has comments on ' .. location.why_not(first.file, first.case, first.why)
+  if refused > 1 then
+    reason = reason .. string.format(' (and %d more file%s)', refused - 1, refused > 2 and 's' or '')
+  end
+  return reason
+end
+
 -- Build the journal to adopt in the new dir `staging` (made in
 -- `staging_dir`): a copy of each of `info.segs` of `old`, a rebase event to
 -- `from_root` when there is one, and in the repo the events/.gitattributes
@@ -182,6 +272,10 @@ local function stage_and_move(loc, old, info, replace, from_root, staging_dir, t
   for _, n in ipairs(info.segs) do
     local cp, cerr = copy_file(segment.path(old.events, n), segment.path(staging, n))
     if not cp then return false, cerr end
+  end
+  if loc.in_repo then
+    local why = uncommittable(loc, staging, info.segs, from_root)
+    if why then return false, why end
   end
   if from_root then
     local last = segment.path(staging, info.segs[#info.segs])
