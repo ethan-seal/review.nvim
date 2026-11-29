@@ -79,10 +79,24 @@ local function footer(has_kind)
   return text
 end
 
+-- The text of `lines` as a save takes it: trailing blank lines dropped, the
+-- lines joined by breaks ('' when nothing is left)
+local function trim_text(lines)
+  local n = #lines
+  while n > 0 and lines[n]:match('^%s*$') do n = n - 1 end
+  return table.concat(lines, '\n', 1, n)
+end
+
+-- The buffer M.open is deleting to make a new one of the same name: its
+-- close is not the user's, so it keeps nothing
+local replacing
+
 -- Open `target`'s float: an entered scratch float holding its lines, one
 -- buffer line per line. <CR> or :w saves the text (and the type the title
 -- shows, when the target has a kind); q or <Esc> closes it without saving.
 -- The cycle keys step the type shown. A refused save keeps the float open.
+-- Closing it any way but a save (q, <Esc>, :q!, ...) with changed text keeps
+-- the text and warns.
 function M.open(target)
   -- One float at a time: the view float goes
   jump.close_float()
@@ -100,7 +114,9 @@ function M.open(target)
       vim.api.nvim_set_current_win(existing_win)
       return
     end
+    replacing = existing
     vim.api.nvim_buf_delete(existing, { force = true })
+    replacing = nil
   end
 
   local lines = target.lines or { '' }
@@ -110,6 +126,10 @@ function M.open(target)
   vim.api.nvim_buf_set_name(buf, name)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modified = false
+
+  -- The text last saved or kept (or the one the float opened with): closing
+  -- the float with any other non-empty text keeps it
+  local settled = trim_text(lines)
 
   local pending_kind = target.kind
   local has_kind = target.kind ~= nil
@@ -133,15 +153,14 @@ function M.open(target)
   -- Submit the float's text and pending type. `close_first` is given to
   -- submit. Returns whether the float may close.
   local function save(close_first)
-    local text_lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-    while #text_lines > 0 and text_lines[#text_lines]:match('^%s*$') do
-      table.remove(text_lines)
-    end
-    if #text_lines == 0 then
+    local text = trim_text(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+    if text == '' then
       print('Comment text is empty (q to cancel)')
       return false
     end
-    local text = table.concat(text_lines, '\n')
+    -- Settled before the write: whatever it does, the text is saved or kept,
+    -- so the close that follows does not warn
+    settled = text
     -- A closable float is not modified, so :wq still quits
     local modified = vim.bo[buf].modified
     vim.bo[buf].modified = false
@@ -162,6 +181,20 @@ function M.open(target)
   local function save_on_write()
     if save() then vim.schedule(close) end
   end
+
+  -- The window going by any means (q, <Esc>, :q!, :close, <C-w>o, ...) wipes
+  -- the buffer: keep text changed since it was settled
+  vim.api.nvim_create_autocmd('BufWipeout', {
+    buffer = buf,
+    once = true,
+    callback = function()
+      if replacing == buf then return end
+      local text = trim_text(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+      if text ~= '' and text ~= settled then
+        M.keep_and_warn(target.subject, target.verb, text, 'cancelled')
+      end
+    end,
+  })
 
   -- Step the pending type through the configured ones. A kind no longer
   -- configured sits just before the first: next goes to the first type,

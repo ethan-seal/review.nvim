@@ -580,6 +580,8 @@ overlapping the selected range are deleted. In the review picker
                         mode):
                           `<CR>` or `:w`   save the text and type
                           `q` or `<Esc>`   close without saving
+                                         (changed text is kept in
+                                         register `"`, with a warning)
                           `+` / `-`        next / previous type (the
                                          `keymaps.cycle_next` and
                                          `keymaps.cycle_previous` keys;

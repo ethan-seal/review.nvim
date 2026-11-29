@@ -360,7 +360,7 @@ A pattern that doesn't accept those four values falls back to the default with a
 | `:[range]ReviewAddInsight` | Add an INSIGHT comment |
 | `:[range]ReviewDelete` | Delete the comment at the cursor (you pick one when several cover the line), or all comments overlapping the range |
 | `:ReviewView` | View comment at cursor |
-| `:ReviewEdit` | Edit the text and type of the comment at cursor in a float: `<CR>` or `:w` saves, `q` cancels, `+`/`-` (the cycle keys) change the type; the change shows in `:ReviewHistory` |
+| `:ReviewEdit` | Edit the text and type of the comment at cursor in a float: `<CR>` or `:w` saves, `q` cancels (changed text is kept in register `"`), `+`/`-` (the cycle keys) change the type; the change shows in `:ReviewHistory` |
 | `:ReviewApprove` | Approve the agent's last answer to the comment at cursor, or take the approval back when it is approved (you pick one when several cover the line) |
 | `:ReviewExport` | Export to markdown and clipboard |
 | `:ReviewClear` | Clear all comments (asks first; `:ReviewClear!` doesn't) |

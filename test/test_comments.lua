@@ -1170,23 +1170,108 @@ for _, cmd in ipairs({ 'wq', 'x' }) do
   end)
 end
 
-assert.run_test('q after changing the text closes the float and logs nothing', function()
+assert.run_test('q after changing the text closes the float, logs nothing and keeps the text', function()
   qf.clear_review()
   vim.fn.cursor(5, 1)
   qf.add_comment('ISSUE')
   local n = #updates()
   for _, cancel in ipairs({ 'q', '<Esc>' }) do
+    vim.fn.setreg('"', '')
+    local calls
     with_editor(function()
       qf.edit_comment()
       local win = editor()
-      set_lines({ 'Thrown away' })
-      keys(cancel)
+      set_lines({ 'Thrown away ' .. cancel })
+      calls = capture_notify(function() keys(cancel) end)
       assert.falsy(vim.api.nvim_win_is_valid(win), cancel .. ' closed the float')
       assert.length(editor_wins(), 0, 'no editor left')
     end)
     assert.equals(qf.comments()[1].body, 'Test comment', 'body unchanged')
     assert.equals(#updates(), n, 'no update logged')
+    assert.length(calls, 1, cancel .. ': one warning: ' .. vim.inspect(calls))
+    assert.equals(calls[1].msg,
+      'review: the comment was not edited (cancelled); the text is in register "', cancel .. ': says so')
+    assert.equals(calls[1].level, vim.log.levels.WARN, cancel .. ': a warning')
+    assert.equals(vim.fn.getreg('"'), 'Thrown away ' .. cancel, cancel .. ': text in register "')
   end
+end)
+
+assert.run_test(':q! in the float after changing the text keeps the text', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local n = #updates()
+  vim.fn.setreg('"', '')
+  local calls
+  with_editor(function()
+    qf.edit_comment()
+    local win = editor()
+    set_lines({ 'Quit hard' })
+    calls = capture_notify(function() vim.cmd('q!') end)
+    assert.falsy(vim.api.nvim_win_is_valid(win), ':q! closed the float')
+  end)
+  assert.equals(#updates(), n, 'no update logged')
+  assert.length(calls, 1, 'one warning: ' .. vim.inspect(calls))
+  assert.equals(calls[1].msg, 'review: the comment was not edited (cancelled); the text is in register "', 'says so')
+  assert.equals(vim.fn.getreg('"'), 'Quit hard', 'text in register "')
+end)
+
+assert.run_test('closing the float warns of nothing without changed text', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+
+  -- Closed without a change, or after trailing blank lines were added
+  for _, change in ipairs({ false, true }) do
+    local calls = capture_notify(function()
+      with_editor(function()
+        qf.edit_comment()
+        if change then set_lines({ 'Test comment', '', '  ' }) end
+        keys('q')
+      end)
+    end)
+    assert.length(calls, 0, 'unchanged text (blank lines ' .. tostring(change) .. '): ' .. vim.inspect(calls))
+  end
+
+  -- Closed after a successful :w of text with trailing blank lines
+  local calls = capture_notify(function()
+    with_editor(function()
+      qf.edit_comment()
+      local win = editor()
+      set_lines({ 'Saved text', '', '' })
+      vim.cmd('write')
+      vim.wait(100, function() return not vim.api.nvim_win_is_valid(win) end)
+      assert.falsy(vim.api.nvim_win_is_valid(win), 'float closed')
+    end)
+  end)
+  assert.length(calls, 0, 'after a save: ' .. vim.inspect(calls))
+  assert.equals(qf.comments()[1].body, 'Saved text', 'saved')
+end)
+
+assert.run_test('closing the float after a refused save warns only of the refusal', function()
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local calls
+  with_editor(function()
+    qf.edit_comment()
+    local win = editor()
+    set_lines({ 'Refused text' })
+    local real_edit = store.edit
+    store.edit = function() return nil, 'refused' end
+    local ok, err = pcall(function()
+      calls = capture_notify(function()
+        keys('<CR>')
+        assert.truthy(vim.api.nvim_win_is_valid(win), 'float stays open')
+        keys('q')
+      end)
+    end)
+    store.edit = real_edit
+    if not ok then error(err, 0) end
+    assert.falsy(vim.api.nvim_win_is_valid(win), 'float closed')
+  end)
+  assert.length(calls, 1, 'one warning: ' .. vim.inspect(calls))
+  assert.equals(calls[1].msg, 'review: the comment was not edited (refused); the text is in register "', 'the refusal')
 end)
 
 assert.run_test('saving unchanged text closes the float silently and logs nothing', function()
