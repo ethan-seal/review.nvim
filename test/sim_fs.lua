@@ -343,17 +343,22 @@ function M.new(rng)
   local fs = {}
   S.fs = fs
 
-  function fs.stat(path)
-    turn({ op = 'stat', path = path })
+  local function stat_path(op, path)
+    turn({ op = op, path = path })
     if is_dir(path) then
-      note('stat ' .. name(path) .. ' -> dir')
+      note(op .. ' ' .. name(path) .. ' -> dir')
       return dir_stat(path)
     end
     local ino = S.paths[path]
-    note('stat ' .. name(path) .. ' -> ' .. (ino and ('ino ' .. ino) or 'ENOENT'))
+    note(op .. ' ' .. name(path) .. ' -> ' .. (ino and ('ino ' .. ino) or 'ENOENT'))
     if not ino then return fail('ENOENT', path) end
     return stat_of(S.files[ino])
   end
+
+  function fs.stat(path) return stat_path('stat', path) end
+
+  -- The simulator has no symlinks, so an lstat is a stat with a turn of its own
+  function fs.lstat(path) return stat_path('lstat', path) end
 
   -- flags: 'r', 'a', 'a+', 'w', 'wx'
   function fs.open(path, flags, mode)
@@ -611,6 +616,27 @@ function M.new(rng)
       if not rest:find('/', 1, true) then table.insert(out, rest) end
     end
     return out
+  end
+
+  -- Each removal is a separate simulated call, so a kill can land between
+  -- two entries: see file.disk.rmtree
+  function fs.rmtree(path)
+    local st, err, code = fs.lstat(path)
+    if not st then return nil, err, code end
+    local first_err, first_code
+    local function failed(ok, e, c)
+      if not ok and not first_err then first_err, first_code = e, c end
+    end
+    if st.type == 'directory' then
+      local names, lerr, lcode = fs.list(path)
+      failed(names, lerr, lcode)
+      for _, n in ipairs(names or {}) do failed(fs.rmtree(path .. '/' .. n)) end
+      failed(fs.rmdir(path))
+    else
+      failed(fs.unlink(path))
+    end
+    if first_err then return nil, first_err, first_code end
+    return true
   end
 
   -- A store on this simulation, on the review M.LOC: its fs, clock and

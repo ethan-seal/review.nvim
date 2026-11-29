@@ -21,6 +21,11 @@ end
 -- name does. Each looks its vim.uv function up when called, so a swapped
 -- vim.uv field is used. An fd is opaque: only handed back to the fs that
 -- opened it.
+-- - lstat(path): stat of the entry itself, a symlink not followed
+-- - rmtree(path): removes `path` and, for a directory, everything under it,
+--   judging each entry by lstat, so a symlink is unlinked and its target
+--   kept. Carries on past an entry it can't remove. true, or nil, the first
+--   error and its name
 -- - mkdirp(path, mode): mkdir with its missing parents; true, or nil, an
 --   error and its name (as uv.fs_mkdir), an existing dir being success
 -- - list(dir): the bare names in `dir` (as uv.fs_scandir yields them), or
@@ -30,6 +35,7 @@ end
 --   errno, read right after the call, before any other can overwrite it
 M.disk = {
   stat = function(...) return uv.fs_stat(...) end,
+  lstat = function(...) return uv.fs_lstat(...) end,
   open = function(...) return uv.fs_open(...) end,
   fstat = function(...) return uv.fs_fstat(...) end,
   read = function(...) return uv.fs_read(...) end,
@@ -77,6 +83,25 @@ function M.disk.list(dir)
     out[#out + 1] = n
   end
   return out
+end
+
+function M.disk.rmtree(path)
+  local st, err, name = uv.fs_lstat(path)
+  if not st then return nil, err, name end
+  local first_err, first_name
+  local function failed(ok, e, n)
+    if not ok and not first_err then first_err, first_name = e, n end
+  end
+  if st.type == 'directory' then
+    local names, lerr, lname = M.disk.list(path)
+    failed(names, lerr, lname)
+    for _, n in ipairs(names or {}) do failed(M.disk.rmtree(path .. '/' .. n)) end
+    failed(uv.fs_rmdir(path))
+  else
+    failed(uv.fs_unlink(path))
+  end
+  if first_err then return nil, first_err, first_name end
+  return true
 end
 
 -- M.id of a stat of `path` by path now through `fs` (default M.disk), or

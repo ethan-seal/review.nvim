@@ -267,6 +267,53 @@ assert.run_test('simulated fs: a put in an in-repo review seeds local/.gitignore
   assert.equals(vim.uv.fs_stat('/sim'), nil, '/sim does not exist on disk')
 end)
 
+assert.run_test('file.disk.rmtree: a tree is gone, a symlink in it unlinked and its target kept', function()
+  local file = require('review.file')
+  local base = vim.fn.tempname() .. '-rmtree'
+  local outside = base .. '/outside'
+  local tree = base .. '/tree'
+  vim.fn.mkdir(outside, 'p')
+  vim.fn.mkdir(tree .. '/a/b', 'p')
+  for _, p in ipairs({ outside .. '/keep', tree .. '/top', tree .. '/a/mid', tree .. '/a/b/deep' }) do
+    local fh = io.open(p, 'wb')
+    fh:write('x')
+    fh:close()
+  end
+  assert.truthy(vim.uv.fs_symlink(outside, tree .. '/a/link'), 'the link is made')
+  assert.equals(file.disk.lstat(tree .. '/a/link').type, 'link', 'lstat does not follow it')
+  assert.equals(file.disk.stat(tree .. '/a/link').type, 'directory', 'stat does')
+
+  assert.equals(file.disk.rmtree(tree), true, 'removed')
+  assert.falsy(vim.uv.fs_lstat(tree), 'the tree is gone')
+  assert.truthy(vim.uv.fs_stat(outside .. '/keep'), 'the dir the link pointed at keeps its file')
+  local ok, _, name = file.disk.rmtree(tree)
+  assert.falsy(ok, 'a missing path: nil')
+  assert.equals(name, 'ENOENT', 'and its error name')
+  vim.fn.delete(base, 'rf')
+end)
+
+assert.run_test('simulated fs: rmtree removes a tree one unlink or rmdir per entry', function()
+  local S = sim_fs.new(gen.rng(1))
+  S.mkdirs('/sim/tree/a/b')
+  S.bind('/sim/tree/top', 'x')
+  S.bind('/sim/tree/a/mid', 'x')
+  S.bind('/sim/tree/a/b/deep', 'x')
+  assert.equals(S.fs.lstat('/sim/tree/top').type, 'file', 'lstat of a file')
+  assert.equals(S.fs.lstat('/sim/tree/a').type, 'directory', 'lstat of a dir')
+  local from = #S.trace
+  assert.equals(S.fs.rmtree('/sim/tree'), true, 'removed')
+  local removals = 0
+  for i = from + 1, #S.trace do
+    if S.trace[i]:find('^main unlink ') or S.trace[i]:find('^main rmdir ') then removals = removals + 1 end
+  end
+  assert.equals(removals, 6, 'one unlink or rmdir per entry: 3 files and tree, a, b')
+  assert.falsy(S.dirs['/sim/tree'] or S.dirs['/sim/tree/a'] or S.dirs['/sim/tree/a/b'], 'the dirs are gone')
+  assert.falsy(S.paths['/sim/tree/top'] or S.paths['/sim/tree/a/mid'] or S.paths['/sim/tree/a/b/deep'], 'the files are gone')
+  local ok, _, code = S.fs.rmtree('/sim/tree')
+  assert.falsy(ok, 'a missing path: nil')
+  assert.equals(code, 'ENOENT', 'and its error name')
+end)
+
 test_helper.cleanup_test_environment()
 
 return assert
