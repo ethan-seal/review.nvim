@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-im8s
 title: Fsync an existing snapshot and its folder before an add names it
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-11-29T01:49:00Z
-updated_at: 2026-11-29T02:19:10Z
+updated_at: 2026-11-29T03:18:32Z
 parent: quickfix-review-nvim-r0oe
 blocked_by:
     - quickfix-review-nvim-d6a6
