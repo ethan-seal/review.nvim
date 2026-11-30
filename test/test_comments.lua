@@ -2382,6 +2382,63 @@ assert.run_test('compose.submit closes after a save and keeps the text after a r
   assert.equals(vim.fn.getreg('"'), 'bare text', 'the last refusal is in register "')
 end)
 
+assert.run_test('fingerprint: thread and code count; ids, times, anchors and line numbers do not', function()
+  qf.clear_review()
+  vim.api.nvim_set_current_buf(file_buf)
+  qf.add_comment('ISSUE', { 3, 4 })
+  local id = qf.comments()[1].id
+  assert.equals(store.respond(id, 'Will fix'), 'responded', 'respond')
+  local c = store.get(id)
+  local fp = store.fingerprint(c)
+  assert.truthy(fp:match('^%x+$') and #fp == 64, 'sha256 hex')
+  assert.equals(store.fingerprint(vim.deepcopy(c)), fp, 'a copy')
+  assert.equals(store.fingerprint(store.get(id)), fp, 'read again')
+
+  -- Lines inserted above move the comment, not its fingerprint
+  local lnum = c.anchor.lnum
+  vim.api.nvim_buf_set_lines(file_buf, 0, 0, false, { 'new a', 'new b' })
+  local moved = store.get(id)
+  assert.equals(store.pos(moved).lnum, lnum + 2, 'the comment moved')
+  assert.equals(store.fingerprint(moved), fp, 'moved by inserted lines')
+  vim.api.nvim_buf_set_lines(file_buf, 0, 2, false, {})
+  assert.equals(store.fingerprint(store.get(id)), fp, 'and back')
+
+  -- A change of a commented line changes it; of another line does not
+  local before = vim.api.nvim_buf_get_lines(file_buf, 0, -1, false)
+  vim.api.nvim_buf_set_lines(file_buf, 0, 1, false, { 'other' })
+  assert.equals(store.fingerprint(store.get(id)), fp, 'a line outside the comment')
+  vim.api.nvim_buf_set_lines(file_buf, 0, -1, false, before)
+  vim.api.nvim_buf_set_lines(file_buf, 3, 4, false, { 'line 4 edited' })
+  local edited = store.fingerprint(store.get(id))
+  assert.truthy(edited ~= fp, 'a commented line changed')
+  vim.api.nvim_buf_set_lines(file_buf, 0, -1, false, before)
+  assert.equals(store.fingerprint(store.get(id)), fp, 'restored')
+
+  -- Thread and type: each field counts
+  local record = require('review.store.record')
+  local code = { 'a' }
+  local base = { kind = 'issue', body = 'b', replies = { { author = 'agent', kind = 'reply', text = 'x', eid = 'e1', ts = 1 } } }
+  local bfp = record.fingerprint(base, code)
+  local function with(change)
+    local copy = vim.deepcopy(base)
+    change(copy)
+    return record.fingerprint(copy, code)
+  end
+  assert.equals(with(function(x) x.replies[1].eid, x.replies[1].ts = 'e2', 9 end), bfp, 'eid and ts are not in it')
+  assert.truthy(with(function(x) x.kind = 'note' end) ~= bfp, 'type')
+  assert.truthy(with(function(x) x.body = 'c' end) ~= bfp, 'text')
+  assert.truthy(with(function(x) x.replies[1].author = 'user' end) ~= bfp, 'turn author')
+  assert.truthy(with(function(x) x.replies[1].kind = 'approve' end) ~= bfp, 'turn kind')
+  assert.truthy(with(function(x) x.replies[1].text = 'y' end) ~= bfp, 'turn text')
+  assert.truthy(with(function(x) x.replies[1].text = nil end) ~= bfp, 'turn text removed')
+  assert.truthy(with(function(x) table.insert(x.replies, { author = 'user', kind = 'approve' }) end) ~= bfp, 'a turn')
+  assert.truthy(record.fingerprint(base, { 'b' }) ~= bfp, 'code')
+  local legacy = { kind = 'issue', body = 'b', response = 'x' }
+  assert.equals(record.fingerprint(legacy, code), bfp, 'a legacy response equals a replies turn')
+  vim.bo[file_buf].modified = false
+  qf.clear_review()
+end)
+
 test_helper.cleanup_test_environment()
 
 return assert

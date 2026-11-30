@@ -26,6 +26,7 @@ local snapshots = require('review.snapshots')
 local storage = require('review.storage')
 local state = require('review.store.state')
 local sync = require('review.store.sync')
+local track = require('review.track')
 local utils = require('review.utils')
 local view = require('review.store.view')
 
@@ -53,6 +54,11 @@ end
 -- Whether a comment's last turn is a user's approve (see record.is_approved)
 function M.is_approved(c)
   return record.is_approved(c)
+end
+
+-- A fingerprint of a comment's thread and code (see record.fingerprint)
+function M.fingerprint(c)
+  return record.fingerprint(c, track.code(c))
 end
 
 -- Whether a comment's last turn is an agent answer asking for a decision

@@ -339,6 +339,21 @@ function M.turns(c)
   return turns
 end
 
+-- A fingerprint of what a reader of comment `c` sees: the sha256 (hex) of
+-- its type, text, each turn's author, kind and text, and `code` (the lines
+-- it covers). Arrays only, so key order can't matter; a missing text is
+-- vim.NIL. Not in it: eids, times, the anchor, line numbers.
+---@param c review.Comment
+---@param code string[]
+---@return string
+function M.fingerprint(c, code)
+  local turns = {}
+  for i, t in ipairs(M.turns(c)) do
+    turns[i] = { t.author, t.kind, t.text == nil and vim.NIL or t.text }
+  end
+  return vim.fn.sha256(vim.json.encode({ c.kind, c.body, turns, code }))
+end
+
 -- The text of a comment's newest agent turn, or nil when it has none
 function M.last_agent_text(c)
   local turns = M.turns(c)

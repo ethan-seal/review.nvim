@@ -635,16 +635,9 @@ local function ends_in_newline(path, size)
   return last == '\n'
 end
 
--- The pos of `c` in its file on disk (`st`, its fs_stat, or nil when it
--- is missing), whose content is cached by (path, size, mtime, inode).
--- A missing file makes a comment with a snapshot outdated.
-local function from_disk(c, st)
-  local path = c.filename
-  if not st or st.type ~= 'file' then
-    drop_file(path)
-    local a = c.anchor or c
-    return make_pos(nil, a.lnum, a.end_lnum or a.lnum, a.sha and 'outdated' or 'current')
-  end
+-- The cached content of the file at `path`, `st` its fs_stat (a regular
+-- file), read again when its (size, mtime, inode) changed
+local function disk_content(path, st)
   local f = files[path]
   if not f or f.size ~= st.size or f.sec ~= st.mtime.sec or f.nsec ~= st.mtime.nsec
       or f.ino ~= st.ino then
@@ -658,6 +651,20 @@ local function from_disk(c, st)
   end
   files_clock = files_clock + 1
   f.used = files_clock
+  return f
+end
+
+-- The pos of `c` in its file on disk (`st`, its fs_stat, or nil when it
+-- is missing), whose content is cached by (path, size, mtime, inode).
+-- A missing file makes a comment with a snapshot outdated.
+local function from_disk(c, st)
+  local path = c.filename
+  if not st or st.type ~= 'file' then
+    drop_file(path)
+    local a = c.anchor or c
+    return make_pos(nil, a.lnum, a.end_lnum or a.lnum, a.sha and 'outdated' or 'current')
+  end
+  local f = disk_content(path, st)
   return M.relocate(c, f.lines, f.sha)
 end
 
@@ -735,6 +742,24 @@ end
 ---@return review.Pos
 function M.pos(c)
   return pos_at(c, key_of(c.filename), source_of(c))
+end
+
+-- The lines of `c`'s pos now (see M.pos), read from the same source the
+-- position was computed on: the loaded buffer, else the file on disk. {}
+-- when the file is missing or the range is past its end.
+---@return string[]
+function M.code(c)
+  local stamp, buf, st = source_of(c)
+  local pos = pos_at(c, key_of(c.filename), stamp, buf, st)
+  local lines
+  if buf then
+    lines = content_of(buf)
+  elseif st and st.type == 'file' then
+    lines = disk_content(c.filename, st).lines
+  else
+    return {}
+  end
+  return vim.list_slice(lines, pos.lnum, pos.end_lnum)
 end
 
 -- Where every live comment on a file is now: `target` is a buffer number
