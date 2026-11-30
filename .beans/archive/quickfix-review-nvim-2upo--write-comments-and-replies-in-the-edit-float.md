@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-2upo
 title: Write comments and replies in the edit float
-status: todo
+status: completed
 type: epic
 priority: normal
 created_at: 2026-11-28T21:10:59Z
-updated_at: 2026-11-29T17:07:47Z
+updated_at: 2026-11-30T03:22:24Z
 ---
 
 ## Review

@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-q7f6
 title: Type a new comment in a float instead of the command-line prompt
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-28T15:01:16Z
-updated_at: 2026-11-29T17:28:29Z
+updated_at: 2026-11-30T03:22:24Z
 parent: quickfix-review-nvim-2upo
 blocked_by:
     - quickfix-review-nvim-9cgd
