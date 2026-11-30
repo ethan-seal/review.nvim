@@ -568,7 +568,7 @@ local function answered(lnum, texts, after)
   end
   for _, step in ipairs(after or {}) do
     if step == 'approve' then
-      assert.equals(store.set_approve(id, true), 'replied', 'approve')
+      assert.equals(store.set_approve(id, true, store.fingerprint(store.get(id))), 'replied', 'approve')
     else
       assert.equals(store.reply(id, 'user', 'reply', 'ok'), 'replied', 'user reply')
     end
@@ -1809,20 +1809,20 @@ assert.run_test('approve cycle: any turn after a user approve ends the approval'
   assert.equals(approved(), false, 'not approved to begin with')
   assert.equals(store.respond(id, 'Will fix'), 'responded', 'respond')
   assert.equals(approved(), false, 'an answer is not an approval')
-  assert.equals(store.set_approve(id, true), 'replied', 'approve')
+  assert.equals(store.set_approve(id, true, store.fingerprint(store.get(id))), 'replied', 'approve')
   assert.equals(approved(), true, 'approved')
-  assert.equals(store.set_approve(id, true), 'unchanged', 'approving an approved comment')
+  assert.equals(store.set_approve(id, true, store.fingerprint(store.get(id))), 'unchanged', 'approving an approved comment')
   assert.equals(#replies(), n + 2, 'which writes nothing')
   assert.equals(store.respond(id, 'Fixed another way'), 'responded', 'respond again')
   assert.equals(approved(), false, 'a later answer ends the approval')
   assert.equals(store.set_approve(id, false), 'unchanged', 'nothing to take back')
   assert.equals(#replies(), n + 3, 'which writes nothing')
-  assert.equals(store.set_approve(id, true), 'replied', 'approve again')
+  assert.equals(store.set_approve(id, true, store.fingerprint(store.get(id))), 'replied', 'approve again')
   assert.equals(approved(), true, 'approved again')
   assert.equals(store.set_approve(id, false), 'replied', 'unapprove')
   assert.equals(approved(), false, 'not approved')
   assert.equals(store.set_approve(id, false), 'unchanged', 'unapproving twice')
-  assert.equals(store.set_approve(id, true), 'replied', 'approving again after taking it back needs no new answer')
+  assert.equals(store.set_approve(id, true, store.fingerprint(store.get(id))), 'replied', 'approving again after taking it back needs no new answer')
   assert.equals(approved(), true, 'approved once more')
 
   local evs = vim.list_slice(replies(), n + 1)
@@ -1848,7 +1848,7 @@ assert.run_test('approve: no agent turn returns no_reply and writes nothing', fu
   qf.add_comment('ISSUE')
   local id = qf.comments()[1].id
   local n = #replies()
-  assert.equals(store.set_approve(id, true), 'no_reply', 'nothing to approve')
+  assert.equals(store.set_approve(id, true, store.fingerprint(store.get(id))), 'no_reply', 'nothing to approve')
   assert.equals(store.set_approve(id, false), 'unchanged', 'nothing to take back')
   assert.equals(store.set_approve('ffffffffffffffff', true), 'missing', 'unknown id')
   assert.equals(store.set_approve('ffffffffffffffff', false), 'missing', 'unknown id, off')
@@ -1864,7 +1864,7 @@ assert.run_test('approve: a record with only a legacy response can be approved',
   local c = store.all()[1]
   assert.equals(turn_list(c), 'agent:reply:r', 'the legacy response is its one turn')
   assert.equals(store.is_approved(c), false, 'not approved yet')
-  assert.equals(store.set_approve(c.id, true), 'replied', 'approved')
+  assert.equals(store.set_approve(c.id, true, store.fingerprint(store.get(c.id))), 'replied', 'approved')
   c = store.get(c.id)
   assert.equals(store.is_approved(c), true, 'approved')
   assert.equals(turn_list(c), 'agent:reply:r user:approve:nil', 'the approve follows the legacy turn')
@@ -1883,11 +1883,11 @@ assert.run_test('approve: a line turns ReviewApproved once all its comments are 
 
   assert.equals(store.respond(a, 'done'), 'responded', 'answered a')
   assert.equals(store.respond(b, 'done'), 'responded', 'answered b')
-  assert.equals(store.set_approve(a, true), 'replied', 'approved a')
+  assert.equals(store.set_approve(a, true, store.fingerprint(store.get(a))), 'replied', 'approved a')
   _, hl = sign_on(5)
   assert.equals(hl, 'DiagnosticError', 'one open comment keeps the type highlight')
 
-  assert.equals(store.set_approve(b, true), 'replied', 'approved b')
+  assert.equals(store.set_approve(b, true, store.fingerprint(store.get(b))), 'replied', 'approved b')
   _, hl = sign_on(5)
   assert.equals(hl, utils.APPROVED_HL, 'every comment approved')
   assert.equals(vim.api.nvim_get_hl(0, { name = utils.APPROVED_HL }).link, 'DiagnosticOk', 'linked to DiagnosticOk')
@@ -1915,6 +1915,14 @@ local function review_approve(choose)
 end
 
 local APPROVAL_UNCHANGED = 'review: the approval was not changed'
+local APPROVAL_UNOPENED = 'review: open the comment (:ReviewView) to read it before approving'
+local APPROVAL_CHANGED = 'review: the comment changed since you opened it; open it again to approve'
+
+-- Read the comments on the cursor line as :ReviewView shows them
+local function open_here()
+  vim.cmd('ReviewView')
+  require('review.jump').close_float()
+end
 
 assert.run_test(':ReviewApprove approves the agent\'s last reply, then takes it back', function()
   qf.clear_review()
@@ -1923,6 +1931,7 @@ assert.run_test(':ReviewApprove approves the agent\'s last reply, then takes it 
   local id = qf.comments()[1].id
   assert.equals(store.respond(id, 'Will fix'), 'responded', 'respond')
   vim.fn.cursor(5, 1)
+  open_here()
 
   local calls, pickers = review_approve()
   assert.length(pickers, 0, 'one comment: no picker')
@@ -1945,6 +1954,7 @@ assert.run_test(':ReviewApprove on a comment with no agent reply says so and wri
   qf.add_comment('ISSUE')
   local id = qf.comments()[1].id
   local n = #replies()
+  open_here()
   local calls = review_approve()
   assert.length(calls, 1, 'one message')
   assert.equals(calls[1].msg, 'no reply to approve', 'says there is no reply')
@@ -1956,8 +1966,9 @@ end)
 assert.run_test(':ReviewApprove with two comments on the line shows their states and changes only the chosen one', function()
   local ids = two_on_line_5()
   for _, id in ipairs(ids) do assert.equals(store.respond(id, 'Done'), 'responded', 'respond') end
-  assert.equals(store.set_approve(ids[1], true), 'replied', 'the first is approved')
+  assert.equals(store.set_approve(ids[1], true, store.fingerprint(store.get(ids[1]))), 'replied', 'the first is approved')
   vim.fn.cursor(5, 1)
+  open_here()
 
   local calls, pickers = review_approve(function(items) return items[2] end)
   assert.length(pickers, 1, 'one picker')
@@ -1983,8 +1994,9 @@ end)
 assert.run_test(':ReviewApprove does not approve a reply that came in while the picker was open', function()
   local ids = two_on_line_5()
   for _, id in ipairs(ids) do assert.equals(store.respond(id, 'Done'), 'responded', 'respond') end
-  assert.equals(store.set_approve(ids[1], true), 'replied', 'the first is approved')
+  assert.equals(store.set_approve(ids[1], true, store.fingerprint(store.get(ids[1]))), 'replied', 'the first is approved')
   vim.fn.cursor(5, 1)
+  open_here()
 
   local calls, pickers = review_approve(function(items)
     assert.equals(store.respond(ids[1], 'Did it another way'), 'responded', 'the agent replies meanwhile')
@@ -2007,6 +2019,7 @@ assert.run_test(':ReviewApprove warns when the store refuses the change', functi
   local id = qf.comments()[1].id
   assert.equals(store.respond(id, 'Will fix'), 'responded', 'respond')
   vim.fn.cursor(5, 1)
+  open_here()
   local n = #replies()
   local original = store.set_approve
   local asked
@@ -2021,6 +2034,110 @@ assert.run_test(':ReviewApprove warns when the store refuses the change', functi
   assert.equals(calls[1].level, vim.log.levels.WARN, 'at WARN')
   assert.equals(#replies(), n, 'no reply event written')
   assert.equals(store.is_approved(store.get(id)), false, 'not approved')
+  qf.clear_review()
+end)
+
+-- A comment on line 5 answered by the agent, the cursor on it
+local function answered_on_line_5(text)
+  qf.clear_review()
+  vim.fn.cursor(5, 1)
+  qf.add_comment('ISSUE')
+  local id = qf.comments()[1].id
+  assert.equals(store.respond(id, text or 'Will fix'), 'responded', 'respond')
+  vim.fn.cursor(5, 1)
+  return id
+end
+
+assert.run_test(':ReviewApprove of a comment never opened says to open it and writes nothing', function()
+  local id = answered_on_line_5()
+  local n = #replies()
+  local calls = review_approve()
+  assert.length(calls, 1, 'one message')
+  assert.equals(calls[1].msg, APPROVAL_UNOPENED, 'the first message')
+  assert.equals(calls[1].level, vim.log.levels.WARN, 'at WARN')
+  assert.equals(#replies(), n, 'no event written')
+  assert.equals(store.is_approved(store.get(id)), false, 'not approved')
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewApprove does not approve a reply that a sync loaded after the comment was opened', function()
+  local id = answered_on_line_5('Will fix')
+  open_here()
+  assert.equals(store.respond(id, 'Fixed another way'), 'responded', 'the agent replies after the float')
+  local n = #replies()
+  local calls = review_approve()
+  assert.length(calls, 1, 'one message')
+  assert.equals(calls[1].msg, APPROVAL_CHANGED, 'the second message')
+  assert.equals(calls[1].level, vim.log.levels.WARN, 'at WARN')
+  assert.equals(#replies(), n, 'no event written')
+  assert.equals(store.is_approved(store.get(id)), false, 'not approved')
+  open_here()
+  calls = review_approve()
+  assert.equals(calls[1].msg, 'approved', 'approved once opened again')
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewApprove does not approve a reply that landed while a two-comment picker was open', function()
+  local ids = two_on_line_5()
+  for _, id in ipairs(ids) do assert.equals(store.respond(id, 'Done'), 'responded', 'respond') end
+  vim.fn.cursor(5, 1)
+  open_here()
+  local n = #replies()
+  local calls = review_approve(function(items)
+    assert.equals(store.respond(ids[2], 'Did it another way'), 'responded', 'the agent replies meanwhile')
+    return items[2]
+  end)
+  assert.length(calls, 1, 'one message')
+  assert.equals(calls[1].msg, APPROVAL_CHANGED, 'the second message')
+  assert.equals(#replies(), n + 1, 'only the agent reply written')
+  assert.equals(store.is_approved(store.get(ids[2])), false, 'not approved')
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewApprove does not approve a comment whose line was edited after it was opened', function()
+  local id = answered_on_line_5()
+  vim.api.nvim_set_current_buf(file_buf)
+  open_here()
+  local before = vim.api.nvim_buf_get_lines(file_buf, 0, -1, false)
+  vim.api.nvim_buf_set_lines(file_buf, 4, 5, false, { 'line 5 rewritten' })
+  local n = #replies()
+  local calls = review_approve()
+  vim.api.nvim_buf_set_lines(file_buf, 0, -1, false, before)
+  vim.bo[file_buf].modified = false
+  assert.length(calls, 1, 'one message')
+  assert.equals(calls[1].msg, APPROVAL_CHANGED, 'the second message')
+  assert.equals(#replies(), n, 'no event written')
+  assert.equals(store.is_approved(store.get(id)), false, 'not approved')
+  qf.clear_review()
+end)
+
+assert.run_test(':ReviewApprove: your own approve and withdraw keep the comment read', function()
+  local id = answered_on_line_5()
+  open_here()
+  local msgs = {}
+  for _ = 1, 3 do table.insert(msgs, review_approve()[1].msg) end
+  assert.equals(table.concat(msgs, ','), 'approved,unapproved,approved', 'toggled with no reopening')
+  assert.equals(store.is_approved(store.get(id)), true, 'approved')
+  qf.clear_review()
+end)
+
+assert.run_test('store.reply of an approve needs the comment\'s current fingerprint', function()
+  local id = answered_on_line_5()
+  local n = #replies()
+  assert.equals(store.reply(id, 'user', 'approve'), 'changed', 'no seen')
+  local stale = store.fingerprint(store.get(id))
+  assert.equals(store.respond(id, 'Changed my mind'), 'responded', 'the thread changes')
+  n = n + 1
+  assert.equals(store.reply(id, 'user', 'approve', nil, stale), 'changed', 'a stale seen')
+  assert.equals(#replies(), n, 'nothing written')
+  local seen = store.fingerprint(store.get(id))
+  local res, after = store.reply(id, 'user', 'approve', nil, seen)
+  assert.equals(res, 'replied', 'the current seen')
+  assert.equals(after, store.fingerprint(store.get(id)), 'the fingerprint after the write')
+  assert.equals(store.set_approve(id, false, after), 'replied', 'withdrawn')
+  assert.equals(select(2, store.set_approve(id, true, store.fingerprint(store.get(id)))),
+    store.fingerprint(store.get(id)), 'approve again returns its own')
+  assert.equals(store.set_approve(id, true, stale), 'changed', 'a stale seen on an approve')
   qf.clear_review()
 end)
 
@@ -2060,7 +2177,7 @@ local function approved_on_line_5()
   qf.add_comment('ISSUE')
   local id = qf.comments()[1].id
   assert.equals(store.respond(id, 'Will fix'), 'responded', 'respond')
-  assert.equals(store.set_approve(id, true), 'replied', 'approve')
+  assert.equals(store.set_approve(id, true, store.fingerprint(store.get(id))), 'replied', 'approve')
   vim.fn.cursor(5, 1)
   return id
 end

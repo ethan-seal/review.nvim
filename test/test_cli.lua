@@ -64,8 +64,8 @@ end
 -- :ReviewApprove does (qfr.lua has no approve command: approving is the
 -- reviewer's)
 local function approve(dir, data, id)
-  local code = string.format("local res = require('review.store').set_approve(%q, true) "
-    .. "if res ~= 'replied' then vim.cmd('cquit 3') end", id)
+  local code = string.format("local store = require('review.store') local res = store.set_approve(%q, true, store.fingerprint(store.get(%q))) "
+    .. "if res ~= 'replied' then vim.cmd('cquit 3') end", id, id)
   local r = vim.system({ vim.v.progpath, '--clean', '--headless', '--cmd', 'set rtp^=' .. test_helper.root,
     '-c', 'lua ' .. code, '-c', 'qall!' }, { cwd = dir, env = { XDG_DATA_HOME = data }, text = true }):wait()
   assert.equals(r.code, 0, 'approve exits 0: ' .. tostring(r.stderr))

@@ -205,7 +205,7 @@ assert.run_test('type:, is: and file: words filter the rows, case-insensitively,
     store.add({ filename = other, lnum = 1, kind = 'issue', body = 'unrelated' })
     local note, issue, away = unpack(ids())
     assert.equals(store.respond(note, 'done'), 'responded', 'answered')
-    assert.equals(store.set_approve(note, true), 'replied', 'approved')
+    assert.equals(store.set_approve(note, true, store.fingerprint(store.get(note))), 'replied', 'approved')
     with_telescope(function(state)
       qf.pick()
       local p = state.picker
@@ -338,7 +338,7 @@ assert.run_test('an approved comment is marked in the picker row and the markdow
   assert.truthy(vim.startswith(row, '[NOTE] '), 'no mark before approval: ' .. row)
   assert.falsy(item:find('(approved)', 1, true), 'no mark before approval: ' .. item)
 
-  assert.equals(store.set_approve(id, true), 'replied', 'approved')
+  assert.equals(store.set_approve(id, true, store.fingerprint(store.get(id))), 'replied', 'approved')
   local other
   row, item, other = shown()
   assert.truthy(vim.startswith(row, '[approved] [NOTE] '), 'row starts [approved]: ' .. row)
@@ -350,6 +350,37 @@ assert.run_test('an approved comment is marked in the picker row and the markdow
   row, item = shown()
   assert.truthy(vim.startswith(row, '[NOTE] '), 'no mark after it is withdrawn: ' .. row)
   assert.falsy(item:find('(approved)', 1, true), 'no mark after it is withdrawn: ' .. item)
+  qf.clear_review()
+end)
+
+assert.run_test('opened in the preview, a comment stays approvable across a reload and a save, not across a change', function()
+  add_comments()
+  local store = require('review.store')
+  local id = ids()[1]
+  assert.equals(store.respond(id, 'renamed it'), 'responded', 'answered')
+  vim.fn.cursor(1, 1)
+  local function approve()
+    local _, notified = capture(function() vim.cmd('ReviewApprove') end)
+    assert.length(notified, 1, 'one message')
+    return notified[1].msg
+  end
+  with_telescope(function(state)
+    qf.pick()
+    state.picker:preview(1, 60)
+  end)
+  assert.equals(store.reload(), true, 'reloaded')
+  vim.cmd('write')
+  assert.equals(approve(), 'approved', 'approved after the reload and the save')
+
+  assert.equals(approve(), 'unapproved', 'withdrawn')
+  with_telescope(function(state)
+    qf.pick()
+    state.picker:preview(1, 60)
+  end)
+  assert.equals(store.respond(id, 'and another thing'), 'responded', 'the agent replies after the preview')
+  assert.equals(approve(), 'review: the comment changed since you opened it; open it again to approve',
+    'refused after the thread changed')
+  assert.equals(store.is_approved(store.get(id)), false, 'not approved')
   qf.clear_review()
 end)
 

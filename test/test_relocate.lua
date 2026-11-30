@@ -411,7 +411,7 @@ assert.run_test('a commented line changed on disk: outdated everywhere', functio
 
   -- Approved as well: the outdated mark comes first
   assert.equals(store.respond(c.id, 'fixed'), 'responded', 'answered')
-  assert.equals(store.set_approve(c.id, true), 'replied', 'approved')
+  assert.equals(store.set_approve(c.id, true, store.fingerprint(store.get(c.id))), 'replied', 'approved')
   row = test_helper.picker_rows()[1]
   assert.truthy(vim.startswith(row.text, '[outdated] [approved] [ISSUE] '), 'outdated first in the row: ' .. row.text)
   md = export.to_markdown(qf.comments(), qf.config.options)

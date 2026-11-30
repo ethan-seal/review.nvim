@@ -263,6 +263,19 @@ end
 -- The note shown above an outdated comment's thread
 M.OUTDATED_NOTE = 'outdated — code changed since comment'
 
+-- What the user has read, in memory only: comment id -> store.fingerprint of
+-- the comment as its thread was last drawn, or as an approve or withdraw of
+-- the user's own left it. An entry stays until replaced: one that no longer
+-- matches the comment is harmless, and the store refuses the approve.
+local seen = {}
+
+-- Record that the thread of comment `c` is being drawn now (the float or
+-- the list preview), from the very table drawn. Approving needs this, and
+-- the thread and code unchanged since.
+function M.mark_seen(c)
+  seen[c.id] = store.fingerprint(c)
+end
+
 -- Comment `c`'s thread as display lines at most `width` cells wide (a longer
 -- word is cut): its headline, then each turn after a blank line. Bodies and
 -- responses may contain newlines (Lua API, external tools, imports); buffer
@@ -346,6 +359,7 @@ function M.view_comment()
     if not special and store.is_outdated(c) then
       vim.list_extend(wrapped, wrap_line(M.OUTDATED_NOTE, width))
     end
+    M.mark_seen(c)
     vim.list_extend(wrapped, M.thread_lines(c, width))
   end
 
@@ -599,6 +613,8 @@ end
 -- is when the picker answers: a row that showed approved must not approve a
 -- reply that came in since, which the user has not read. The store checks
 -- the turns as they are then and refuses a toggle that no longer applies.
+-- Approving also needs the comment opened (see M.mark_seen) and unchanged
+-- since: the store refuses an approve whose fingerprint no longer matches.
 function M.approve()
   pick_at_cursor({
     prompt = 'Approve/unapprove which comment?',
@@ -607,11 +623,19 @@ function M.approve()
     end,
   }, function(comment)
     local on = approval_state(comment) ~= 'approved'
-    local result = store.set_approve(comment.id, on)
+    local id = comment.id
+    if on and not seen[id] then
+      vim.notify('review: open the comment (:ReviewView) to read it before approving', vim.log.levels.WARN)
+      return
+    end
+    local result, after = store.set_approve(id, on, seen[id])
     if result == 'replied' then
+      if after then seen[id] = after end
       vim.notify(on and 'approved' or 'unapproved')
     elseif result == 'no_reply' then
       vim.notify('no reply to approve')
+    elseif result == 'changed' then
+      vim.notify('review: the comment changed since you opened it; open it again to approve', vim.log.levels.WARN)
     else
       vim.notify('review: the approval was not changed', vim.log.levels.WARN)
     end

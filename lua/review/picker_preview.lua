@@ -69,6 +69,7 @@ local function thread_part(c, lnum, end_lnum, width, prompt)
   end
   table.insert(lines, '')
   local matches = {}
+  edit.mark_seen(c)
   for _, line in ipairs(edit.thread_lines(c, width)) do
     table.insert(lines, line)
     for _, s in ipairs(search.spans(prompt, line)) do

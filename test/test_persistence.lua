@@ -1046,7 +1046,7 @@ assert.run_test('replies survive a reload from the journal and a restart', funct
   local store = require('review.store')
   local id = qf.comments()[1].id
   assert.equals(store.reply(id, 'agent', 'reply', 'first'), 'replied', 'agent reply')
-  assert.equals(store.reply(id, 'user', 'approve'), 'replied', 'user approve')
+  assert.equals(store.reply(id, 'user', 'approve', nil, store.fingerprint(store.get(id))), 'replied', 'user approve')
   assert.equals(store.reply(id, 'agent', 'reply', 'second'), 'replied', 'second agent reply')
   local want = 'agent:reply:first user:approve:nil agent:reply:second'
   assert.equals(turn_list(store.get(id)), want, 'the turns, in order')
@@ -1138,7 +1138,7 @@ assert.run_test('the float and the markdown export show every turn, in order', f
   local id = qf.comments()[1].id
   assert.equals(store.reply(id, 'agent', 'reply', 'first answer'), 'replied', 'agent reply')
   assert.equals(store.reply(id, 'user', 'reply', 'why not both'), 'replied', 'user reply')
-  assert.equals(store.reply(id, 'user', 'approve', 'looks right'), 'replied', 'user approve')
+  assert.equals(store.reply(id, 'user', 'approve', 'looks right', store.fingerprint(store.get(id))), 'replied', 'user approve')
   assert.equals(store.reply(id, 'user', 'unapprove'), 'replied', 'user unapprove')
   local want = { 'Agent: first answer', 'You: why not both', 'You: approved: looks right', 'You: approval withdrawn' }
 
@@ -1164,7 +1164,7 @@ assert.run_test('the float and the markdown export show every turn, in order', f
   -- A textless approve, then a later answer: the picker row shows the
   -- newest agent text only
   assert.equals(store.reply(id, 'agent', 'reply', 'second answer\nits second line'), 'replied', 'agent reply')
-  assert.equals(store.reply(id, 'user', 'approve'), 'replied', 'textless approve')
+  assert.equals(store.reply(id, 'user', 'approve', nil, store.fingerprint(store.get(id))), 'replied', 'textless approve')
   assert.truthy(export_markdown():find(' | You: approved\n', 1, true), 'a textless approve ends at approved')
   assert.equals(store.reply(id, 'agent', 'reply', 'third answer\nits second line'), 'replied', 'agent reply')
   local text = test_helper.picker_rows()[1].text

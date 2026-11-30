@@ -499,8 +499,11 @@ only the first line of the newest answer, as ` | Response: <first line>`.
 |:ReviewApprove| (`<leader>cA`) approves the agent's last answer, or takes
 the approval back. A comment is approved exactly while its last turn is
 your approval, so a new answer ends it. Once the agent has answered, you
-can take the approval back and approve again without a new answer. An
-approved comment is shown with:
+can take the approval back and approve again without a new answer.
+Approving also needs the comment opened (in the |:ReviewView| float or the
+|:ReviewList| preview) since its thread or its code last changed; this is
+remembered in memory only, so after a restart comments must be opened
+again. An approved comment is shown with:
                                                              *ReviewApproved*
 - the `ReviewApproved` sign highlight, linked to `DiagnosticOk`
   unless you define it, on lines where every comment is approved (an
@@ -613,7 +616,12 @@ overlapping the selected range are deleted. In the review picker
                         the line, you pick one first; each is listed with
                         its state (approved, awaiting approval, no reply).
                         There is nothing to approve until the agent has
-                        answered, or once the comment is approved. Each
+                        answered, or once the comment is approved.
+                        Approving needs the comment opened (|:ReviewView|
+                        or the |:ReviewList| preview) since its thread or
+                        its code last changed; your own approve or
+                        withdraw keeps it opened, and a withdraw needs no
+                        opening. Each
                         change is one `reply` event (a user `approve` or
                         `unapprove` turn), shown by |:ReviewHistory|. See
                         |review-replies|.

@@ -363,22 +363,48 @@ end
 -- Append one turn to comment `id` (one reply event), after `guard`, when
 -- given, allows it: guard(c) is called under the lock with the comment as
 -- shown and returns nil to go on, or the result to return without writing.
--- Returns: 'replied', 'missing' (no live comment with this id), the guard's
--- result, or nil if the turn is malformed or the change was refused, and
--- then the reason (a string, when one is known)
-local function append_turn(id, author, kind, text, guard)
+-- A user approve is written only when `seen` is the fingerprint of the
+-- comment as it is then (see M.fingerprint); otherwise nothing is written.
+-- Returns: 'replied' (then, when `seen` matched, the fingerprint of the
+-- comment after the write), 'missing' (no live comment with this id),
+-- 'changed' (an approve whose `seen` is missing or not the comment's
+-- fingerprint), the guard's result, or nil if the turn is malformed or the
+-- change was refused, and then the reason (a string, when one is known)
+local function append_turn(id, author, kind, text, guard, seen)
   -- The event's own eid and ts are added by log.event: stand-ins here
   if not reduce.valid_turn({ eid = '', ts = 0, author = author, kind = kind, text = text }) then return nil end
+  local after
   local res, _, err = mutate(function()
     local r = journal.get(id)
     local c = r and view.view_of(r, state.review().root, journal.rebases())
     if not c then return {}, 'missing' end
+    -- Property: an approve is written only for a thread and code you had on
+    -- screen. Three rules keep it:
+    -- 1. `seen` (the fingerprint of what was drawn, see edit.mark_seen) is
+    --    computed where a thread is drawn, never from a read after a write.
+    -- 2. The check runs here, after the sync and under the same lock as the
+    --    append, and in append_turn, so no caller (store.reply included) can
+    --    skip it.
+    -- 3. The fingerprint after the write is built from the inputs the check
+    --    used (the live thread, which matched `seen`, plus this turn, and the
+    --    same code), not from a fresh read that could include later changes.
+    local code, live
+    if kind == 'approve' or seen ~= nil then
+      code = track.code(c)
+      live = record.fingerprint(c, code)
+    end
+    if kind == 'approve' and seen ~= live then return {}, 'changed' end
     local stop = guard and guard(c)
     if stop then return {}, stop end
+    if seen ~= nil and seen == live then
+      local turn = { author = author, kind = kind, text = text }
+      local replies = vim.list_extend(vim.list_slice(c.replies or {}), { turn })
+      after = record.fingerprint(vim.tbl_extend('force', c, { replies = replies }), code)
+    end
     return { log.event('reply', { id = id, author = author, kind = kind, text = text }) }, 'replied'
   end)
   if res == nil then return nil, err end
-  return res
+  return res, after
 end
 
 -- Append one turn to a comment's conversation: one reply event, so the
@@ -386,11 +412,16 @@ end
 -- 'reply' (text a non-empty string), or, for a user only, 'approve' or
 -- 'unapprove' (text optional). Every call writes, even one repeating the
 -- last turn.
--- Returns: 'replied', 'missing' (no live comment with this id), or nil if
--- the turn is malformed or the change was refused, and then the reason (a
--- string, when one is known)
-function M.reply(id, author, kind, text)
-  return append_turn(id, author, kind, text)
+-- An approve needs `seen`, the fingerprint of the comment as the user read
+-- it (see M.fingerprint); for any turn, a `seen` that still matches gives
+-- the comment's fingerprint after the write.
+-- Returns: 'replied' (then that fingerprint, or nil), 'missing' (no live
+-- comment with this id), 'changed' (an approve whose `seen` is missing or no
+-- longer the comment's fingerprint: nothing is written), or nil if the turn
+-- is malformed or the change was refused, and then the reason (a string,
+-- when one is known)
+function M.reply(id, author, kind, text, seen)
+  return append_turn(id, author, kind, text, nil, seen)
 end
 
 -- Answer a comment (whoever reviewed it, e.g. an agent answering the
@@ -415,22 +446,27 @@ end
 -- the comment is already approved, or when there is nothing to take back
 -- (the comment is not approved). Approving again after taking the approval
 -- back needs no new answer: it approves the same last answer.
--- Returns: 'replied', 'no_reply' (on: the agent has not answered),
--- 'unchanged' (on: already approved; off: not approved), 'missing' (no
--- live comment with this id), or nil if the change was refused, and then
--- the reason (a string, when one is known)
-function M.set_approve(id, on)
+-- Approving writes only when `seen` is the comment's fingerprint as it is
+-- then (see M.fingerprint); a withdraw takes `seen` only to return the
+-- fingerprint after it, and never checks it.
+-- Returns: 'replied' (then the fingerprint after the write, when `seen`
+-- matched), 'no_reply' (on: the agent has not answered), 'unchanged' (on:
+-- already approved; off: not approved), 'changed' (on: `seen` is missing or
+-- no longer the comment's fingerprint), 'missing' (no live comment with
+-- this id), or nil if the change was refused, and then the reason (a string,
+-- when one is known)
+function M.set_approve(id, on, seen)
   if on then
     return append_turn(id, 'user', 'approve', nil, function(c)
       if record.is_approved(c) then return 'unchanged' end
       if not record.last_agent_text(c) then return 'no_reply' end
       return nil
-    end)
+    end, seen)
   end
   return append_turn(id, 'user', 'unapprove', nil, function(c)
     if not record.is_approved(c) then return 'unchanged' end
     return nil
-  end)
+  end, seen)
 end
 
 -- Remove every comment for which pred(comment) is true: one delete event,
