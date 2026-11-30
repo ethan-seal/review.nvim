@@ -93,18 +93,19 @@ assert.run_test('add INSIGHT comment', function()
   assert.equals(list[1].kind, 'insight', 'comment type')
 end)
 
-assert.run_test('add_comment with text adds that body with no prompt', function()
+assert.run_test('add_comment with text adds that body with no float', function()
   qf.clear_review()
-  local input, real_print = vim.fn.input, _G.print
+  local compose, real_print = require('review.compose'), _G.print
+  local open = compose.open
   local printed = {}
-  vim.fn.input = function() error('the prompt was shown', 0) end
+  compose.open = function() error('the float was opened', 0) end
   _G.print = function(m) table.insert(printed, m) end
   vim.fn.cursor(3, 1)
   local ok, err = pcall(function()
     qf.add_comment('ISSUE', nil, 'looks off')
     qf.add_comment('NOTE', { 5, 6 }, 'two\nlines')
   end)
-  vim.fn.input, _G.print = input, real_print
+  compose.open, _G.print = open, real_print
   if not ok then error(err, 0) end
   local list = qf.comments()
   assert.length(list, 2, 'two comments')
@@ -475,6 +476,7 @@ assert.run_test('comment-type cycling walks the configured order and wraps both 
   qf.clear_review()
   vim.fn.cursor(4, 1)
   qf.add_comment_cycle()
+  test_helper.type_comment('Test comment')
   local list = qf.comments()
   assert.length(list, 1, 'cycle comment added')
   assert.equals(list[1].kind, back[n], 'comment uses the current cycle type')
@@ -505,6 +507,7 @@ assert.run_test('setup() with fewer types resets a cycle past the end', function
     qf.clear_review()
     vim.fn.cursor(4, 1)
     qf.add_comment_cycle()
+    test_helper.type_comment('Test comment')
     local list = qf.comments()
     assert.length(list, 1, 'cycle comment added')
     assert.equals(list[1].kind, 'aaa', 'comment uses a still-configured type')
@@ -806,6 +809,7 @@ end)
 assert.run_test(':3,5ReviewAddNote adds a range comment', function()
   qf.clear_review()
   vim.cmd('3,5ReviewAddNote')
+  test_helper.type_comment('Test comment')
   local list = qf.comments()
   assert.length(list, 1, 'one comment')
   assert.equals(list[1].lnum, 3, 'start line')
@@ -818,7 +822,9 @@ assert.run_test(':ReviewAdd {type} adds at the cursor or over a range', function
   qf.clear_review()
   vim.fn.cursor(2, 1)
   vim.cmd('ReviewAdd question')
+  test_helper.type_comment('Test comment')
   vim.cmd('2,4ReviewAdd issue')
+  test_helper.type_comment('Test comment')
   local list = qf.comments()
   assert.length(list, 2, 'two comments')
   local by_kind = {}
@@ -1034,15 +1040,43 @@ assert.run_test('a buffer with unsaved edits is anchored to the buffer, not disk
   if not ok then error(err, 0) end
 end)
 
-assert.run_test('lines inserted while the prompt is open leave the anchor on the line as it was', function()
-  qf.clear_review()
-  local input = vim.fn.input
-  vim.fn.input = function()
-    vim.api.nvim_buf_set_lines(file_buf, 0, 0, false, { 'new a', 'new b' })
-    return 'Test comment'
+-- The new-comment float (compose.lua's, opened by edit.lua), when it is the
+-- current window: its window and buffer
+local function new_float()
+  local buf = vim.api.nvim_get_current_buf()
+  if vim.api.nvim_buf_get_name(buf):match('^review://new/') then
+    return vim.api.nvim_get_current_win(), buf
   end
-  local ok, err = pcall(qf.add_comment, 'ISSUE', { 5, 5 })
-  vim.fn.input = input
+end
+
+-- Close any new-comment float left open
+local function close_new_floats()
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
+    if name:match('^review://new/') then pcall(vim.api.nvim_win_close, win, true) end
+  end
+end
+
+-- Press keys in the current window now, as the user would
+local function press(k)
+  vim.api.nvim_feedkeys(vim.keycode(k), 'x', false)
+end
+
+assert.run_test('lines inserted while the float is open leave the anchor on the line as it was', function()
+  qf.clear_review()
+  local ok, err = pcall(function()
+    qf.add_comment('ISSUE', { 5, 5 })
+    assert.truthy(new_float(), 'the float opened')
+    -- Back to the code, two lines go in above the commented one
+    vim.cmd('wincmd p')
+    assert.equals(vim.api.nvim_get_current_buf(), file_buf, 'back in the code')
+    vim.api.nvim_buf_set_lines(file_buf, 0, 0, false, { 'new a', 'new b' })
+    -- The same add again goes back to the open float
+    qf.add_comment('ISSUE', { 5, 5 })
+    assert.truthy(new_float(), 'the open float is entered')
+    test_helper.type_comment('Test comment')
+  end)
+  close_new_floats()
   local c = ok and qf.comments()[1]
   local pos = c and store.pos(c)
   vim.cmd('edit!')
@@ -1056,18 +1090,20 @@ assert.run_test('lines inserted while the prompt is open leave the anchor on the
   qf.clear_review()
 end)
 
-assert.run_test('a cancelled prompt stores no snapshot', function()
+assert.run_test('a closed new-comment float stores no snapshot', function()
   qf.clear_review()
   vim.api.nvim_buf_set_lines(file_buf, 0, 1, false, { 'content no snapshot holds yet' })
   local sha = snapshots.hash(vim.api.nvim_buf_get_lines(file_buf, 0, -1, false))
   assert.equals(snapshots.get(sha), nil, 'no snapshot of it to start')
-  local input = vim.fn.input
-  vim.fn.input = function() return '' end
-  local ok, err = pcall(qf.add_comment, 'ISSUE', { 2, 2 })
-  vim.fn.input = input
+  local ok, err = pcall(function()
+    qf.add_comment('ISSUE', { 2, 2 })
+    assert.truthy(new_float(), 'the float opened')
+    press('q')
+  end)
+  close_new_floats()
   vim.cmd('edit!')
   if not ok then error(err, 0) end
-  assert.equals(snapshots.get(sha), nil, 'still none after the cancelled prompt')
+  assert.equals(snapshots.get(sha), nil, 'still none after the closed float')
   assert.length(qf.comments(), 0, 'no comment')
   qf.clear_review()
 end)
@@ -2432,67 +2468,135 @@ assert.run_test(':ReviewReply warns when the store refuses the reply', function(
   qf.clear_review()
 end)
 
--- Run fn with the real input() prompt, which reads `keys` (fed beforehand)
-local function with_real_prompt(keys, fn)
-  local mock = vim.fn.input
-  vim.fn.input = test_helper.real_input
-  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), 't', false)
-  local ok, err = pcall(fn)
-  vim.fn.input = mock
-  if not ok then error(err, 0) end
-end
+local NOT_ADDED = 'review: ISSUE comment was not added (cancelled); the text is in register "'
 
--- add_comment('ISSUE') on `line`, its prompt reading `keys`; returns the notifies
-local function prompt_add(keys, line)
-  local calls
-  with_real_prompt(keys, function()
-    vim.fn.cursor(line, 1)
-    calls = capture_notify(function() qf.add_comment('ISSUE') end)
+-- add_comment('ISSUE') on `line`: the float opens, `text` is typed into it
+-- (none: left empty) and `close` ('<CR>' to save, 'q' to close) is pressed;
+-- returns the notifies and what was printed
+local function float_add(line, text, close)
+  local calls, printed
+  vim.fn.cursor(line, 1)
+  calls = capture_notify(function()
+    printed = capture_print(function()
+      qf.add_comment('ISSUE')
+      local win, buf = new_float()
+      assert.truthy(win, 'the float opened')
+      if text then vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(text, '\n', { plain = true })) end
+      press(close)
+    end)
   end)
-  return calls
+  close_new_floats()
+  return calls, printed
 end
 
-assert.run_test('a cancelled add prompt warns and keeps its text as a draft for that line', function()
+-- The lines the next float on `line` starts with (closed again, silently)
+local function float_start(line)
+  vim.fn.cursor(line, 1)
+  qf.add_comment('ISSUE')
+  local _, buf = new_float()
+  assert.truthy(buf, 'the float opened')
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+  press('q')
+  return lines
+end
+
+assert.run_test('a new-comment float closed with text warns and keeps its text as a draft for those lines', function()
   qf.clear_review()
   vim.fn.setreg('"', '')
-  local calls = prompt_add('hello<Esc>', 4)
+  local calls = float_add(4, 'hello', 'q')
   assert.length(qf.comments(), 0, 'no comment added')
   assert.equals(vim.fn.getreg('"'), 'hello', 'text in register "')
   assert.equals(#calls, 1, 'one notify')
   assert.equals(calls[1].level, vim.log.levels.WARN, 'a warning')
-  assert.truthy(calls[1].msg:find('cancelled', 1, true), 'says cancelled: ' .. calls[1].msg)
+  assert.equals(calls[1].msg, NOT_ADDED, 'says why')
 
-  -- The next prompt on the line starts with the draft: <CR> adds it
-  calls = prompt_add('<CR>', 4)
+  -- The next float on the line starts with the draft: <CR> adds it
+  local printed
+  calls, printed = float_add(4, nil, '<CR>')
   assert.equals(#calls, 0, 'no notify')
+  assert.length(printed, 1, 'one message')
+  assert.truthy(printed[1]:find('ISSUE added to ', 1, true), 'says added: ' .. printed[1])
   local list = qf.comments()
   assert.length(list, 1, 'draft added')
   assert.equals(list[1].body, 'hello', 'draft text')
 
-  -- The add cleared the draft: the next prompt opens empty
-  prompt_add('<CR>', 4)
-  assert.length(qf.comments(), 1, 'nothing more added')
+  -- The add cleared the draft: the next float opens empty
+  same(float_start(4), { '' }, 'empty again')
   qf.clear_review()
 end)
 
-assert.run_test('a cancelled add prompt draft is kept per line', function()
+assert.run_test('a new-comment float draft is kept per line', function()
   qf.clear_review()
-  prompt_add('hello<Esc>', 1)
-  prompt_add('<CR>', 2)
-  assert.length(qf.comments(), 0, 'line 2 prompt opens empty')
-  -- Use up the draft on line 1, so it does not leak into later tests
-  prompt_add('<CR>', 1)
-  assert.length(qf.comments(), 1, 'line 1 draft added')
-  qf.clear_review()
-end)
-
-assert.run_test('an empty add prompt stays silent, cancelled or not', function()
-  qf.clear_review()
-  local calls = prompt_add('<Esc>', 6)
-  assert.equals(#calls, 0, 'no notify on an empty cancel')
-  calls = prompt_add('<CR>', 6)
-  assert.equals(#calls, 0, 'no notify on an empty <CR>')
+  float_add(1, 'hello', 'q')
+  same(float_start(2), { '' }, 'line 2 float opens empty')
+  same(float_start(1), { 'hello' }, 'line 1 float starts with the draft')
+  -- A draft emptied by hand is gone
+  vim.fn.cursor(1, 1)
+  qf.add_comment('ISSUE')
+  local _, buf = new_float()
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { '' })
+  press('q')
+  same(float_start(1), { '' }, 'an emptied draft is not offered again')
   assert.length(qf.comments(), 0, 'nothing added')
+  qf.clear_review()
+end)
+
+assert.run_test('an empty new-comment float stays open on <CR> and says so; closing it is silent', function()
+  qf.clear_review()
+  local ok, err = pcall(function()
+    vim.fn.cursor(6, 1)
+    local calls = capture_notify(function()
+      local printed = capture_print(function()
+        qf.add_comment('ISSUE')
+        assert.truthy(new_float(), 'the float opened')
+        press('<CR>')
+      end)
+      assert.length(printed, 1, 'one message')
+      assert.equals(printed[1], 'Comment text is empty (q to cancel)', 'the message')
+      assert.truthy(new_float(), 'the float stays open')
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, { '  ', '' })
+      printed = capture_print(function() press('<CR>') end)
+      assert.equals(printed[1], 'Comment text is empty (q to cancel)', 'blank text too')
+      press('q')
+    end)
+    assert.equals(#calls, 0, 'no notify on an empty close')
+    assert.length(qf.comments(), 0, 'nothing added')
+  end)
+  close_new_floats()
+  if not ok then error(err, 0) end
+end)
+
+assert.run_test('the new-comment float is titled with its type and range, and a cycle key changes the type', function()
+  qf.clear_review()
+  local cycle_before = edit_mod.current_cycle_type()
+  local types = utils.get_comment_types()
+  local ok, err = pcall(function()
+    vim.fn.cursor(3, 1)
+    qf.add_comment('ISSUE')
+    local win, buf = new_float()
+    assert.equals(vim.api.nvim_buf_get_name(buf):match('^review://new/'), 'review://new/', 'named as a new comment')
+    assert.equals(vim.api.nvim_win_get_config(win).title[1][1], ' ISSUE comment ', 'titled')
+    press('q')
+
+    qf.add_comment('ISSUE', { 3, 7 })
+    win = new_float()
+    assert.equals(vim.api.nvim_win_get_config(win).title[1][1], ' ISSUE comment (L3-7) ', 'a range is in the title')
+    press('+')
+    assert.equals(vim.api.nvim_win_get_config(win).title[1][1],
+      ' ' .. types[2]:upper() .. ' comment (L3-7) ', 'a cycle key retitles')
+    test_helper.type_comment('line one\nline two')
+  end)
+  close_new_floats()
+  if not ok then error(err, 0) end
+  local list = qf.comments()
+  assert.length(list, 1, 'one comment')
+  assert.equals(list[1].kind, types[2], 'saved with the next type')
+  assert.equals(list[1].body, 'line one\nline two', 'a two-line body')
+  assert.equals(list[1].lnum, 3, 'start line')
+  assert.equals(list[1].end_lnum, 7, 'end line')
+  assert.equals(edit_mod.current_cycle_type(), cycle_before, 'the add cycle is untouched')
+  qf.clear_review()
 end)
 
 local compose = require('review.compose')

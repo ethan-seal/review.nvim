@@ -41,17 +41,19 @@ vim.cmd.runtime('plugin/review.lua')
 -- Load the plugin
 local review = require('review')
 
--- Mock input function for testing
-local original_input = vim.fn.input
-vim.fn.input = function(prompt)
-  return 'Test comment'
-end
-
 -- Test helper functions
 local M = {}
 
--- The real vim.fn.input, for a test that drives the prompt with feedkeys
-M.real_input = original_input
+-- Type `text` into the new-comment float that is the current window, as the
+-- user would, and save it with <CR>
+function M.type_comment(text)
+  local buf = vim.api.nvim_get_current_buf()
+  if not vim.api.nvim_buf_get_name(buf):match('^review://new/') then
+    error('the new-comment float is not the current window', 2)
+  end
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(text, '\n', { plain = true }))
+  vim.api.nvim_feedkeys(vim.keycode('<CR>'), 'x', false)
+end
 
 -- The repo root (cwd is the throwaway work dir)
 M.root = vim.env.QFR_TEST_ROOT
@@ -332,9 +334,6 @@ function M.picker_rows()
 end
 
 function M.cleanup_test_environment()
-  -- Restore original input function
-  vim.fn.input = original_input
-
   -- Clear the review
   review.clear_review()
   M.remove_storage()

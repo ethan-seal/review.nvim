@@ -140,7 +140,6 @@ local default_files = {
 ## Test Environment
 
 The test environment:
-- Mocks `vim.fn.input()` to return "Test comment"
 - Disables all keymaps to avoid conflicts
 - Uses simple ASCII signs (!, ?, N, +) instead of emoji
 - Clears the review and signs between test files

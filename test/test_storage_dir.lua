@@ -2066,12 +2066,13 @@ end)
 -- files may be commented on in a repo
 
 -- Comment on `file` from the editor with `body` as the text, or with no
--- text and the prompt failing the test when it opens (`body` nil); returns
+-- text and the float failing the test when it opens (`body` nil); returns
 -- the warnings shown
 local function comment_in_editor(file, body)
-  local original_input = vim.fn.input
+  local compose = require('review.compose')
+  local original_open = compose.open
   if body == nil then
-    vim.fn.input = function() error('the prompt was shown', 0) end
+    compose.open = function() error('the float was opened', 0) end
   end
   local buf
   local calls
@@ -2081,7 +2082,7 @@ local function comment_in_editor(file, body)
     vim.fn.cursor(2, 1)
     calls = capture_notify(function() qf.add_comment('NOTE', nil, body) end)
   end)
-  vim.fn.input = original_input
+  compose.open = original_open
   if buf then vim.cmd('bwipeout! ' .. buf) end
   if not ok then error(err, 0) end
   return calls
@@ -2167,7 +2168,7 @@ local function review_state(a)
   }
 end
 
-storage_test('a file git ignores is refused before the prompt, from the editor and the API', function()
+storage_test('a file git ignores is refused before the float, from the editor and the API', function()
   local a = ignoring_repo('ign', { '.env', 'build/' })
   local before = review_state(a)
   assert.equals(before.adds, 1, 'one comment so far')
@@ -2212,7 +2213,7 @@ storage_test('a file ignored by the global excludes is refused', function()
   if not ok then error(err, 0) end
 end)
 
-storage_test('a file outside the repo is refused before the prompt', function()
+storage_test('a file outside the repo is refused before the float', function()
   local a = ignoring_repo('out', { 'unused' })
   local before = review_state(a)
   local _, outside = make_plain('elsewhere')

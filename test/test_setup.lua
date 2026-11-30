@@ -343,11 +343,13 @@ assert.run_test('commands work before setup()', function()
       'ReviewAddIssue', 'ReviewAddSuggestion', 'ReviewAddNote', 'ReviewAddPraise',
       'ReviewAddQuestion', 'ReviewAddInsight', 'ReviewAdd note' }) do
       local cok, cerr = pcall(vim.cmd, cmd)
-      -- :ReviewEdit may open its editor float, entered: close it, so the
-      -- commands after it run in the file
+      -- :ReviewEdit and :ReviewAdd* may open their float, entered: close it,
+      -- so the commands after it run in the file
       for _, win in ipairs(vim.api.nvim_list_wins()) do
         local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
-        if name:match('^review://edit/') then pcall(vim.api.nvim_win_close, win, true) end
+        if name:match('^review://edit/') or name:match('^review://new/') then
+          pcall(vim.api.nvim_win_close, win, true)
+        end
       end
       assert.truthy(cok, ':' .. cmd .. ' does not error: ' .. tostring(cerr))
     end

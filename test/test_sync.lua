@@ -494,24 +494,31 @@ local function with_git_stub(match, run, fn)
   if not ok then error(err, 0) end
 end
 
--- How many times the comment prompt opened in the current add
+-- How many times the comment float opened in the current add
 local prompts = 0
 
--- add_comment('ISSUE') timed, with what it printed and notified; register "
--- is set first, and `prompts` counts the prompts opened
+-- add_comment('ISSUE') timed (the float, if it opens, is then typed into and
+-- saved), with what it printed and notified; register " is set first, and
+-- `prompts` counts the floats opened
 local function timed_add()
   vim.fn.setreg('"', 'untouched')
   prompts = 0
-  local input = vim.fn.input
-  vim.fn.input = function(...)
+  local compose = require('review.compose')
+  local open = compose.open
+  compose.open = function(...)
     prompts = prompts + 1
-    return input(...)
+    return open(...)
   end
-  local t0 = vim.uv.hrtime()
-  local ok, printed, notified = pcall(capture, function() qf.add_comment('ISSUE') end)
-  vim.fn.input = input
+  local ms
+  local ok, printed, notified = pcall(capture, function()
+    local t0 = vim.uv.hrtime()
+    qf.add_comment('ISSUE')
+    ms = (vim.uv.hrtime() - t0) / 1e6
+    if vim.api.nvim_buf_get_name(0):match('^review://new/') then test_helper.type_comment('Test comment') end
+  end)
+  compose.open = open
   if not ok then error(printed, 0) end
-  return (vim.uv.hrtime() - t0) / 1e6, printed, notified
+  return ms, printed, notified
 end
 
 -- How many events the review's journal holds (0 with no journal yet)
@@ -520,10 +527,10 @@ local function events_logged()
   return #test_helper.log_records(log_file)
 end
 
--- The add was refused by git before its prompt: no prompt, nothing logged,
+-- The add was refused by git before its float: no float, nothing logged,
 -- one ERROR naming `step` and `why`, register " untouched
 local function assert_refused(notified, step, why)
-  assert.equals(prompts, 0, 'the prompt was never opened')
+  assert.equals(prompts, 0, 'the float was never opened')
   assert.length(qf.comments(), 0, 'nothing added')
   assert.equals(events_logged(), 0, 'no event logged')
   assert.length(notified, 1, 'one message')
@@ -568,7 +575,7 @@ assert.run_test('an add whose git rev-parse HEAD hangs is refused within the tim
     end)
     local ms, _, notified = timed_add()
     assert.truthy(ms < 1000, 'returns in under 1 s, took ' .. ms)
-    assert.equals(prompts, 1, 'with git working again the prompt opens')
+    assert.equals(prompts, 1, 'with git working again the float opens')
     assert.length(notified, 0, 'no message')
     assert.length(qf.comments(), 1, 'and the comment is added')
   end)

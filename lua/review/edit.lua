@@ -90,25 +90,6 @@ local function new_name(file, start_line, end_line)
   return NEW_PREFIX .. utils.path_key(file) .. ':' .. start_line .. '-' .. end_line
 end
 
--- vim.fn.input, but also says whether it was cancelled (<Esc>, <C-c>) and
--- what was typed when it was: input() returns '' for a cancel, as it does
--- for an empty <CR>
--- Returns: text, cancelled (boolean)
-local function prompt_text(prompt, default)
-  local left = { abort = false, text = '' }
-  local id = vim.api.nvim_create_autocmd('CmdlineLeave', {
-    pattern = '@',
-    once = true,
-    callback = function()
-      left = { abort = vim.v.event.abort, text = vim.fn.getcmdline() }
-    end,
-  })
-  local ok, text = pcall(vim.fn.input, { prompt = prompt, default = default or '' })
-  pcall(vim.api.nvim_del_autocmd, id)
-  if not ok or left.abort then return left.text, true end
-  return text, false
-end
-
 -- Store a new comment of `comment_type` with body `text` on `selection` (as
 -- context.selection read it) of `file`. One location for the anchor's
 -- snapshot and the add event naming it. The snapshot is stored only now, so
@@ -139,9 +120,28 @@ local function write_new(file, comment_type, selection, text)
   return 'saved', comment_type:upper() .. ' added to ' .. where
 end
 
+-- The compose target for a new comment of `comment_type` on `selection` (as
+-- context.selection read it) of `file`. Its write stores the text on that
+-- selection, never on whatever buffer is current when the float saves.
+local function new_target(file, comment_type, selection)
+  local range = ''
+  if selection.start_line ~= selection.end_line then
+    range = ' (L' .. selection.start_line .. '-' .. selection.end_line .. ')'
+  end
+  return {
+    name = new_name(file, selection.start_line, selection.end_line),
+    kind = comment_type:lower(),
+    title = function(kind) return ' ' .. kind:upper() .. ' comment' .. range .. ' ' end,
+    subject = function(kind) return kind:upper() .. ' comment' end,
+    verb = 'added',
+    draft = true,
+    write = function(text, kind) return write_new(file, kind, selection, text) end,
+  }
+end
+
 -- Add comment to quickfix and place sign. `range` ({ start_line, end_line })
 -- is optional, for multiline comments. `text`, when given, is the comment's
--- body, added at once with no prompt; blank text adds nothing.
+-- body, added at once with no float; blank text adds nothing.
 function M.add_comment(comment_type, range, text)
   local type_config = utils.get_comment_type_config(comment_type)
   if not type_config then
@@ -187,7 +187,8 @@ function M.add_comment(comment_type, range, text)
   end
 
   -- The commented lines and their git context as they are now, before the
-  -- prompt: a git failure stops the add before anything is typed
+  -- float opens: a git failure stops the add before anything is typed, and
+  -- the comment points at these lines whatever the code does meanwhile
   local bufnr = vim.api.nvim_get_current_buf()
   local selection, git_err = context.selection(file, start_line, end_line, bufnr)
   if not selection then
@@ -195,35 +196,12 @@ function M.add_comment(comment_type, range, text)
     return
   end
 
-  local name = new_name(file, start_line, end_line)
-  local from_prompt = text == nil
-  if from_prompt then
-    local prompt = comment_type .. ' comment'
-    if start_line ~= end_line then
-      prompt = prompt .. ' (L' .. start_line .. '-' .. end_line .. ')'
-    end
-    local cancelled
-    text, cancelled = prompt_text(prompt .. ': ', compose.get_draft(name))
-    if cancelled then
-      if text ~= '' then
-        compose.keep_draft(name, text)
-        compose.keep(text)
-        vim.notify('review: ' .. comment_type:upper() .. ' comment not added (cancelled); '
-          .. 'the text is kept for the next comment on this line, and in register "', vim.log.levels.WARN)
-      end
-      return
-    end
+  local target = new_target(file, comment_type, selection)
+  if text == nil then
+    compose.open(target)
+  elseif not text:match('^%s*$') then
+    compose.submit(target, text, target.kind)
   end
-
-  if text:match('^%s*$') then return end
-  local result, msg = write_new(file, comment_type, selection, text)
-  if not result then
-    if from_prompt then compose.keep_draft(name, text) end
-    compose.keep_and_warn(comment_type:upper() .. ' comment', 'added', text, msg)
-    return
-  end
-  if from_prompt then compose.clear_draft(name) end
-  print(msg)
 end
 
 -- Add comment from visual selection

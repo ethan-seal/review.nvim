@@ -6,11 +6,16 @@
 -- A target is a table with:
 --   name     the buffer's name
 --   lines    the starting lines (default: one empty line)
---   title    the float's title (default: the upper-cased kind)
+--   title    the float's title, or function(kind) -> title (default: the
+--            upper-cased kind)
 --   kind     optional: a comment type shown in the title and stepped by the
 --            cycle keys; passed on to `write`
---   subject  what is being saved, for messages ('the comment')
+--   subject  what is being saved, for messages ('the comment'), or
+--            function(kind) -> subject
 --   verb     what is done to it ('edited'), for messages
+--   draft    optional: keep the text of a float closed with changed text as
+--            the draft for `name`, and start the next float of that name
+--            with it; a save clears it
 --   write    function(text, kind) -> 'saved' | 'unchanged' | 'gone', message
 --            (optional, printed, except after 'gone', which keeps the text
 --            and warns), or nil and a reason (a string, optional)
@@ -43,12 +48,9 @@ function M.clear_draft(name)
   drafts[name] = nil
 end
 
--- Keep text the user typed for a change that failed: in the unnamed
--- register, and in the input history, so it can be pasted or recalled with
--- <Up>
+-- Keep text the user typed for a change that failed, in the unnamed register
 function M.keep(text)
   vim.fn.setreg('"', text)
-  vim.fn.histadd('input', text)
 end
 
 -- Keep `text` and warn that `subject` was not `verb`ed, with the reason
@@ -56,6 +58,12 @@ function M.keep_and_warn(subject, verb, text, reason)
   M.keep(text)
   vim.notify('review: ' .. subject .. ' was not ' .. verb .. ' (' .. (reason or UNCHANGED)
     .. '); the text is in register "', vim.log.levels.WARN)
+end
+
+-- What the target's messages call what is being saved, for `kind`
+local function subject_of(target, kind)
+  if type(target.subject) == 'function' then return target.subject(kind) end
+  return target.subject
 end
 
 -- Run the target's write on `text`. Returns whether the float may close:
@@ -67,12 +75,12 @@ function M.submit(target, text, kind, close)
   local result, msg = target.write(text, kind)
   if result == nil then
     -- The float stays open: with the register, the only copy of the text
-    M.keep_and_warn(target.subject, target.verb, text, msg)
+    M.keep_and_warn(subject_of(target, kind), target.verb, text, msg)
     return false
   end
   if result == 'gone' then
     -- Kept before the float closes, so the close does not warn again
-    M.keep_and_warn(target.subject, target.verb, text, 'the comment no longer exists')
+    M.keep_and_warn(subject_of(target, kind), target.verb, text, 'the comment no longer exists')
     if close then close() end
     return true
   end
@@ -140,6 +148,8 @@ function M.open(target)
   end
 
   local lines = target.lines or { '' }
+  local draft = target.draft and M.get_draft(name)
+  if draft then lines = vim.split(draft, '\n', { plain = true }) end
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = 'wipe'
   vim.bo[buf].buftype = 'acwrite'
@@ -154,6 +164,7 @@ function M.open(target)
   local pending_kind = target.kind
   local has_kind = target.kind ~= nil
   local function title()
+    if type(target.title) == 'function' then return target.title(pending_kind) end
     return target.title or kind_title(pending_kind)
   end
   local win = vim.api.nvim_open_win(buf, true, {
@@ -185,6 +196,10 @@ function M.open(target)
     local modified = vim.bo[buf].modified
     vim.bo[buf].modified = false
     local ok = M.submit(target, text, pending_kind, close_first)
+    if target.draft then
+      -- A save is done with the text; a refusal leaves it as the draft
+      if ok then M.clear_draft(name) else M.keep_draft(name, text) end
+    end
     if not ok and vim.api.nvim_buf_is_valid(buf) then vim.bo[buf].modified = modified end
     return ok
   end
@@ -210,8 +225,12 @@ function M.open(target)
     callback = function()
       if replacing == buf then return end
       local text = trim_text(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
-      if text ~= '' and text ~= settled then
-        M.keep_and_warn(target.subject, target.verb, text, 'cancelled')
+      if text == '' then
+        -- Emptied: nothing to keep, and no older draft to offer again
+        if target.draft then M.clear_draft(name) end
+      elseif text ~= settled then
+        if target.draft then M.keep_draft(name, text) end
+        M.keep_and_warn(subject_of(target, pending_kind), target.verb, text, 'cancelled')
       end
     end,
   })

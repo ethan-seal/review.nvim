@@ -485,29 +485,67 @@ assert.run_test('a failed log append is reported as a failure by every change', 
   if not ok then error(err, 0) end
 end)
 
+-- The new-comment float, when it is the current window: its window and buffer
+local function new_float()
+  local buf = vim.api.nvim_get_current_buf()
+  if vim.api.nvim_buf_get_name(buf):match('^review://new/') then
+    return vim.api.nvim_get_current_win(), buf
+  end
+end
+
+local function close_new_floats()
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
+    if name:match('^review://new/') then pcall(vim.api.nvim_win_close, win, true) end
+  end
+end
+
 assert.run_test('a failed add keeps the typed body in the unnamed register and names the reason', function()
   reset()
   vim.fn.cursor(2, 1)
   local store = require('review.store')
-  local original_add, original_input = store.add, vim.fn.input
+  local original_add = store.add
   store.add = function() return false, 'Timed out waiting for the lock /x' end
-  vim.fn.input = function() return 'a body worth keeping' end
   vim.fn.setreg('"', '')
+  local reason = 'Timed out waiting for the lock /x'
 
   local ok, err = pcall(function()
+    -- Through the float: it stays open with its text
+    local win, buf
     local printed
     local calls = capture_notify(function()
-      printed = capture_print(function() qf.add_comment('ISSUE') end)
+      printed = capture_print(function()
+        qf.add_comment('ISSUE')
+        win, buf = new_float()
+        assert.truthy(win, 'the float opened')
+        test_helper.type_comment('a body worth keeping')
+      end)
     end)
     assert.equals(vim.fn.getreg('"'), 'a body worth keeping', 'body in the unnamed register')
-    assert.equals(vim.fn.histget('input', -1), 'a body worth keeping', 'body in the input history')
-    assert.truthy(#warnings_mentioning(calls, 'ISSUE comment was not added', 'Timed out waiting for the lock /x',
+    assert.truthy(#warnings_mentioning(calls, 'ISSUE comment was not added', reason,
       'the text is in register "') >= 1, 'the warning names the reason: ' .. vim.inspect(calls))
     assert.falsy(any_mentions(printed, 'added'), 'no "added" message: ' .. vim.inspect(printed))
+    assert.truthy(vim.api.nvim_win_is_valid(win), 'the float stays open')
+    assert.equals(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n'), 'a body worth keeping',
+      'with its text')
+    assert.length(qf.comments(), 0, 'nothing added')
+    close_new_floats()
+
+    -- Through the text argument: the same warning, no float
+    vim.fn.setreg('"', '')
+    calls = capture_notify(function()
+      printed = capture_print(function() qf.add_comment('ISSUE', nil, 'a given body') end)
+    end)
+    assert.equals(vim.fn.getreg('"'), 'a given body', 'given body in the unnamed register')
+    assert.truthy(#warnings_mentioning(calls, 'ISSUE comment was not added', reason,
+      'the text is in register "') >= 1, 'the warning names the reason: ' .. vim.inspect(calls))
+    assert.falsy(any_mentions(printed, 'added'), 'no "added" message: ' .. vim.inspect(printed))
+    assert.falsy(new_float(), 'no float')
     assert.length(qf.comments(), 0, 'nothing added')
   end)
 
-  store.add, vim.fn.input = original_add, original_input
+  close_new_floats()
+  store.add = original_add
   if not ok then error(err, 0) end
 end)
 
@@ -529,7 +567,6 @@ assert.run_test('a failed edit keeps the typed body in the unnamed register and 
       win, buf = edit_in_float({ 'edited body' })
     end)
     assert.equals(vim.fn.getreg('"'), 'edited body', 'body in the unnamed register')
-    assert.equals(vim.fn.histget('input', -1), 'edited body', 'body in the input history')
     assert.truthy(#warnings_mentioning(calls, 'the comment was not edited', 'short write') >= 1,
       'the warning names the reason: ' .. vim.inspect(calls))
     assert.truthy(vim.api.nvim_win_is_valid(win), 'editor float stays open')

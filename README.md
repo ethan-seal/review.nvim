@@ -55,7 +55,7 @@ use {
 
 1. Open a file to review
 2. Press `<leader>ci` to add an ISSUE comment (or `cs`/`cn`/`cp`/`cq`/`ck` for other types)
-3. Enter your comment text. Cancelling the prompt (`<Esc>`) keeps what you typed: it is put in register `"`, and the next comment on the same line starts with it.
+3. Type your comment text in the float that opens (it can have several lines). `<CR>` or `:w` adds the comment, `+`/`-` change its type, and `q` or `<Esc>` closes it without adding. You can leave the float with `<C-w>p` to read or change the code and come back: the comment points at the lines as they were when you started it. Closing it with text in it keeps that text: it is put in register `"`, and the next comment on the same lines starts with it.
 4. Press `<leader>cm` to edit the comment under the cursor (text and type)
 5. Use `]r` and `[r` to navigate between comments
 6. Press `<leader>ce` to export the review to markdown
