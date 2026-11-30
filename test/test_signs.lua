@@ -92,7 +92,7 @@ assert.run_test('single line comment places one sign', function()
   local bufnr = vim.fn.bufnr()
 
   vim.fn.cursor(5, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
 
   assert.truthy(has_sign_on_line(bufnr, 5), 'sign on line 5')
   assert.falsy(has_sign_on_line(bufnr, 4), 'no sign on line 4')
@@ -104,7 +104,7 @@ assert.run_test('multiline comment places signs on all lines', function()
   clear_extmarks(vim.fn.bufnr())
   local bufnr = vim.fn.bufnr()
 
-  qf.add_comment('ISSUE', { 3, 7 })
+  qf.add_comment('ISSUE', { 3, 7 }, 'Test comment')
 
   -- Start and end lines should have main sign
   assert.truthy(has_sign_on_line(bufnr, 3), 'sign on start line 3')
@@ -125,7 +125,7 @@ assert.run_test('continuation signs on middle lines', function()
   clear_extmarks(vim.fn.bufnr())
   local bufnr = vim.fn.bufnr()
 
-  qf.add_comment('ISSUE', { 2, 6 })
+  qf.add_comment('ISSUE', { 2, 6 }, 'Test comment')
 
   -- Start line has main sign
   local start_sign = get_sign_name_on_line(bufnr, 2)
@@ -146,7 +146,7 @@ assert.run_test('restoring a deleted comment shows its sign again', function()
   local bufnr = vim.fn.bufnr()
 
   vim.fn.cursor(5, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
   qf.delete_comment({ 5, 5 })
   assert.falsy(has_sign_on_line(bufnr, 5), 'sign removed after delete')
   qf.restore_comment()
@@ -159,7 +159,7 @@ assert.run_test('deleting multiline comment removes all signs', function()
   clear_extmarks(vim.fn.bufnr())
   local bufnr = vim.fn.bufnr()
 
-  qf.add_comment('ISSUE', { 3, 6 })
+  qf.add_comment('ISSUE', { 3, 6 }, 'Test comment')
   assert.truthy(has_sign_on_line(bufnr, 3), 'sign on line 3')
   assert.truthy(has_sign_on_line(bufnr, 5), 'sign on line 5')
   assert.truthy(has_sign_on_line(bufnr, 6), 'sign on line 6')
@@ -176,8 +176,8 @@ assert.run_test('clear_review removes all signs', function()
   local bufnr = vim.fn.bufnr()
 
   vim.fn.cursor(2, 1)
-  qf.add_comment('ISSUE')
-  qf.add_comment('NOTE', { 5, 8 })
+  qf.add_comment('ISSUE', nil, 'Test comment')
+  qf.add_comment('NOTE', { 5, 8 }, 'Test comment')
 
   assert.truthy(has_sign_on_line(bufnr, 2), 'sign on line 2')
   assert.truthy(has_sign_on_line(bufnr, 5), 'sign on line 5')
@@ -194,17 +194,17 @@ assert.run_test('different comment types use correct signs', function()
   local bufnr = vim.fn.bufnr()
 
   vim.fn.cursor(2, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
   vim.fn.cursor(4, 1)
-  qf.add_comment('SUGGESTION')
+  qf.add_comment('SUGGESTION', nil, 'Test comment')
   vim.fn.cursor(6, 1)
-  qf.add_comment('NOTE')
+  qf.add_comment('NOTE', nil, 'Test comment')
   vim.fn.cursor(8, 1)
-  qf.add_comment('PRAISE')
+  qf.add_comment('PRAISE', nil, 'Test comment')
   vim.fn.cursor(10, 1)
-  qf.add_comment('QUESTION')
+  qf.add_comment('QUESTION', nil, 'Test comment')
   vim.fn.cursor(12, 1)
-  qf.add_comment('INSIGHT')
+  qf.add_comment('INSIGHT', nil, 'Test comment')
 
   assert.equals(get_sign_name_on_line(bufnr, 2), 'review_issue', 'issue sign')
   assert.equals(get_sign_name_on_line(bufnr, 4), 'review_suggestion', 'suggestion sign')
@@ -221,9 +221,9 @@ assert.run_test('multiple comments on same line shows count', function()
 
   -- Add two comments on line 5
   vim.fn.cursor(5, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
   vim.fn.cursor(5, 1)
-  qf.add_comment('NOTE')
+  qf.add_comment('NOTE', nil, 'Test comment')
 
   -- Should show "2" instead of a symbol
   local sign_text = get_sign_text_on_line(bufnr, 5)
@@ -231,7 +231,7 @@ assert.run_test('multiple comments on same line shows count', function()
 
   -- Add a third comment
   vim.fn.cursor(5, 1)
-  qf.add_comment('SUGGESTION')
+  qf.add_comment('SUGGESTION', nil, 'Test comment')
 
   sign_text = get_sign_text_on_line(bufnr, 5)
   assert.equals(sign_text, '3', 'three comments shows count 3')
@@ -244,7 +244,7 @@ assert.run_test('ten or more comments on a line show 9+', function()
   local ok, err = pcall(function()
     for _ = 1, 12 do
       vim.fn.cursor(5, 1)
-      qf.add_comment('NOTE')
+      qf.add_comment('NOTE', nil, 'Test comment')
     end
   end)
   assert.truthy(ok, 'adding 12 comments does not error: ' .. tostring(err))
@@ -265,7 +265,7 @@ assert.run_test('a comment type with a 3-letter sign adds and redraws without er
     clear_extmarks(vim.fn.bufnr())
     local bufnr = vim.fn.bufnr()
     vim.fn.cursor(4, 1)
-    local added, add_err = pcall(qf.add_comment, 'NIT')
+    local added, add_err = pcall(qf.add_comment, 'NIT', nil, 'Test comment')
     assert.truthy(added, 'add does not error: ' .. tostring(add_err))
     local refreshed, refresh_err = pcall(require('review.store').refresh)
     assert.truthy(refreshed, 'redraw does not error: ' .. tostring(refresh_err))
@@ -286,8 +286,8 @@ assert.run_test('overlapping multiline comments show count on shared lines', fun
   -- Add two overlapping multiline comments
   -- Comment 1: lines 3-6 (ISSUE) -> start=3, end=6, continuation=4,5
   -- Comment 2: lines 5-8 (NOTE)  -> start=5, end=8, continuation=6,7
-  qf.add_comment('ISSUE', { 3, 6 })
-  qf.add_comment('NOTE', { 5, 8 })
+  qf.add_comment('ISSUE', { 3, 6 }, 'Test comment')
+  qf.add_comment('NOTE', { 5, 8 }, 'Test comment')
 
   -- Line 3: only comment 1 starts here (1 start/end) -> symbol
   assert.equals(get_sign_text_on_line(bufnr, 3), '!', 'line 3 shows issue symbol')
@@ -315,8 +315,8 @@ assert.run_test('two comments starting on same line shows count', function()
   local bufnr = vim.fn.bufnr()
 
   -- Two multiline comments both starting on line 3
-  qf.add_comment('ISSUE', { 3, 5 })
-  qf.add_comment('NOTE', { 3, 7 })
+  qf.add_comment('ISSUE', { 3, 5 }, 'Test comment')
+  qf.add_comment('NOTE', { 3, 7 }, 'Test comment')
 
   -- Line 3: both comments start here (2 start/end) -> count
   assert.equals(get_sign_text_on_line(bufnr, 3), '2', 'line 3 shows count 2')
@@ -335,11 +335,11 @@ assert.run_test('deleting one of multiple comments updates count', function()
 
   -- Add three comments on line 5
   vim.fn.cursor(5, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
   vim.fn.cursor(5, 1)
-  qf.add_comment('NOTE')
+  qf.add_comment('NOTE', nil, 'Test comment')
   vim.fn.cursor(5, 1)
-  qf.add_comment('SUGGESTION')
+  qf.add_comment('SUGGESTION', nil, 'Test comment')
 
   assert.equals(get_sign_text_on_line(bufnr, 5), '3', 'three comments shows 3')
 
@@ -366,7 +366,7 @@ assert.run_test('review signs coexist with git gutter signs on the same line', f
 
   -- Add a review comment on the same line (lower priority)
   vim.fn.cursor(5, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
 
   -- Collect every sign extmark on line 5 across all namespaces. With
   -- signcolumn=yes:2 Neovim shows up to two signs per line, so both are
@@ -402,7 +402,7 @@ assert.run_test('signs appear in a fugitive buffer for the real file', function(
   clear_extmarks(bufnr)
 
   vim.fn.cursor(5, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
 
   local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
   local fugbuf = vim.api.nvim_create_buf(true, true)
@@ -424,7 +424,7 @@ assert.run_test('a fugitive buffer holding the snapshot shows the sign at the an
   clear_extmarks(bufnr)
 
   vim.fn.cursor(5, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
   local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
 
   -- The working buffer moves on: the tracked position becomes line 7
@@ -466,13 +466,13 @@ assert.run_test(']r/[r in a fugitive buffer land on the signed anchor line', fun
   clear_extmarks(bufnr)
 
   vim.fn.cursor(5, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
   local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
   -- The working buffer moves on: the comment is tracked at line 7, and a
   -- second comment made now is not shown in the older revision
   vim.api.nvim_buf_set_lines(bufnr, 0, 0, false, { 'new a', 'new b' })
   vim.fn.cursor(11, 1)
-  qf.add_comment('NOTE')
+  qf.add_comment('NOTE', nil, 'Test comment')
 
   local fugbuf = vim.api.nvim_create_buf(true, true)
   vim.api.nvim_buf_set_lines(fugbuf, 0, -1, false, lines)
@@ -528,7 +528,7 @@ assert.run_test('a comment added in a fugitive buffer holding the snapshot keeps
   vim.api.nvim_buf_set_name(fugbuf, 'fugitive://' .. vim.fn.getcwd() .. '/.git//0/' .. test_file)
   vim.cmd('buffer ' .. fugbuf)
   vim.fn.cursor(5, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
   local added = #qf.comments()
 
   -- The working buffer moves on: the tracked position becomes line 7
@@ -563,7 +563,7 @@ assert.run_test('comment added through a symlink shows on the real path', functi
   vim.cmd('edit ' .. vim.fn.fnameescape(link))
   local link_buf = vim.fn.bufnr()
   vim.fn.cursor(3, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
   vim.cmd('buffer ' .. orig_buf)
   vim.cmd('bwipeout! ' .. link_buf)
 

@@ -103,7 +103,7 @@ end)
 assert.run_test('dd in the picker on a comment another Neovim deleted is a no-op', function()
   reset()
   vim.fn.cursor(1, 1)
-  qf.add_comment('NOTE')
+  qf.add_comment('NOTE', nil, 'Test comment')
   local id = qf.comments()[1].id
   test_helper.with_telescope(function(state)
     qf.pick()
@@ -124,7 +124,7 @@ end)
 assert.run_test(':ReviewEdit on a comment another Neovim deleted says so and logs nothing', function()
   reset()
   vim.fn.cursor(2, 1)
-  qf.add_comment('NOTE')
+  qf.add_comment('NOTE', nil, 'Test comment')
   local id = qf.comments()[1].id
   qf.edit_comment()
   local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
@@ -153,7 +153,7 @@ end)
 assert.run_test(':ReviewDelete on a comment another Neovim deleted is a no-op', function()
   reset()
   vim.fn.cursor(2, 1)
-  qf.add_comment('NOTE')
+  qf.add_comment('NOTE', nil, 'Test comment')
   local id = qf.comments()[1].id
 
   other(string.format('assert(store.remove(%q) == 1)', id))
@@ -168,7 +168,7 @@ end)
 assert.run_test('a sync that finds nothing new opens only the next segment and the active one', function()
   reset()
   vim.fn.cursor(1, 1)
-  qf.add_comment('NOTE')
+  qf.add_comment('NOTE', nil, 'Test comment')
   qf.comments()
   local events_dir = test_helper.events_path()
   local opens = {}
@@ -189,7 +189,7 @@ end)
 assert.run_test('a sync that finds nothing new does not re-render', function()
   reset()
   vim.fn.cursor(1, 1)
-  qf.add_comment('NOTE')
+  qf.add_comment('NOTE', nil, 'Test comment')
   local renders = 0
   local unsubscribe = require('review.store').subscribe(function() renders = renders + 1 end)
   local ok, err = pcall(function()
@@ -207,11 +207,11 @@ end)
 assert.run_test('sealing by another Neovim leaves comments, signs and trash as they were', function()
   reset()
   vim.fn.cursor(1, 1)
-  qf.add_comment('NOTE')
+  qf.add_comment('NOTE', nil, 'Test comment')
   vim.fn.cursor(3, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
   vim.fn.cursor(5, 1)
-  qf.add_comment('NOTE')
+  qf.add_comment('NOTE', nil, 'Test comment')
   qf.delete_comment({ 3, 3 })
   local store = require('review.store')
   local before = vim.tbl_map(function(c) return c.id end, qf.comments())
@@ -281,7 +281,7 @@ end)
 assert.run_test('a journal replaced by another one (a new segment 1) is loaded from the start', function()
   reset()
   vim.fn.cursor(1, 1)
-  qf.add_comment('NOTE')
+  qf.add_comment('NOTE', nil, 'Test comment')
   assert.length(qf.comments(), 1, 'one comment')
   local ino = vim.uv.fs_stat(log_file).ino
 
@@ -328,7 +328,7 @@ end
 assert.run_test('an anchor update from another Neovim clears the outdated state here', function()
   reset()
   vim.fn.cursor(2, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
   local lines = vim.deepcopy(FIVE)
   lines[2] = 'line 2 rewritten'
   local ok, err = pcall(function()
@@ -355,7 +355,7 @@ end)
 assert.run_test('an anchor update from another Neovim clears the outdated state of an unloaded file', function()
   reset()
   vim.fn.cursor(2, 1)
-  qf.add_comment('ISSUE')
+  qf.add_comment('ISSUE', nil, 'Test comment')
   local store = require('review.store')
   local lines = vim.deepcopy(FIVE)
   lines[2] = 'line 2 rewritten'
@@ -386,7 +386,7 @@ end)
 assert.run_test('two BufEnters 50 ms apart read the journal once; FocusGained still reads', function()
   reset()
   vim.fn.cursor(1, 1)
-  qf.add_comment('NOTE')
+  qf.add_comment('NOTE', nil, 'Test comment')
   qf.comments()
   local events_dir = test_helper.events_path()
   local opens = {}
@@ -540,9 +540,8 @@ assert.run_test('a comment added just before Neovim quits keeps its commit and d
     vim.v.progpath, '--headless', '--clean',
     '--cmd', 'set rtp^=' .. test_helper.root,
     '-c', string.format('lua require("review").setup({ storage_file = %q }); '
-      .. 'vim.fn.input = function() return "at once" end; '
       .. 'vim.cmd("edit " .. vim.fn.fnameescape(%q)); vim.fn.cursor(2, 1); '
-      .. 'require("review").add_comment("ISSUE")', test_helper.storage_file, file),
+      .. 'require("review").add_comment("ISSUE", nil, "at once")', test_helper.storage_file, file),
     '-c', 'qall!',
   }):wait(30000)
   assert.equals(result.code, 0, 'the other Neovim exits cleanly: ' .. tostring(result.stderr))

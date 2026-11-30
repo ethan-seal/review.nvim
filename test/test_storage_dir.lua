@@ -658,21 +658,20 @@ storage_test('a retry window expiring between the snapshot and the add keeps bot
     assert.truthy(fallback ~= repo_dir(a), 'in the fallback dir while git fails')
     store._set_retry_ns(0)
     local snapshots = require('review.snapshots')
-    local original_put, original_input = snapshots.put, vim.fn.input
+    local original_put = snapshots.put
     snapshots.put = function(...)
       local sha, perr = original_put(...)
       git.fail = false -- the window expires right after the snapshot
       return sha, perr
     end
-    vim.fn.input = function() return 'split' end
     local buf
     local ok, err = pcall(function()
       vim.cmd('edit ' .. vim.fn.fnameescape(file_a))
       buf = vim.api.nvim_get_current_buf()
       vim.fn.cursor(2, 1)
-      capture_notify(function() qf.add_comment('NOTE') end)
+      capture_notify(function() qf.add_comment('NOTE', nil, 'split') end)
     end)
-    snapshots.put, vim.fn.input = original_put, original_input
+    snapshots.put = original_put
     git.fail = true
     if buf then vim.cmd('bwipeout! ' .. buf) end
     if not ok then error(err, 0) end
@@ -2063,16 +2062,16 @@ storage_test('adopt from a locked in-repo source times out and adopts nothing', 
     require('review.store.location').resolve()), 'and no review')
 end)
 
--- Comments added from the editor (add_comment, the prompt stubbed): which
+-- Comments added from the editor (add_comment): which
 -- files may be commented on in a repo
 
--- Comment on `file` from the editor with the prompt answered with `body`;
--- returns the warnings shown
+-- Comment on `file` from the editor with `body` as the text, or with no
+-- text and the prompt failing the test when it opens (`body` nil); returns
+-- the warnings shown
 local function comment_in_editor(file, body)
   local original_input = vim.fn.input
-  vim.fn.input = function()
-    if body == nil then error('the prompt was shown', 0) end
-    return body
+  if body == nil then
+    vim.fn.input = function() error('the prompt was shown', 0) end
   end
   local buf
   local calls
@@ -2080,7 +2079,7 @@ local function comment_in_editor(file, body)
     vim.cmd('edit ' .. vim.fn.fnameescape(file))
     buf = vim.api.nvim_get_current_buf()
     vim.fn.cursor(2, 1)
-    calls = capture_notify(function() qf.add_comment('NOTE') end)
+    calls = capture_notify(function() qf.add_comment('NOTE', nil, body) end)
   end)
   vim.fn.input = original_input
   if buf then vim.cmd('bwipeout! ' .. buf) end

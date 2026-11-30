@@ -140,9 +140,10 @@ local function write_new(file, comment_type, selection, text)
   return 'saved', comment_type:upper() .. ' added to ' .. where
 end
 
--- Add comment to quickfix and place sign
--- Optional range parameter: { start_line, end_line } for multiline comments
-function M.add_comment(comment_type, range)
+-- Add comment to quickfix and place sign. `range` ({ start_line, end_line })
+-- is optional, for multiline comments. `text`, when given, is the comment's
+-- body, added at once with no prompt; blank text adds nothing.
+function M.add_comment(comment_type, range, text)
   local type_config = utils.get_comment_type_config(comment_type)
   if not type_config then
     print('Error: Unknown comment type: ' .. comment_type)
@@ -195,32 +196,35 @@ function M.add_comment(comment_type, range)
     return
   end
 
-  local prompt = comment_type .. ' comment'
-  if start_line ~= end_line then
-    prompt = prompt .. ' (L' .. start_line .. '-' .. end_line .. ')'
-  end
   local key = draft_key(file, start_line, end_line)
-  local text, cancelled = prompt_text(prompt .. ': ', drafts[key])
-  if cancelled then
-    if text ~= '' then
-      drafts[key] = text
-      compose.keep(text)
-      vim.notify('review: ' .. comment_type:upper() .. ' comment not added (cancelled); '
-        .. 'the text is kept for the next comment on this line, and in register "', vim.log.levels.WARN)
+  local from_prompt = text == nil
+  if from_prompt then
+    local prompt = comment_type .. ' comment'
+    if start_line ~= end_line then
+      prompt = prompt .. ' (L' .. start_line .. '-' .. end_line .. ')'
     end
-    return
-  end
-
-  if text ~= '' then
-    local result, msg = write_new(file, comment_type, selection, text)
-    if not result then
-      drafts[key] = text
-      compose.keep_and_warn(comment_type:upper() .. ' comment', 'added', text, msg)
+    local cancelled
+    text, cancelled = prompt_text(prompt .. ': ', drafts[key])
+    if cancelled then
+      if text ~= '' then
+        drafts[key] = text
+        compose.keep(text)
+        vim.notify('review: ' .. comment_type:upper() .. ' comment not added (cancelled); '
+          .. 'the text is kept for the next comment on this line, and in register "', vim.log.levels.WARN)
+      end
       return
     end
-    drafts[key] = nil
-    print(msg)
   end
+
+  if text:match('^%s*$') then return end
+  local result, msg = write_new(file, comment_type, selection, text)
+  if not result then
+    if from_prompt then drafts[key] = text end
+    compose.keep_and_warn(comment_type:upper() .. ' comment', 'added', text, msg)
+    return
+  end
+  if from_prompt then drafts[key] = nil end
+  print(msg)
 end
 
 -- Add comment from visual selection

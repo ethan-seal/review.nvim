@@ -69,7 +69,7 @@ end
 
 local function add_at(lnum, kind)
   vim.fn.cursor(lnum, 1)
-  qf.add_comment(kind or 'NOTE')
+  qf.add_comment(kind or 'NOTE', nil, 'Test comment')
 end
 
 local function segs() return test_helper.segments_of(test_helper.events_path()) end

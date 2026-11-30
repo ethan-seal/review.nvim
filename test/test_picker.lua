@@ -16,7 +16,7 @@ local function add_comments(lines)
   vim.cmd('only')
   for i, lnum in ipairs(lines or { 1, 3 }) do
     vim.fn.cursor(lnum, 1)
-    qf.add_comment(i % 2 == 1 and 'NOTE' or 'ISSUE')
+    qf.add_comment(i % 2 == 1 and 'NOTE' or 'ISSUE', nil, 'Test comment')
   end
 end
 
@@ -292,7 +292,7 @@ assert.run_test('Enter opens a shifted comment with its preview', function()
     vim.cmd('edit ' .. vim.fn.fnameescape(path))
     local buf = vim.api.nvim_get_current_buf()
     vim.fn.cursor(3, 1)
-    qf.add_comment('ISSUE')
+    qf.add_comment('ISSUE', nil, 'Test comment')
     vim.api.nvim_set_current_buf(home)
     vim.cmd('bwipeout! ' .. buf)
     vim.fn.writefile({ 'x', 'y', 'a', 'b', 'c', 'd', 'e' }, path)

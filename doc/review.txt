@@ -799,11 +799,13 @@ The following functions are available in the `review` module:
 require('review').setup({opts})                                 *review.setup()*
     Initialize the plugin with optional configuration.
 
-require('review').add_comment({type}, {range})
+require('review').add_comment({type}, {range}, {text})
                                                            *review.add_comment()*
     Add a comment of the given type at the current line or range.
     Type should be 'ISSUE', 'SUGGESTION', 'NOTE', 'PRAISE', 'QUESTION',
     'INSIGHT', or any custom type. Range is optional {start_line, end_line}.
+    {text}, when given, is the comment's body, added at once with no prompt;
+    text that is empty or only whitespace adds nothing.
 
 require('review').add_comment_visual({type})
                                                     *review.add_comment_visual()*

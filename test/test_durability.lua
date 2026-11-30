@@ -93,18 +93,15 @@ assert.run_test('a first anchored add fsyncs the repo root once .review exists',
     return original_fsync(fd, ...)
   end
 
-  local original_input = vim.fn.input
-  vim.fn.input = function() return 'a comment' end
   local buf
   local ok, err = pcall(function()
     vim.cmd('enew!')
     vim.cmd('edit ' .. vim.fn.fnameescape(path))
     buf = vim.api.nvim_get_current_buf()
     vim.fn.cursor(2, 1)
-    qf.add_comment('NOTE')
+    qf.add_comment('NOTE', nil, 'a comment')
   end)
   uv.fs_open, uv.fs_fsync = original_open, original_fsync
-  vim.fn.input = original_input
   -- Leave an empty buffer behind, not an earlier test's deleted file
   vim.cmd('enew!')
   if buf then vim.cmd('bwipeout! ' .. buf) end
