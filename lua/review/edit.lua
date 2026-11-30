@@ -82,13 +82,12 @@ function M.add_comment_cycle()
   M.add_comment(current_type)
 end
 
--- Text typed at an add prompt that was cancelled, or whose add was refused,
--- by file and line range: offered again by the next add prompt there. Not
--- logged, so it is gone after a restart.
-local drafts = {}
+-- The compose buffer name of a new comment on `file` lines start_line..end_line;
+-- the draft of text typed there and not added is kept under it (see compose)
+local NEW_PREFIX = 'review://new/'
 
-local function draft_key(file, start_line, end_line)
-  return utils.path_key(file) .. ':' .. start_line .. '-' .. end_line
+local function new_name(file, start_line, end_line)
+  return NEW_PREFIX .. utils.path_key(file) .. ':' .. start_line .. '-' .. end_line
 end
 
 -- vim.fn.input, but also says whether it was cancelled (<Esc>, <C-c>) and
@@ -196,7 +195,7 @@ function M.add_comment(comment_type, range, text)
     return
   end
 
-  local key = draft_key(file, start_line, end_line)
+  local name = new_name(file, start_line, end_line)
   local from_prompt = text == nil
   if from_prompt then
     local prompt = comment_type .. ' comment'
@@ -204,10 +203,10 @@ function M.add_comment(comment_type, range, text)
       prompt = prompt .. ' (L' .. start_line .. '-' .. end_line .. ')'
     end
     local cancelled
-    text, cancelled = prompt_text(prompt .. ': ', drafts[key])
+    text, cancelled = prompt_text(prompt .. ': ', compose.get_draft(name))
     if cancelled then
       if text ~= '' then
-        drafts[key] = text
+        compose.keep_draft(name, text)
         compose.keep(text)
         vim.notify('review: ' .. comment_type:upper() .. ' comment not added (cancelled); '
           .. 'the text is kept for the next comment on this line, and in register "', vim.log.levels.WARN)
@@ -219,11 +218,11 @@ function M.add_comment(comment_type, range, text)
   if text:match('^%s*$') then return end
   local result, msg = write_new(file, comment_type, selection, text)
   if not result then
-    if from_prompt then drafts[key] = text end
+    if from_prompt then compose.keep_draft(name, text) end
     compose.keep_and_warn(comment_type:upper() .. ' comment', 'added', text, msg)
     return
   end
-  if from_prompt then drafts[key] = nil end
+  if from_prompt then compose.clear_draft(name) end
   print(msg)
 end
 

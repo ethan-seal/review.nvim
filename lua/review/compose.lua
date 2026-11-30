@@ -23,6 +23,26 @@ local jump = require('review.jump')
 -- The reason given for a refused change that names none
 local UNCHANGED = 'the review could not be changed'
 
+-- Text typed in a float that was closed or refused, by buffer name: the
+-- next float with that name may start with it. Not logged, so it is gone
+-- after a restart.
+local drafts = {}
+
+-- The draft kept for the buffer `name`, or nil
+function M.get_draft(name)
+  return drafts[name]
+end
+
+-- Keep `text` as the draft for `name`
+function M.keep_draft(name, text)
+  drafts[name] = text
+end
+
+-- Drop the draft for `name`
+function M.clear_draft(name)
+  drafts[name] = nil
+end
+
 -- Keep text the user typed for a change that failed: in the unnamed
 -- register, and in the input history, so it can be pasted or recalled with
 -- <Up>
