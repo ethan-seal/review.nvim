@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-gpja
 title: Approve only a comment whose thread you opened and that has not changed since
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-11-23T00:48:19Z
-updated_at: 2026-11-28T03:48:21Z
+updated_at: 2026-11-30T02:49:44Z
 ---
 
 ## Review
@@ -141,7 +141,7 @@ rg -c --sort path "set_approve\(" lua test
 lua/review/edit.lua:1
 lua/review/store.lua:1
 test/test_cli.lua:1
-test/test_comments.lua:17
+test/test_comments.lua:19
 test/test_picker.lua:3
 test/test_relocate.lua:1
 ```
