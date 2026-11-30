@@ -22,6 +22,7 @@ local log = require('review.log')
 local maintenance = require('review.store.maintenance')
 local record = require('review.store.record')
 local reduce = require('review.reduce')
+local roots = require('review.store.roots')
 local snapshots = require('review.snapshots')
 local storage = require('review.storage')
 local state = require('review.store.state')
@@ -138,9 +139,31 @@ function M.with_location(fn, ...)
 end
 
 -- The whole change (see sync.mutate_at), with the location resolved once
--- and pinned (see with_location)
+-- and pinned (see with_location). After a change that wrote events, an
+-- in-repo review's root is recorded in the registry of roots (see
+-- store/roots.lua), once per session: after the review's lock is released,
+-- since the registry's lock is never taken inside it. A failure to record
+-- it is warned of once and never undoes or refuses the change.
 local function mutate(build)
-  return M.with_location(sync.mutate_at, build)
+  local wrote = false
+  local function counting()
+    local events, res = build()
+    if #events > 0 then wrote = true end
+    return events, res
+  end
+  local res = vim.F.pack_len(M.with_location(function(loc)
+    return loc, sync.mutate_at(loc, counting)
+  end))
+  local loc = res[1]
+  if wrote and res[2] ~= nil then
+    local ok, err = roots.register(loc)
+    if not ok then
+      require('review.notify').once('roots-write:' .. roots.path(),
+        string.format('could not record %s in %s: %s', tostring(loc.root), roots.path(), tostring(err)),
+        vim.log.levels.WARN)
+    end
+  end
+  return unpack(res, 2, res.n)
 end
 
 -- Called after any change to the comments, including ones read from disk
@@ -243,8 +266,13 @@ function M.trash_entries()
     local e = removed[i]
     local r = journal.trashed(e.id)
     if r then
-      table.insert(out, { id = e.id, op = e.op, ts = e.ts, journal = key,
-        comment = view.view_of(r, root, journal.rebases()) or r })
+      table.insert(out, {
+        id = e.id,
+        op = e.op,
+        ts = e.ts,
+        journal = key,
+        comment = view.view_of(r, root, journal.rebases()) or r
+      })
     end
   end
   return out

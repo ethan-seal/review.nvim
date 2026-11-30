@@ -64,7 +64,8 @@ end
 -- :ReviewApprove does (qfr.lua has no approve command: approving is the
 -- reviewer's)
 local function approve(dir, data, id)
-  local code = string.format("local store = require('review.store') local res = store.set_approve(%q, true, store.fingerprint(store.get(%q))) "
+  local code = string.format(
+    "local store = require('review.store') local res = store.set_approve(%q, true, store.fingerprint(store.get(%q))) "
     .. "if res ~= 'replied' then vim.cmd('cquit 3') end", id, id)
   local r = vim.system({ vim.v.progpath, '--clean', '--headless', '--cmd', 'set rtp^=' .. test_helper.root,
     '-c', 'lua ' .. code, '-c', 'qall!' }, { cwd = dir, env = { XDG_DATA_HOME = data }, text = true }):wait()
@@ -77,6 +78,103 @@ local function events_path(dir, data)
   local _ = data
   return vim.uv.fs_realpath(dir) .. '/.review/events'
 end
+
+-- The registry of roots: its file in the data dir `data`, decoded ({} when
+-- there is none)
+local function roots_file(data)
+  local path = data .. '/nvim/review/roots.json'
+  if vim.uv.fs_stat(path) == nil then return {} end
+  return vim.json.decode(table.concat(vim.fn.readfile(path), '\n'))
+end
+
+-- The entry of `root` in `list`, or nil
+local function entry_of(list, root)
+  for _, e in ipairs(list) do
+    if e.root == root then return e end
+  end
+end
+
+assert.run_test('a comment in each of two repos registers both roots in roots.json', function()
+  local data = fresh_data()
+  local a, afile = make_repo('rootsa')
+  local b, bfile = make_repo('rootsb')
+  add(a, data, { filename = afile, lnum = 1, end_lnum = 1, kind = 'note', body = 'in a' })
+  add(b, data, { filename = bfile, lnum = 1, end_lnum = 1, kind = 'note', body = 'in b' })
+  add(a, data, { filename = afile, lnum = 2, end_lnum = 2, kind = 'note', body = 'a again' })
+  local list = roots_file(data)
+  assert.length(list, 2, 'two entries')
+  for _, repo in ipairs({ a, b }) do
+    local e = entry_of(list, repo)
+    assert.truthy(e, 'an entry for ' .. repo)
+    assert.equals(e.dir, repo .. '/.review', 'its in-repo dir')
+    assert.truthy(type(e.last_seen) == 'number' and e.last_seen > 1.7e9, 'a Unix time in seconds')
+  end
+  local text = table.concat(vim.fn.readfile(data .. '/nvim/review/roots.json'), '\n')
+  assert.truthy(text:find('^%[{"root":"[^"]*","dir":"[^"]*","last_seen":%d+},{"root":'), 'the file\'s shape: ' .. text)
+end)
+
+assert.run_test('a comment in a dir outside git writes no roots.json', function()
+  local data = fresh_data()
+  local dir = vim.fn.tempname() .. '-plain'
+  vim.fn.mkdir(dir, 'p')
+  local file = vim.uv.fs_realpath(dir) .. '/plain.txt'
+  vim.fn.writefile({ 'line 1', 'line 2' }, file)
+  add(dir, data, { filename = file, lnum = 1, end_lnum = 1, kind = 'note', body = 'outside git' })
+  assert.equals(vim.uv.fs_stat(data .. '/nvim/review/roots.json'), nil, 'no roots.json')
+  assert.equals(#export(dir, data), 1, 'the comment is in the review')
+end)
+
+assert.run_test('an unwritable registry warns once per session and the comment is still added', function()
+  local data = fresh_data()
+  local dir, file = make_repo('rootsro')
+  vim.fn.mkdir(data .. '/nvim/review', 'p')
+  assert.truthy(vim.uv.fs_chmod(data .. '/nvim/review', 365), 'review/ made read-only') -- 0555
+  local code = string.format("local store = require('review.store') "
+    .. "vim.cmd.edit(%q) "
+    .. "local context = require('review.context') "
+    .. "for i = 1, 2 do "
+    .. "  local item = { filename = %q, lnum = i, end_lnum = i, kind = 'note', body = 'c' .. i } "
+    .. "  item.anchor = context.anchor(i, i, (context.snapshot_buffer(0))) "
+    .. "  if not store.add(item) then vim.cmd('cquit 3') end "
+    .. "end", file, file)
+  local r = vim.system({ vim.v.progpath, '--clean', '--headless', '--cmd', 'set rtp^=' .. test_helper.root,
+    '-c', 'lua ' .. code, '-c', 'qall!' }, { cwd = dir, env = { XDG_DATA_HOME = data }, text = true }):wait()
+  vim.uv.fs_chmod(data .. '/nvim/review', 493)
+  assert.equals(r.code, 0, 'both adds succeed: ' .. tostring(r.stderr))
+  assert.equals(#export(dir, data), 2, 'both comments are in the review')
+  local _, n = r.stderr:gsub('review: could not record ' .. vim.pesc(dir) .. ' in '
+    .. vim.pesc(data .. '/nvim/review/roots.json') .. ': ', '')
+  assert.equals(n, 1, 'the warning once: ' .. tostring(r.stderr))
+  assert.equals(vim.uv.fs_stat(data .. '/nvim/review/roots.json'), nil, 'no roots.json')
+end)
+
+assert.run_test('Neovims adding at the same time all end up in roots.json', function()
+  local data = fresh_data()
+  local procs, repos = {}, {}
+  for i = 1, 4 do
+    local dir, file = make_repo('rootsc' .. i)
+    table.insert(repos, dir)
+    local item = { filename = file, lnum = 1, end_lnum = 1, kind = 'note', body = 'c' }
+    local code = string.format("local store = require('review.store') "
+      .. "local item = vim.json.decode(%q) "
+      .. "vim.cmd.edit(vim.fn.fnameescape(item.filename)) "
+      .. "local context = require('review.context') "
+      .. "item.anchor = context.anchor(item.lnum, item.end_lnum, (context.snapshot_buffer(0))) "
+      .. "if not store.add(item) then vim.cmd('cquit 3') end", vim.json.encode(item))
+    table.insert(procs, vim.system({ vim.v.progpath, '--clean', '--headless', '--cmd',
+        'set rtp^=' .. test_helper.root, '-c', 'lua ' .. code, '-c', 'qall!' },
+      { cwd = dir, env = { XDG_DATA_HOME = data }, text = true }))
+  end
+  for _, p in ipairs(procs) do
+    local r = p:wait()
+    assert.equals(r.code, 0, 'add exits 0: ' .. tostring(r.stderr))
+  end
+  local list = roots_file(data)
+  assert.length(list, 4, 'four entries')
+  for _, repo in ipairs(repos) do
+    assert.truthy(entry_of(list, repo), 'an entry for ' .. repo)
+  end
+end)
 
 assert.run_test('export of an empty project prints []', function()
   local dir = make_repo('empty')
@@ -326,7 +424,9 @@ assert.run_test('in a git repo the review is <repo>/.review/events, which export
   local data = fresh_data()
   add(dir, data, { filename = file, lnum = 1, end_lnum = 1, kind = 'note', body = 'in the repo' })
   assert.length(test_helper.log_ops(events_path(dir, data), 'add'), 1, 'the add is in the repo')
-  assert.equals(vim.fn.isdirectory(data .. '/nvim/review'), 0, 'nothing under stdpath(data)')
+  -- Only the registry of roots (roots.json and its locks) is there
+  local stored = vim.fn.glob(data .. '/nvim/review/' .. vim.fn.fnamemodify(dir, ':t') .. '-*', true, true)
+  assert.length(stored, 0, 'no project dir under stdpath(data)')
   local list = export(dir, data)
   assert.length(list, 1, 'export reads it')
   assert.equals(list[1].body, 'in the repo', 'the comment')
