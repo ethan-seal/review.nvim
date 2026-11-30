@@ -944,6 +944,7 @@ headless, from inside the project: >
     nvim --clean -l /path/to/review.nvim/scripts/qfr.lua clear
     nvim --clean -l /path/to/review.nvim/scripts/qfr.lua clear <id>...
     nvim --clean -l /path/to/review.nvim/scripts/qfr.lua adopt <dir>
+    nvim --clean -l /path/to/review.nvim/scripts/qfr.lua roots
 <
 The review is the one for the working directory's project, found and locked
 as an interactive Neovim finds and locks it; a running Neovim shows a
@@ -1024,6 +1025,24 @@ adopt {dir}             Copy the review in the storage directory {dir}
                         outside the repo is refused, so no such file's lines
                         or snapshot are committed; so is one with a line
                         whose file can't be checked.
+
+                                                              *review-qfr-roots*
+roots                   Print the projects that hold a review in their repo
+                        as one JSON array sorted by `root` (`[]` when there
+                        are none); it takes no arguments. Each is
+                        `{ root, dir, last_seen }`: `dir` is the review's
+                        directory (`<root>/.review`). The list is
+                        `roots.json` in `stdpath('data')/review/`, shared
+                        by every Neovim on the machine. A repo is added, or
+                        its `last_seen` (Unix time in seconds) refreshed, on
+                        the first change to its review in a Neovim session;
+                        a repo whose review is only read is not listed. It
+                        names roots only, never comments, and not a review
+                        kept outside a repo. `roots` leaves out an entry
+                        whose `dir` no longer exists, and never removes it
+                        from the file. When `roots.json` can't be written,
+                        the change is made as usual, with one warning per
+                        session.
 
                                                            *review-qfr-trailer*
 A fix commit names each comment it answers in a `Review-Comment: <id>`

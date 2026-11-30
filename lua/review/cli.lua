@@ -11,6 +11,7 @@
 --   clear               remove every comment
 --   clear <id>...       remove only the listed comments, all together or none
 --   adopt <dir>         copy the review in <dir> into the current project
+--   roots               print the registered roots of in-repo reviews as a JSON array
 --
 -- Only the result goes to stdout; every message (including the store's
 -- vim.notify, e.g. a warning) goes to stderr, so stdout
@@ -29,6 +30,7 @@ local USAGE = table.concat({
   '  clear               remove every comment',
   '  clear <id>...       remove only the comments listed (all or none)',
   '  adopt <dir>         copy the review in <dir> into the current project',
+  '  roots               print the projects with a review in their repo as JSON',
 }, '\n')
 
 local function err(msg)
@@ -116,6 +118,14 @@ local function approved()
   return print_comments(function(store, c) return store.is_approved(c) end)
 end
 
+-- Print the roots registered in roots.json whose review dir still exists
+-- (see store/roots.lua): the one command that reads no project's review
+local function roots()
+  local r = require('review.store.roots')
+  io.stdout:write(r.encode(r.list()), '\n')
+  return 0
+end
+
 local function respond(id, text)
   local res, reason = require('review.store').respond(id, text)
   if res == 'responded' or res == 'unchanged' then return 0 end
@@ -193,6 +203,7 @@ function M.main(args)
     if cmd == 'clear' then return clear(vim.list_slice(args, 2)) end
     if cmd == 'fixes' and #args == 2 and args[2] ~= '' then return fixes(args[2]) end
     if cmd == 'adopt' and #args == 2 and args[2] ~= '' then return adopt(args[2]) end
+    if cmd == 'roots' and #args == 1 then return roots() end
     if cmd == 'respond' and #args == 3 and args[2] ~= '' and args[3] ~= '' then
       return respond(args[2], args[3])
     end

@@ -221,6 +221,7 @@ nvim --clean -l /path/to/review.nvim/scripts/qfr.lua fixes <id>
 nvim --clean -l /path/to/review.nvim/scripts/qfr.lua clear
 nvim --clean -l /path/to/review.nvim/scripts/qfr.lua clear <id>...
 nvim --clean -l /path/to/review.nvim/scripts/qfr.lua adopt <dir>
+nvim --clean -l /path/to/review.nvim/scripts/qfr.lua roots
 ```
 
 - `export` prints the review's comments to stdout as one JSON array: `id`, `filename` (absolute), `kind`, `body`, `response` (the agent's newest answer, absent until there is one), `replies`, `approved` (`true` or `false`) and the lines it is displayed at now, `lnum` and `end_lnum` (followed through edits to the file, as in the picker). `replies` is the comment's turns, oldest first (`[]` when it has none), each `{ author, kind, text, ts }`: `author` is `agent` or `user`, `kind` is `reply`, `approve` or `unapprove`, and `ts` is the time in milliseconds. `text` is absent for an approve or unapprove without text, and `ts` for an answer stored before turns were kept.
@@ -230,6 +231,7 @@ nvim --clean -l /path/to/review.nvim/scripts/qfr.lua adopt <dir>
 - `clear` removes every comment, as `:ReviewClear` does.
 - `clear <id>...` removes only the listed comments, together in one clear, so `:ReviewRestore` restores them together. If any id is unknown or already removed, nothing is cleared, stderr names every such id, and it exits 1.
 - `adopt <dir>` copies the review in `<dir>` into this project, which must have none yet; the message is on stderr.
+- `roots` prints the projects that hold a review in their repo, as one JSON array sorted by `root` (`[]` when there are none): each `{ root, dir, last_seen }`, with `dir` the review's directory (`<root>/.review`). It takes no arguments. The list is `roots.json` in `stdpath('data')/review/` (e.g. `~/.local/share/nvim/review/roots.json`), shared by every Neovim on the machine: a repo is added, or its `last_seen` (Unix time in seconds) refreshed, on the first change to its review in a Neovim session. It names roots only: no comments, and not a review kept outside a repo (those are the directories beside it). A repo whose review is only read, never changed, is not listed. `roots` leaves out an entry whose `dir` is gone but never removes it from the file. If `roots.json` can't be written, the change to the review is made as usual and you get one warning per session.
 
 A fix commit names each comment it answers in a `Review-Comment: <id>` trailer, in the last paragraph of its message (where git reads trailers), one per id (what `git commit --trailer 'Review-Comment: <id>'` writes, repeated per id):
 

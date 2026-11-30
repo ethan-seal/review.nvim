@@ -563,12 +563,55 @@ assert.run_test('adopt refuses a project that already has a review; both dirs un
   assert.truthy(vim.deep_equal(tree(cur), cur_before), 'the current dir is unchanged')
 end)
 
+assert.run_test('roots prints both registered roots sorted, nothing else on stdout', function()
+  local data = fresh_data()
+  local dir = make_repo('rootsp')
+  local r = qfr(dir, data, 'roots')
+  assert.equals(r.code, 0, 'exit 0: ' .. tostring(r.stderr))
+  assert.equals(r.stdout, '[]\n', 'no roots.json: an empty array')
+  local a, afile = make_repo('rootsq')
+  local b, bfile = make_repo('rootsr')
+  add(b, data, { filename = bfile, lnum = 1, end_lnum = 1, kind = 'note', body = 'in b' })
+  add(a, data, { filename = afile, lnum = 1, end_lnum = 1, kind = 'note', body = 'in a' })
+  r = qfr(dir, data, 'roots')
+  assert.equals(r.code, 0, 'exit 0: ' .. tostring(r.stderr))
+  assert.equals(r.stderr, '', 'nothing on stderr')
+  local list = vim.json.decode(r.stdout)
+  assert.length(list, 2, 'both entries: ' .. r.stdout)
+  local want = { a, b }
+  table.sort(want)
+  assert.equals(list[1].root, want[1], 'sorted by root')
+  assert.equals(list[2].root, want[2], 'sorted by root')
+  for _, e in ipairs(list) do
+    assert.equals(e.dir, e.root .. '/.review', 'its dir')
+    assert.truthy(type(e.last_seen) == 'number', 'a last_seen')
+  end
+  assert.equals(vim.trim(r.stdout):find('\n'), nil, 'one line')
+end)
+
+assert.run_test('roots leaves out a deleted review and leaves roots.json unchanged', function()
+  local data = fresh_data()
+  local a, afile = make_repo('rootsd')
+  local b, bfile = make_repo('rootse')
+  add(a, data, { filename = afile, lnum = 1, end_lnum = 1, kind = 'note', body = 'in a' })
+  add(b, data, { filename = bfile, lnum = 1, end_lnum = 1, kind = 'note', body = 'in b' })
+  local path = data .. '/nvim/review/roots.json'
+  local before = table.concat(vim.fn.readfile(path), '\n')
+  vim.fn.delete(a .. '/.review', 'rf')
+  local r = qfr(b, data, 'roots')
+  assert.equals(r.code, 0, 'exit 0: ' .. tostring(r.stderr))
+  local list = vim.json.decode(r.stdout)
+  assert.length(list, 1, 'one entry: ' .. r.stdout)
+  assert.equals(list[1].root, b, 'the one whose review is left')
+  assert.equals(table.concat(vim.fn.readfile(path), '\n'), before, 'roots.json unchanged')
+end)
+
 assert.run_test('usage errors exit 2 with usage on stderr', function()
   local dir = make_repo('usage')
   local data = fresh_data()
   for _, args in ipairs({ {}, { 'bogus' }, { 'respond' }, { 'respond', 'id' }, { 'export', 'extra' },
     { 'approved', 'extra' }, { 'fixes' }, { 'fixes', '' }, { 'fixes', 'a', 'b' },
-    { 'adopt' }, { 'adopt', '' }, { 'adopt', 'a', 'b' } }) do
+    { 'adopt' }, { 'adopt', '' }, { 'adopt', 'a', 'b' }, { 'roots', 'extra' } }) do
     local r = qfr(dir, data, unpack(args))
     local label = table.concat(args, ' ')
     assert.equals(r.code, 2, 'exit 2 for "' .. label .. '"')
