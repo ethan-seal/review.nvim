@@ -110,6 +110,36 @@ local function prompt_text(prompt, default)
   return text, false
 end
 
+-- Store a new comment of `comment_type` with body `text` on `selection` (as
+-- context.selection read it) of `file`. One location for the anchor's
+-- snapshot and the add event naming it. The snapshot is stored only now, so
+-- a comment never added leaves none.
+-- Returns: 'saved' and the '<TYPE> added to <file>:<line>' message; or nil
+-- and the reason it was refused (a string, when one is known)
+local function write_new(file, comment_type, selection, text)
+  local added, err = store.with_location(function()
+    local snap, snap_err = context.snapshot_lines(selection.lines)
+    if snap_err then
+      vim.notify('review: snapshot not saved, the comment is anchored by its lines only: '
+        .. tostring(snap_err), vim.log.levels.WARN)
+    end
+    return store.add({
+      filename = file,
+      kind = comment_type:lower(),
+      body = text,
+      lnum = selection.start_line,
+      end_lnum = selection.end_line,
+      anchor = context.anchor(selection.start_line, selection.end_line, snap),
+      context = selection.context,
+      created_at = os.time(),
+    })
+  end)
+  if not added then return nil, err end
+  local where = vim.fn.fnamemodify(file, ':.') .. ':' .. selection.start_line
+  if selection.start_line ~= selection.end_line then where = where .. '-' .. selection.end_line end
+  return 'saved', comment_type:upper() .. ' added to ' .. where
+end
+
 -- Add comment to quickfix and place sign
 -- Optional range parameter: { start_line, end_line } for multiline comments
 function M.add_comment(comment_type, range)
@@ -182,38 +212,14 @@ function M.add_comment(comment_type, range)
   end
 
   if text ~= '' then
-    -- One location for the anchor's snapshot and the add event naming it.
-    -- The snapshot is stored only now, so a cancelled comment leaves none
-    local added, err = store.with_location(function()
-      local snap, snap_err = context.snapshot_lines(selection.lines)
-      if snap_err then
-        vim.notify('review: snapshot not saved, the comment is anchored by its lines only: '
-          .. tostring(snap_err), vim.log.levels.WARN)
-      end
-      return store.add({
-        filename = file,
-        kind = comment_type:lower(),
-        body = text,
-        lnum = start_line,
-        end_lnum = end_line,
-        anchor = context.anchor(selection.start_line, selection.end_line, snap),
-        context = selection.context,
-        created_at = os.time(),
-      })
-    end)
-    if not added then
+    local result, msg = write_new(file, comment_type, selection, text)
+    if not result then
       drafts[key] = text
-      compose.keep_and_warn(comment_type:upper() .. ' comment', 'added', text, err)
+      compose.keep_and_warn(comment_type:upper() .. ' comment', 'added', text, msg)
       return
     end
     drafts[key] = nil
-
-    local display_file = vim.fn.fnamemodify(file, ':.')
-    if start_line ~= end_line then
-      print(comment_type:upper() .. ' added to ' .. display_file .. ':' .. start_line .. '-' .. end_line)
-    else
-      print(comment_type:upper() .. ' added to ' .. display_file .. ':' .. start_line)
-    end
+    print(msg)
   end
 end
 
@@ -232,7 +238,6 @@ function M.add_comment_visual(comment_type)
 
   M.add_comment(comment_type, { start_line, end_line })
 end
-
 
 -- Split `line` into pieces at most `width` display cells wide, breaking at the
 -- last whitespace that fits (kept on the piece) or else hard-cutting. Widths
