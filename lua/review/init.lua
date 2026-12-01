@@ -59,7 +59,7 @@ end
 
 -- Export to markdown
 function M.export_review()
-  local comments = store.all()
+  local comments = vim.list_extend(vim.list_slice(store.all()), store.unplaced())
 
   if #comments == 0 then
     print('No comments to export')

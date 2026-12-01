@@ -679,6 +679,43 @@ assert.run_test('a logged end_lnum = 0 loads as a single line', function()
   assert.length(saved(), 0, 'deletion saved')
 end)
 
+assert.run_test('comments with no file or line are exported without a location', function()
+  local abs = vim.fn.fnamemodify(test_file, ':p')
+  seed_logged(
+    string.format('{"id":"00000000000000e1","filename":%q,"lnum":2,"kind":"note","body":"placed",'
+      .. '"created_at":1700000000}', abs),
+    '{"id":"00000000000000e2","kind":"issue","body":"floating","created_at":1700000000,'
+      .. '"context":{"snippet":["   2  line 2"]}}',
+    string.format('{"id":"00000000000000e3","filename":%q,"kind":"praise","body":"no line"}', abs),
+    '{"id":"00000000000000e4"}')
+  local store = require('review.store')
+
+  assert.length(store.all(), 1, 'the view holds the placed comment only')
+  local unplaced = store.unplaced()
+  assert.length(unplaced, 3, 'three unplaced comments')
+  assert.equals(unplaced[1].body, 'floating', 'in journal order')
+  assert.equals(unplaced[1].filename, nil, 'no filename')
+  assert.equals(unplaced[1].lnum, nil, 'no lnum')
+  assert.equals(unplaced[2].filename, abs, 'a filename kept')
+  assert.equals(unplaced[3].kind, 'note', 'no kind: note')
+  assert.equals(unplaced[3].body, '', 'no body: empty')
+
+  local export_file = vim.fn.tempname()
+  local config = require('review.config')
+  local saved_export_file = config.options.export_file
+  config.options.export_file = export_file
+  local ok, err = pcall(qf.export_review)
+  config.options.export_file = saved_export_file
+  assert.truthy(ok, 'export_review does not error: ' .. tostring(err))
+  local md = table.concat(vim.fn.readfile(export_file), '\n')
+  local _, items = md:gsub('\n%d+%. ', '')
+  assert.equals(items, 4, 'four items: ' .. md)
+  assert.truthy(md:find('`(no location)` - floating', 1, true), '(no location) for the unplaced one: ' .. md)
+  assert.falsy(md:find('v:null', 1, true), 'no v:null path')
+  assert.falsy(md:find('line 2', 1, true), 'no snippet for the unplaced comment')
+  vim.fn.delete(export_file)
+end)
+
 assert.run_test('a logged JSON null decodes as nil, even nested', function()
   local abs = vim.fn.fnamemodify(test_file, ':p')
   seed_logged(string.format('{"id":"00000000000000b2","filename":%q,"lnum":2,"end_lnum":2,"kind":"note",'

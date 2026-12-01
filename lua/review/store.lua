@@ -192,6 +192,22 @@ function M.all(opts)
   return view.comments()
 end
 
+-- The live comments with no file or no valid line, which view.comments()
+-- (so all()) never holds, in journal order, as record.normalize_unplaced
+-- reads them: `lnum` and `end_lnum` nil, `filename` nil unless the record
+-- has one. Synced as all() is. Treat as read-only.
+function M.unplaced(opts)
+  sync.sync(opts and { debounce = opts.debounce } or nil)
+  local root, rebases = state.review().root, journal.rebases()
+  local out = {}
+  for _, r in ipairs(journal.comments()) do
+    if not view.view_of(r, root, rebases) then
+      table.insert(out, record.normalize_unplaced(r, root, rebases))
+    end
+  end
+  return out
+end
+
 -- The comments as of the last sync, none run (see all). Treat as read-only.
 function M.loaded()
   return view.comments()

@@ -214,24 +214,10 @@ function M.relativize(c, loc)
   return out
 end
 
--- Keep only the fields of a comment record, giving it an id if it has none
--- (comments saved before ids existed). Returns nil for a record that has no
--- file or no valid line number.
--- A relative filename (as record.relativize writes it) is resolved against
--- `root`, the project root of the review it was read from, never the cwd;
--- an absolute one is kept as it is (only made canonical by fnamemodify),
--- unless it is under one of `rebases` (see resolve_filename).
----@return review.Comment|nil
-function M.normalize(item, root, rebases)
-  local filename = item.filename
-  if type(filename) ~= 'string' or filename == '' then return nil end
-  local lnum = to_line(item.lnum)
-  if not lnum then return nil end
-  -- Older saves were raw quickfix items, where end_lnum 0 means "unset";
-  -- an end before the start is never valid, so treat it as a single line.
-  local end_lnum = to_line(item.end_lnum)
-  if not end_lnum or end_lnum < lnum then end_lnum = lnum end
-
+-- The comment record `item` holds, at the validated `filename`, `lnum` and
+-- `end_lnum` (all nil for an unplaced record, see M.normalize_unplaced).
+-- Gives it an id if it has none (comments saved before ids existed).
+local function fill(item, root, rebases, filename, lnum, end_lnum)
   local kind, body = nonempty(item.kind), nonempty(item.body)
   local response = nonempty(item.response)
   -- An external tool (or an older one) may write the v1 text into a v2
@@ -270,7 +256,7 @@ function M.normalize(item, root, rebases)
 
   return {
     id = id,
-    filename = M.resolve_filename(filename, root, rebases),
+    filename = filename and M.resolve_filename(filename, root, rebases),
     kind = kind and kind:lower() or 'note',
     body = body or '',
     response = response,
@@ -282,6 +268,34 @@ function M.normalize(item, root, rebases)
     created_at = finite(item.created_at) or state.time(),
     extra = next(extra) ~= nil and extra or nil,
   }
+end
+
+-- Keep only the fields of a comment record, giving it an id if it has none
+-- (comments saved before ids existed). Returns nil for a record that has no
+-- file or no valid line number.
+-- A relative filename (as record.relativize writes it) is resolved against
+-- `root`, the project root of the review it was read from, never the cwd;
+-- an absolute one is kept as it is (only made canonical by fnamemodify),
+-- unless it is under one of `rebases` (see resolve_filename).
+---@return review.Comment|nil
+function M.normalize(item, root, rebases)
+  local filename = item.filename
+  if type(filename) ~= 'string' or filename == '' then return nil end
+  local lnum = to_line(item.lnum)
+  if not lnum then return nil end
+  -- Older saves were raw quickfix items, where end_lnum 0 means "unset";
+  -- an end before the start is never valid, so treat it as a single line.
+  local end_lnum = to_line(item.end_lnum)
+  if not end_lnum or end_lnum < lnum then end_lnum = lnum end
+  return fill(item, root, rebases, filename, lnum, end_lnum)
+end
+
+-- A record normalize refuses, as a comment with nil `lnum` and `end_lnum`,
+-- and a nil `filename` unless the record has a non-empty one. Only for
+-- listing it (store.unplaced): the view never holds it.
+---@return review.Comment
+function M.normalize_unplaced(item, root, rebases)
+  return fill(item, root, rebases, nonempty(item.filename), nil, nil)
 end
 
 -- Where a comment is now, { sha, lnum, end_lnum, state } (see track.lua), or

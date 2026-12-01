@@ -67,16 +67,19 @@ end
 -- A comment as every command printing comments shows it. `replies` is its
 -- turns, oldest first, each { author, kind, text, ts }: text is absent for a
 -- textless approve or unapprove, ts for the answer of a record from before
--- turns were kept. `response` is the newest agent text.
+-- turns were kept. `response` is the newest agent text. An unplaced comment
+-- (store.unplaced) has null `lnum` and `end_lnum`, and null `filename` when
+-- it has none.
 local function comment_row(store, c)
-  local lnum, end_lnum = store.range(c)
+  local lnum, end_lnum = vim.NIL, vim.NIL
+  if c.lnum ~= nil then lnum, end_lnum = store.range(c) end
   local replies = {}
   for i, t in ipairs(store.turns(c)) do
     replies[i] = { author = t.author, kind = t.kind, text = t.text, ts = t.ts }
   end
   return {
     id = c.id,
-    filename = c.filename,
+    filename = c.filename == nil and vim.NIL or c.filename,
     kind = c.kind,
     body = c.body,
     response = store.last_agent_text(c),
@@ -97,14 +100,16 @@ local function write_json_array(list)
 end
 
 -- Print the comments `keep` accepts (all without it), read as read_store
--- reads them
+-- reads them, then the unplaced ones (store.unplaced) it accepts
 -- Returns: the exit code
 local function print_comments(keep)
   local store = read_store()
   if not store then return 1 end
   local out = {}
-  for _, c in ipairs(store.all()) do
-    if not keep or keep(store, c) then table.insert(out, comment_row(store, c)) end
+  for _, list in ipairs({ store.all(), store.unplaced() }) do
+    for _, c in ipairs(list) do
+      if not keep or keep(store, c) then table.insert(out, comment_row(store, c)) end
+    end
   end
   write_json_array(out)
   return 0

@@ -1015,6 +1015,11 @@ export                  Print the review's comments as one JSON array (`[]`
                         milliseconds. `text` is absent for an approve or
                         unapprove without text, and `ts` for an answer
                         stored before turns were kept.
+                        A comment with no file or no valid line (one written by
+                        hand, by a tool or by an older version) comes after the
+                        others, with `lnum` and `end_lnum` `null` and `filename`
+                        `null` when it has none; |:ReviewExport| shows
+                        `(no location)` for it.
 
                                                            *review-qfr-approved*
 approved                Print, in the shape `export` prints, only the

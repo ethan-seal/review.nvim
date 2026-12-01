@@ -28,7 +28,9 @@ local function fence_for(lines)
   return string.rep('`', math.max(3, longest + 1))
 end
 
--- Convert comment records (store.all()) to a markdown string
+-- Convert comment records (store.all(), then store.unplaced()) to a markdown
+-- string. An unplaced comment (nil `lnum`) has `(no location)` for its
+-- location and no snippet.
 function M.to_markdown(comments, config)
   if not comments or #comments == 0 then
     return nil, 'No comments to export'
@@ -43,7 +45,8 @@ function M.to_markdown(comments, config)
   local lines = { header, type_legend }
 
   for i, item in ipairs(comments) do
-    local file = vim.fn.fnamemodify(item.filename, ':.')
+    local unplaced = item.lnum == nil
+    local file = not unplaced and vim.fn.fnamemodify(item.filename, ':.') or nil
     local comment_type = item.kind:upper()
     local comment_text = item.body
     for _, t in ipairs(store.turns(item)) do
@@ -53,14 +56,18 @@ function M.to_markdown(comments, config)
 
     -- Format line reference (handle ranges)
     local line_ref
-    local lnum, end_lnum = store.range(item)
-    if end_lnum ~= lnum then
-      line_ref = string.format('%s:%d-%d', file, lnum, end_lnum)
+    if unplaced then
+      line_ref = '(no location)'
     else
-      line_ref = string.format('%s:%d', file, lnum)
+      local lnum, end_lnum = store.range(item)
+      if end_lnum ~= lnum then
+        line_ref = string.format('%s:%d-%d', file, lnum, end_lnum)
+      else
+        line_ref = string.format('%s:%d', file, lnum)
+      end
+      -- Its code changed since the comment was made (see track.lua)
+      if store.is_outdated(item) then line_ref = line_ref .. ' (outdated)' end
     end
-    -- Its code changed since the comment was made (see track.lua)
-    if store.is_outdated(item) then line_ref = line_ref .. ' (outdated)' end
     if store.is_approved(item) then line_ref = line_ref .. ' (approved)' end
 
     local ok, line_str = pcall(string.format, item_format, i, comment_type, line_ref, comment_text)
@@ -89,7 +96,7 @@ function M.to_markdown(comments, config)
       if ctx.commit_short then
         table.insert(lines, string.format('   - commit: `%s`', ctx.commit_short))
       end
-      if type(ctx.snippet) == 'table' and #ctx.snippet > 0 then
+      if not unplaced and type(ctx.snippet) == 'table' and #ctx.snippet > 0 then
         if ctx.buffer_modified then
           table.insert(lines, '   - (unsaved buffer)')
         end
