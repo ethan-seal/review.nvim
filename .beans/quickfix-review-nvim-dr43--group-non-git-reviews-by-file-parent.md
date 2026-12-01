@@ -33,7 +33,7 @@ blocked_by:
 
 ### Commit 1: Use the file’s parent for local review storage
 
-The file-based scope chooses a local journal when the existing Git lookup classifies the file as outside a worktree. Use the canonical parent supplied by the scope dispatcher as the per-project root and input to `stdpath_dir` [E1]. Run the entire file action, including the eligibility check before prompting, in that scope.
+The file-based scope chooses a local journal when the existing Git lookup classifies the file as outside a worktree. Use the canonical parent supplied by the scope dispatcher as the per-project root and input to `stdpath_dir` [E1]. Run the entire file action, including the eligibility check before the comment float opens, in that scope.
 
 ## Verify
 
@@ -64,4 +64,4 @@ Whole suite: `scripts/test.sh` → exit 0
 
 ### Lists
 
-**E2.** `test_storage_dir.lua` expects a refusal when adding outside the cwd's repo: `grep -cF 'a file outside the repo is refused before the prompt' test/test_storage_dir.lua` → prints `1`, after prints `0`
+**E2.** `test_storage_dir.lua` expects a refusal when adding outside the cwd's repo: `grep -cF 'a file outside the repo is refused before the float' test/test_storage_dir.lua` → prints `1`, after prints `0`
