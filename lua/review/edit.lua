@@ -570,15 +570,16 @@ function M.edit_comment()
   end)
 end
 
--- Open the editor float on the comment with this id of the cwd's review (the
--- pickers' own), or say it is gone
-function M.edit_by_id(id)
-  local c = store.get(id)
+-- Open the editor float on the comment with this id of the review of scope
+-- `sc` (a captured one, see scope.lua; default the cwd's), or say it is gone
+function M.edit_by_id(id, sc)
+  sc = sc or scope.capture(scope.cwd)
+  local c = scope.run(sc, store.get, id)
   if not c then
     print('Comment no longer exists')
     return
   end
-  open_editor(scope.capture(scope.cwd), id, c)
+  open_editor(sc, id, c)
 end
 
 -- The compose target for a user reply to the comment with this id of the

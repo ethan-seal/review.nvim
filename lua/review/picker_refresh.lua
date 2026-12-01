@@ -1,7 +1,11 @@
 -- Refreshing an open review picker (:ReviewList, :ReviewTrash) in place: the
 -- prompt is kept, and once the new rows have sorted the selection moves to
--- the nearest surviving row.
+-- the nearest surviving row. A picker follows the review it was opened on
+-- (see follow).
 local M = {}
+
+local scope = require('review.scope')
+local store = require('review.store')
 
 -- Make `picker` refreshable. Call once, after the picker is made and before
 -- it is found.
@@ -39,6 +43,39 @@ function M.bind(picker, id_of)
     target = { id = sel and id_of(sel) or nil, index = row and picker:get_index(row) or 1 }
     picker:refresh(finder, { reset_prompt = false })
   end
+end
+
+-- Keep the open picker whose prompt buffer is `bufnr` on the review of
+-- captured scope `sc` (scope.lua): hold the review for background sync, and
+-- call redraw() on the next event-loop turn after any change to that
+-- journal, however many came meanwhile. Closing the picker (its prompt
+-- buffer unloading) releases both, and a redraw queued before then does
+-- nothing. redraw() must read the review through scope.run(sc, ...).
+-- Returns: queue(), asking for such a redraw (a picker's own action, such
+-- as a restore, whose change it is told of anyway when it is made in `sc`)
+function M.follow(sc, bufnr, redraw)
+  local closed, queued = false, false
+  local function queue()
+    if queued then return end
+    queued = true
+    vim.schedule(function()
+      queued = false
+      if closed or not vim.api.nvim_buf_is_valid(bufnr) then return end
+      redraw()
+    end)
+  end
+  local release = scope.hold(sc)
+  local unsubscribe = store.subscribe(queue, sc.loc.events)
+  vim.api.nvim_create_autocmd('BufUnload', {
+    buffer = bufnr,
+    once = true,
+    callback = function()
+      closed = true
+      unsubscribe()
+      release()
+    end,
+  })
+  return queue
 end
 
 return M

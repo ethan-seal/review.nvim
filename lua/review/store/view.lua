@@ -22,7 +22,9 @@ local st = state.slot('view', function()
 end)
 local EMPTY = setmetatable({}, { __newindex = function() error('read-only', 2) end })
 local on_change = function(_) end
--- Further change callbacks (store.subscribe), keyed by their unsubscribe token
+-- Further change callbacks (store.subscribe), keyed by their unsubscribe
+-- token: { fn, events }, events the events dir of the review they follow, or
+-- nil for the cwd's review
 local subscribers = {}
 
 -- A review-list row's text for comment `c`, whose pos is `p` (from
@@ -77,17 +79,26 @@ function M.view_of(r, root, rebases)
   return v.c or nil
 end
 
--- Render the comments: run on_change, and for the default store the
--- subscribers. Never called with the lock held. Only a store made `shown`
--- (store/state.lua) is rendered: any other does nothing. Only the default
--- store's comments reach the subscribers (the pickers); on_change is told
--- the changed store's comments, but redraws every shown review's signs.
+-- Render the comments: run on_change, and the subscribers of the review
+-- rendered. Never called with the lock held. Only a store made `shown`
+-- (store/state.lua) is rendered: any other does nothing. on_change is told
+-- the changed store's comments, but redraws every shown review's signs. A
+-- subscriber of a given review (its events dir) is told of that review's
+-- changes in whichever store renders it; one of no review, of those of the
+-- default store, which follows the cwd.
 function M.render()
   local current = state.current()
   if not current.shown then return end
   on_change(st().comments)
-  if current ~= state.default() then return end
-  for _, fn in pairs(subscribers) do fn(st().comments) end
+  local events
+  for _, s in pairs(subscribers) do
+    if s.events == nil then
+      if current == state.default() then s.fn(st().comments) end
+    else
+      events = events or state.review().events
+      if s.events == events then s.fn(st().comments) end
+    end
+  end
 end
 
 -- The comments, in creation order. Treat as read-only.
@@ -163,10 +174,11 @@ function M.set_on_change(fn)
 end
 
 -- Also call fn after any change to the comments, alongside set_on_change's
--- callback. Returns a function that unsubscribes it.
-function M.subscribe(fn)
+-- callback: to the comments of the review whose events dir is `events`, or,
+-- without it, of the cwd's review. Returns a function that unsubscribes it.
+function M.subscribe(fn, events)
   local token = {}
-  subscribers[token] = fn
+  subscribers[token] = { fn = fn, events = events }
   return function() subscribers[token] = nil end
 end
 

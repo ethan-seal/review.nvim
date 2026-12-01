@@ -4,6 +4,7 @@
 -- are its file and the lines it covers now.
 local M = {}
 
+local scope = require('review.scope')
 local store = require('review.store')
 local utils = require('review.utils')
 local edit = require('review.edit')
@@ -132,26 +133,30 @@ local function thread_and_code_view(bufnr, width, entry, prompt)
 end
 
 -- A previewer titled `title` filling its buffer with view(bufnr, width,
--- entry, prompt) for the selected entry. Telescope previews again after
--- every sort, so the marked words follow the prompt.
-local function previewer(previewers, title, view)
+-- entry, prompt) for the selected entry, run in the picker's scope `sc`
+-- (see scope.lua): the entry's comment is of that review, whatever the cwd
+-- is by now. Telescope previews again after every sort, so the marked words
+-- follow the prompt.
+local function previewer(previewers, sc, title, view)
   return previewers.new_buffer_previewer({
     title = title,
     define_preview = function(self, entry, status)
-      view(self.state.bufnr, vim.api.nvim_win_get_width(self.state.winid), entry, status.picker:_get_prompt())
+      scope.run(sc, view, self.state.bufnr, vim.api.nvim_win_get_width(self.state.winid), entry,
+        status.picker:_get_prompt())
     end,
   })
 end
 
 -- The picker's previewers, in cycle order: the thread with the code around
 -- it, the whole file (Telescope's grep previewer, from `conf`, at the
--- comment's lines), the thread alone
-function M.previewers(conf)
+-- comment's lines), the thread alone; the threads of the review of the
+-- captured scope `sc`
+function M.previewers(conf, sc)
   local previewers = require('telescope.previewers')
   return {
-    previewer(previewers, 'Comment and code', thread_and_code_view),
+    previewer(previewers, sc, 'Comment and code', thread_and_code_view),
     conf.grep_previewer({}),
-    previewer(previewers, 'Comment', thread_view),
+    previewer(previewers, sc, 'Comment', thread_view),
   }
 end
 

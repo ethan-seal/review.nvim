@@ -172,9 +172,10 @@ function M.set_on_change(fn)
 end
 
 -- Also call fn after any change to the comments, alongside set_on_change's
--- callback. Returns a function that unsubscribes it.
-function M.subscribe(fn)
-  return view.subscribe(fn)
+-- callback: to the review whose events dir is `events`, or, without it, to
+-- the cwd's. Returns a function that unsubscribes it.
+function M.subscribe(fn, events)
+  return view.subscribe(fn, events)
 end
 
 -- Call on_change after comments moved (a

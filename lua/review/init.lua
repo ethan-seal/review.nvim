@@ -238,7 +238,25 @@ function M.load_review()
   end)
 end
 
--- List the review comments in a Telescope picker. Enter opens the comment
+-- List the review comments in a Telescope picker. The review is the one of
+-- the current buffer's file (the cwd's for a buffer with no file), chosen
+-- when the picker opens (see scope.lua) and kept until it closes.
+--
+-- Property: the picker acts only on the journal it opened.
+--
+--   open the list in A -> change cwd to B -> delete a row, then edit it
+--   only A's comments change; the picker still lists A's comments
+--
+-- Rules that keep it:
+--  * Capture: the rows, the previews, and every action (delete, edit,
+--    open) read and write through scope.run(sc, ...) with the scope chosen
+--    here; no callback chooses it again from the current buffer or cwd.
+--  * Subscription: while open, the picker holds its review for background
+--    sync and refreshes on changes to that journal (picker_refresh.follow),
+--    and on no other review's; closing it releases both and a queued
+--    refresh then does nothing.
+--
+-- Enter opens the comment
 -- where it is now (as ]r would), never through a quickfix list, so no list
 -- is made, switched or reordered. Telescope's own split and tab selections
 -- keep Telescope's behaviour. The preview shows the comment's thread and
@@ -251,6 +269,8 @@ end
 function M.pick()
   local t = telescope()
   if not t then return end
+  local sc = scope.for_command()
+  if not sc then return end
   local pickers, finders, conf = t.pickers, t.finders, t.conf
   local actions, action_state = t.actions, t.action_state
   local view = require('review.store.view')
@@ -258,8 +278,8 @@ function M.pick()
   local picker, refresh
 
   -- The store's own records: a copy with a stale anchor would make the
-  -- tracker forget the comment's live position
-  local function finder()
+  -- tracker forget the comment's live position. Read in the picker's scope.
+  local function rows()
     local results = {}
     for _, c in ipairs(store.all()) do
       local p = store.pos(c)
@@ -270,6 +290,11 @@ function M.pick()
         lnum = lnum, end_lnum = end_lnum,
       })
     end
+    return results
+  end
+
+  local function finder()
+    local results = scope.run(sc, rows)
     return finders.new_table({
       results = results,
       entry_maker = function(r)
@@ -296,14 +321,14 @@ function M.pick()
   local function delete_selected()
     local id = selected_id()
     if not id then return end
-    edit.delete_one(id)
+    scope.run(sc, edit.delete_one, id)
     refresh(finder())
   end
 
   local function edit_selected(prompt_bufnr)
     local id = selected_id()
     actions.close(prompt_bufnr)
-    if id then edit.edit_by_id(id) end
+    if id then edit.edit_by_id(id, sc) end
   end
 
   picker = pickers.new({}, {
@@ -311,8 +336,9 @@ function M.pick()
     finder = finder(),
     sorter = search.sorter(t.sorters),
     tiebreak = search.keep_order,
-    previewer = require('review.picker_preview').previewers(conf),
+    previewer = require('review.picker_preview').previewers(conf, sc),
     attach_mappings = function(prompt_bufnr, map)
+      require('review.picker_refresh').follow(sc, prompt_bufnr, function() refresh(finder()) end)
       actions.select_default:replace(function()
         local entry = action_state.get_selected_entry()
         actions.close(prompt_bufnr)
@@ -322,7 +348,7 @@ function M.pick()
         -- it or another file opens the real file
         local here = not utils.is_special_buffer(0)
           and utils.files_match(vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p'), c.filename)
-        navigate.open_comment(c, (store.range(c)), not here)
+        navigate.open_comment(c, (scope.run(sc, store.range, c)), not here)
       end)
       local keymaps = config.options.keymaps
       map('n', 'dd', delete_selected)
@@ -338,8 +364,8 @@ function M.pick()
       return true
     end,
   })
-  -- After a delete, select the row now at the deleted one's place (the
-  -- next one), or the last shown row when it was the last
+  -- After a delete or a change, select the row now at the old one's place
+  -- (the next one), or the last shown row when it was the last
   refresh = require('review.picker_refresh').bind(picker)
   picker:find()
 end

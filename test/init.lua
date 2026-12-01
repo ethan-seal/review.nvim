@@ -324,10 +324,8 @@ function M.picker_rows()
   local rows
   M.with_telescope(function(state)
     require('review').pick()
-    local store = require('review.store')
     rows = vim.tbl_map(function(e)
-      local _, end_lnum = store.range(e.value)
-      return { text = e.display, lnum = e.lnum, end_lnum = end_lnum, filename = e.filename, id = e.value.id }
+      return { text = e.display, lnum = e.lnum, end_lnum = e.lnend, filename = e.filename, id = e.value.id }
     end, state.picker.results)
   end)
   return rows

@@ -1,14 +1,14 @@
 -- The review a file belongs to, and running work in it.
 --
 -- A review is found from the global cwd (store/location.lua resolve): the
--- default store follows it, and the pickers, the open picker's actions and the
--- CLI keep working on it. A file's own review is the in-repo review of the
--- git worktree holding the file, wherever Neovim was started: opening a
--- repo's file from outside the repo comments in that repo, and two repos
--- open side by side each keep their own. A one-shot command (summary,
--- clear, export, restore, history, load, next/previous comment, ID
--- completion) runs in the review of the buffer it is invoked from: its
--- file's, or the cwd's for a buffer with no file.
+-- default store follows it, and the CLI keeps working on it. A file's own
+-- review is the in-repo review of the git worktree holding the file,
+-- wherever Neovim was started: opening a repo's file from outside the repo
+-- comments in that repo, and two repos open side by side each keep their
+-- own. A one-shot command (summary, clear, export, restore, history, load,
+-- next/previous comment, ID completion) runs in the review of the buffer it
+-- is invoked from: its file's, or the cwd's for a buffer with no file. The
+-- comment list picker is bound the same way, for as long as it is open.
 --
 --   for_file(file)  the file's scope: the default (cwd) one, or the one of its
 --                   worktree. A scope is { store } (store/state.lua): run(sc,
@@ -17,7 +17,9 @@
 --                   review it had then ({ store, loc }), and run() keeps to
 --                   that journal even after the cwd has moved to another.
 --   for_command()   the captured scope of the current buffer, for a one-shot
---                   command: its file's review, or the cwd's.
+--                   command or a picker: its file's review, or the cwd's.
+--   hold(sc)        keep a captured scope's review synced while a picker
+--                   shows it (see sync_displayed).
 --
 -- The cwd's scope is used for: an explicit storage_file or storage_dir, a
 -- buffer that is not a file, a file of the worktree the cwd is in, and a file
@@ -45,6 +47,12 @@
 --    track.lua; the drawn-at cache, see signs.lua) is kept per review, and
 --    a redraw prunes only the review it redraws. Displayed reviews are
 --    synced on focus and idle (sync_displayed).
+--  * Subscription: an open picker holds its captured scope (hold), so its
+--    review is synced on focus and idle though no buffer shows it, and
+--    subscribes to that journal's changes (store.subscribe by events dir),
+--    wherever they are read: a change in another review never redraws it.
+--    Closing the picker releases both; a redraw queued before it does
+--    nothing (see picker_refresh.follow).
 local M = {}
 
 local config = require('review.config')
@@ -224,10 +232,25 @@ function M.displayed()
   return out
 end
 
--- Sync the review of the cwd and of every file shown (opts: as for
--- store.all). A change redraws the signs (see view.render).
+-- The captured scopes held open (see hold), by their release token
+local held = {}
+
+-- Keep the review of captured scope `sc` synced (sync_displayed) though no
+-- buffer shows it, as long as an open picker lists it.
+-- Returns: a function that releases it
+function M.hold(sc)
+  local token = {}
+  held[token] = sc
+  return function() held[token] = nil end
+end
+
+-- Sync the review of the cwd, of every file shown and of every held scope
+-- (opts: as for store.all). A change redraws the signs (see view.render).
 function M.sync_displayed(opts)
   for _, sc in ipairs(M.displayed()) do
+    M.run(sc, store.all, opts)
+  end
+  for _, sc in pairs(held) do
     M.run(sc, store.all, opts)
   end
 end

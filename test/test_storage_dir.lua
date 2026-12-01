@@ -233,9 +233,9 @@ storage_test('the default store follows a :cd: each add lands in the review of i
   assert.equals(on_b[1].body, 'after the cd', 'made after the cd')
 end)
 
-storage_test(':cd into the other repo switches the picker; a file keeps the sign of its own repo', function()
+storage_test(':ReviewList lists the review of the file it opened from, not the cwd\'s; a file keeps the sign of its own repo', function()
   local a, file_a = make_repo('gamma')
-  local b = make_repo('delta')
+  local b, file_b = make_repo('delta')
   cd(a)
   restart()
   local _, store = mods()
@@ -246,13 +246,102 @@ storage_test(':cd into the other repo switches the picker; a file keeps the sign
     assert.truthy(extmarks(buf) > 0, 'sign placed in gamma')
 
     cd(b)
+    note(file_b, 'delta note')
     assert.truthy(extmarks(buf) > 0, 'sign kept after :cd to delta: the file is gamma\'s')
-    assert.length(store.all(), 0, 'the cwd\'s review is delta\'s: empty')
-    assert.length(test_helper.picker_rows(), 0, 'picker empty')
+    assert.length(store.all(), 1, 'the cwd\'s review is delta\'s: one comment')
+    assert.equals(store.all()[1].body, 'delta note', 'the cwd\'s review holds delta\'s')
 
+    -- Editing gamma's file with the cwd in delta: gamma's comments only
+    local rows = test_helper.picker_rows()
+    assert.length(rows, 1, 'the picker lists gamma\'s one comment')
+    assert.truthy(rows[1].text:find('gamma note', 1, true), 'it is gamma\'s: ' .. rows[1].text)
+
+    -- From a buffer with no file, the cwd's review
+    vim.cmd('enew!')
+    rows = test_helper.picker_rows()
+    assert.length(rows, 1, 'the picker lists delta\'s one comment')
+    assert.truthy(rows[1].text:find('delta note', 1, true), 'it is delta\'s: ' .. rows[1].text)
+  end)
+  pcall(vim.api.nvim_buf_delete, buf, { force = true })
+  if not ok then error(err, 0) end
+end)
+
+-- An open :ReviewList stays on the review it opened on: after :cd, a delete
+-- lands in that review only, only its changes (from here or from another
+-- Neovim, seen on the next sync though no buffer shows it) refresh it, and a
+-- closed picker no longer refreshes
+storage_test('an open :ReviewList acts on and follows only the review it opened on', function()
+  local a, file_a = make_repo('list-a')
+  local b, file_b = make_repo('list-b')
+  cd(a)
+  restart()
+  local scope = require('review.scope')
+  local state = require('review.store.state')
+  local _, store = mods()
+  vim.cmd('edit ' .. vim.fn.fnameescape(file_a))
+  local buf = vim.api.nvim_get_current_buf()
+  local ok, err = pcall(function()
+    note(file_a, 'a one')
+    note(file_a, 'a two')
+    cd(b)
+    note(file_b, 'b one')
     cd(a)
-    assert.truthy(extmarks(buf) > 0, 'sign still there after :cd to gamma')
-    assert.length(test_helper.picker_rows(), 1, 'picker lists it again')
+    local one_id
+    for _, c in ipairs(store.all()) do if c.body == 'a one' then one_id = c.id end end
+    local loc_a = scope.capture(scope.for_file(file_a)).loc
+    test_helper.with_telescope(function(t)
+      qf.pick()
+      local p = t.picker
+      assert.length(p:ids(), 2, 'a\'s two comments')
+
+      -- The project changes while the picker is open
+      cd(b)
+      assert.length(store.all(), 1, 'the cwd\'s review is b\'s')
+      p:select(one_id)
+      p:press('dd')
+      assert.length(saved(repo_dir(a) .. '/events'), 1, 'the delete landed in a')
+      assert.length(saved(repo_dir(b) .. '/events'), 1, 'b is unchanged')
+      assert.length(store.all(), 1, 'b\'s comments are unchanged')
+      assert.length(p:ids(), 1, 'the picker lists a\'s remaining comment')
+
+      -- A change to b does not refresh it; one to a does (the refresh the
+      -- delete itself queued runs first)
+      vim.wait(50)
+      local finder = p.finder
+      note(file_b, 'b two')
+      vim.wait(50)
+      assert.truthy(p.finder == finder, 'a change to b did not refresh the picker')
+      local from_a = scope.run(scope.capture(scope.for_file(file_a)), store.add,
+        { filename = file_a, lnum = 2, kind = 'note', body = 'a three' })
+      assert.truthy(from_a, 'added in a')
+      vim.wait(200, function() return #p:ids() == 2 end)
+      assert.length(p:ids(), 2, 'a change to a refreshed the picker')
+
+      -- Another Neovim's change to a, with no buffer showing a's files: the
+      -- sync the held review gets reads it
+      vim.cmd('enew!')
+      pcall(vim.api.nvim_buf_delete, buf, { force = true })
+      local other = { store = state.new({ review = function() return loc_a end }) }
+      local added, why = scope.run(other, store.add, { filename = file_a, lnum = 3, kind = 'note', body = 'a four' })
+      assert.truthy(added, 'another process added in a: ' .. tostring(why))
+      scope.sync_displayed()
+      vim.wait(200, function() return #p:ids() == 3 end)
+      assert.length(p:ids(), 3, 'the sync of the held review refreshed the picker')
+
+      -- Closed: a refresh queued before it does nothing, and nothing after
+      -- it refreshes the picker
+      finder = p.finder
+      scope.run(scope.capture(scope.for_file(file_a)), store.add,
+        { filename = file_a, lnum = 2, kind = 'note', body = 'a five' })
+      vim.api.nvim_buf_delete(p.bufnr, { force = true })
+      vim.wait(50)
+      assert.truthy(p.finder == finder, 'a refresh queued before the close did nothing')
+      assert.truthy(scope.run(other, store.add, { filename = file_a, lnum = 3, kind = 'note', body = 'a six' }),
+        'another process added in a again')
+      scope.sync_displayed()
+      vim.wait(50)
+      assert.truthy(p.finder == finder, 'a closed picker is not refreshed')
+    end)
   end)
   pcall(vim.api.nvim_buf_delete, buf, { force = true })
   if not ok then error(err, 0) end

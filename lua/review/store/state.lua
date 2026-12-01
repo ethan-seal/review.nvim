@@ -57,7 +57,7 @@ local next_pid = 0x40000000
 -- is how many recently read snapshots it keeps in memory; 0 keeps none.
 -- `shown` (default false): a change to the store's comments redraws the
 -- signs (see store/view.lua render): the review of the files shown in the
--- buffers (scope.lua). Only the default store's comments reach the pickers.
+-- buffers (scope.lua). A change also reaches the subscribers of its review.
 function M.new(services)
   assert(services and type(services.review) == 'function', 'a store needs a review')
   local svc = {}
