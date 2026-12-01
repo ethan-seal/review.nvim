@@ -77,12 +77,16 @@ function M.view_of(r, root, rebases)
   return v.c or nil
 end
 
--- Render the comments: run on_change and the subscribers. Never called with
--- the lock held. Only the default store's comments are shown: for any other
--- store (store/state.lua) it does nothing.
+-- Render the comments: run on_change, and for the default store the
+-- subscribers. Never called with the lock held. Only a store made `shown`
+-- (store/state.lua) is rendered: any other does nothing. Only the default
+-- store's comments reach the subscribers (the pickers); on_change is told
+-- the changed store's comments, but redraws every shown review's signs.
 function M.render()
-  if state.current() ~= state.default() then return end
+  local current = state.current()
+  if not current.shown then return end
   on_change(st().comments)
+  if current ~= state.default() then return end
   for _, fn in pairs(subscribers) do fn(st().comments) end
 end
 

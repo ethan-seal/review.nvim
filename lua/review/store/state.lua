@@ -37,12 +37,14 @@ Store.__index = Store
 -- The snapshot cache's size (entries) of a store given none
 local DEFAULT_SNAPSHOT_CACHE_SIZE = 8
 
-local default = setmetatable({ slots = {}, services = default_services,
+local default = setmetatable({ slots = {}, services = default_services, shown = true,
   snapshot_cache_size = DEFAULT_SNAPSHOT_CACHE_SIZE }, Store)
 local current = default
 
 -- Pids for stores made without one: above any real pid (Linux caps them at
--- 2^22), so no two stores of a process share the mkdir lock's pid
+-- 2^22), so no two stores of a process share the mkdir lock's pid. Only for
+-- a store whose review no other process opens: a shared review's store needs
+-- the real pid, which others check (scope.lua gives its stores it)
 local next_pid = 0x40000000
 
 -- A new store: its own copy of the modules' state (an empty review in
@@ -53,7 +55,9 @@ local next_pid = 0x40000000
 -- a pid it is given one of its own, which every store of the process takes
 -- for alive. `snapshot_cache_size` (a whole number of entries, default 8)
 -- is how many recently read snapshots it keeps in memory; 0 keeps none.
--- Only the default store's comments are rendered (signs, pickers).
+-- `shown` (default false): a change to the store's comments redraws the
+-- signs (see store/view.lua render): the review of the files shown in the
+-- buffers (scope.lua). Only the default store's comments reach the pickers.
 function M.new(services)
   assert(services and type(services.review) == 'function', 'a store needs a review')
   local svc = {}
@@ -64,7 +68,7 @@ function M.new(services)
     svc.pid = function() return pid end
   end
   live[svc.pid()] = true
-  return setmetatable({ slots = {}, services = svc,
+  return setmetatable({ slots = {}, services = svc, shown = services.shown == true,
     snapshot_cache_size = services.snapshot_cache_size or DEFAULT_SNAPSHOT_CACHE_SIZE }, Store)
 end
 

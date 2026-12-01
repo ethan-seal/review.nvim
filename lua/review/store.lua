@@ -192,6 +192,11 @@ function M.all(opts)
   return view.comments()
 end
 
+-- The comments as of the last sync, none run (see all). Treat as read-only.
+function M.loaded()
+  return view.comments()
+end
+
 -- The comments on the file whose utils.path_key is `key`, as of the last
 -- sync (none is run: call all() first to sync), in creation order. Treat
 -- as read-only.

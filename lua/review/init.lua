@@ -3,6 +3,7 @@
 local M = {}
 
 local config = require('review.config')
+local scope = require('review.scope')
 local utils = require('review.utils')
 local store = require('review.store')
 local export = require('review.export')
@@ -475,8 +476,9 @@ function M.setup(opts)
   commands.create()
 
   -- Load the saved review now, so it's in place before any change is made
-  store.set_on_change(signs.refresh_all)
-  signs.refresh_all(store.all())
+  store.set_on_change(function() signs.refresh_all() end)
+  store.all()
+  signs.refresh_all()
   -- Crashed writers' temp files are swept once a session, in the background
   store.schedule_startup_sweep()
 
@@ -493,17 +495,18 @@ function M.setup(opts)
   })
 
   -- Pick up changes another Neovim logged when coming back to this one or
-  -- idling. Reading the review is a stat and a header read when nothing was
-  -- logged; a change refreshes every buffer's signs and any open picker
-  -- (on_change). CursorHold is debounced (see store.all); FocusGained, a
-  -- return to this Neovim, always reads.
+  -- idling, in the review of the cwd and of every file shown. Reading a
+  -- review is a stat and a header read when nothing was logged; a change
+  -- refreshes every buffer's signs and any open picker (on_change).
+  -- CursorHold is debounced (see store.all); FocusGained, a return to this
+  -- Neovim, always reads.
   vim.api.nvim_create_autocmd('FocusGained', {
     group = augroup,
-    callback = function() store.all() end,
+    callback = function() scope.sync_displayed() end,
   })
   vim.api.nvim_create_autocmd('CursorHold', {
     group = augroup,
-    callback = function() store.all({ debounce = true }) end,
+    callback = function() scope.sync_displayed({ debounce = true }) end,
   })
 
   -- Read the review on entering any buffer, and draw signs for a file.

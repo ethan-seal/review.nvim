@@ -3,6 +3,7 @@
 local M = {}
 
 local utils = require('review.utils')
+local scope = require('review.scope')
 local store = require('review.store')
 local location = require('review.store.location')
 local context = require('review.context')
@@ -102,19 +103,13 @@ function M.open_comment(c, lnum, edit_file)
   end)
 end
 
--- Accept where the outdated comments covering the current line are now:
--- re-anchor each to the buffer's content as it is (unsaved edits included,
--- as when adding a comment), making it current. One update event per
--- comment; nothing is logged when no outdated comment covers the line.
-function M.reanchor()
-  local bufnr = vim.api.nvim_get_current_buf()
-  if vim.bo[bufnr].buftype ~= '' or utils.is_special_buffer(bufnr)
-      or vim.api.nvim_buf_get_name(bufnr) == '' then
-    vim.notify('review: re-anchor from the file itself, not a diff or special buffer',
-      vim.log.levels.WARN)
-    return
-  end
-  local file = vim.api.nvim_buf_get_name(bufnr)
+-- Re-anchor the outdated comments covering the current line of `file`, the
+-- name of file buffer `bufnr`, in the review of its file: run in its scope
+-- (see M.reanchor). Accept where they are now: re-anchor each to the
+-- buffer's content as it is (unsaved edits included, as when adding a
+-- comment), making it current. One update event per comment; nothing is
+-- logged when no outdated comment covers the line.
+local function reanchor_file(bufnr, file)
   local line = vim.fn.line('.')
   local changes, found = {}, 0
   -- The buffer's content, read and snapshotted once for every comment
@@ -164,6 +159,22 @@ function M.reanchor()
   store.refresh()
   vim.notify(string.format('review: re-anchored %d comment%s', n, n == 1 and '' or 's'),
     vim.log.levels.INFO)
+end
+
+-- :ReviewReanchor: the buffer must be the file itself; its review is the
+-- file's own (see scope.lua), chosen here
+function M.reanchor()
+  local bufnr = vim.api.nvim_get_current_buf()
+  if vim.bo[bufnr].buftype ~= '' or utils.is_special_buffer(bufnr)
+      or vim.api.nvim_buf_get_name(bufnr) == '' then
+    vim.notify('review: re-anchor from the file itself, not a diff or special buffer',
+      vim.log.levels.WARN)
+    return
+  end
+  local file = vim.api.nvim_buf_get_name(bufnr)
+  local sc = scope.for_action(file)
+  if not sc then return end
+  scope.run(sc, reanchor_file, bufnr, file)
 end
 
 return M

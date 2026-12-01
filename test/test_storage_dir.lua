@@ -230,7 +230,7 @@ storage_test('the default store follows a :cd: each add lands in the review of i
   assert.equals(on_b[1].body, 'after the cd', 'made after the cd')
 end)
 
-storage_test(':cd into the other repo switches the picker and the signs', function()
+storage_test(':cd into the other repo switches the picker; a file keeps the sign of its own repo', function()
   local a, file_a = make_repo('gamma')
   local b = make_repo('delta')
   cd(a)
@@ -238,17 +238,21 @@ storage_test(':cd into the other repo switches the picker and the signs', functi
   local _, store = mods()
   vim.cmd('edit ' .. vim.fn.fnameescape(file_a))
   local buf = vim.api.nvim_get_current_buf()
-  note(file_a, 'gamma note')
-  assert.truthy(extmarks(buf) > 0, 'sign placed in gamma')
+  local ok, err = pcall(function()
+    note(file_a, 'gamma note')
+    assert.truthy(extmarks(buf) > 0, 'sign placed in gamma')
 
-  cd(b)
-  assert.equals(extmarks(buf), 0, 'sign gone after :cd to delta')
-  assert.length(test_helper.picker_rows(), 0, 'picker empty')
+    cd(b)
+    assert.truthy(extmarks(buf) > 0, 'sign kept after :cd to delta: the file is gamma\'s')
+    assert.length(store.all(), 0, 'the cwd\'s review is delta\'s: empty')
+    assert.length(test_helper.picker_rows(), 0, 'picker empty')
 
-  cd(a)
-  assert.truthy(extmarks(buf) > 0, 'sign back after :cd to gamma')
-  assert.length(test_helper.picker_rows(), 1, 'picker lists it again')
+    cd(a)
+    assert.truthy(extmarks(buf) > 0, 'sign still there after :cd to gamma')
+    assert.length(test_helper.picker_rows(), 1, 'picker lists it again')
+  end)
   pcall(vim.api.nvim_buf_delete, buf, { force = true })
+  if not ok then error(err, 0) end
 end)
 
 -- The trash picker stays open across a project switch: its next redraw
@@ -644,7 +648,10 @@ storage_test('a missing git (ENOENT) is "no repo": no warning and no respawn', f
 end)
 
 storage_test('a retry window expiring between the snapshot and the add keeps both in one dir', function()
-  local a, file_a = make_repo('chi2')
+  local a = make_repo('chi2')
+  -- A file in no repo: its review is the cwd's (a file in a repo is in that
+  -- repo's review, whatever the cwd, see scope.lua)
+  local _, file_p = make_plain('chi2p')
   local sub = a .. '/sub'
   vim.fn.mkdir(sub, 'p')
   cd(sub)
@@ -666,7 +673,7 @@ storage_test('a retry window expiring between the snapshot and the add keeps bot
     end
     local buf
     local ok, err = pcall(function()
-      vim.cmd('edit ' .. vim.fn.fnameescape(file_a))
+      vim.cmd('edit ' .. vim.fn.fnameescape(file_p))
       buf = vim.api.nvim_get_current_buf()
       vim.fn.cursor(2, 1)
       capture_notify(function() qf.add_comment('NOTE', nil, 'split') end)
@@ -2243,6 +2250,345 @@ storage_test('when git cannot check, the comment is refused with git\'s error', 
   vim.system = original
   if not ok then error(err, 0) end
   assert.truthy(vim.deep_equal(review_state(a), before), 'nothing written')
+end)
+
+-- A file's review is its git worktree's, wherever Neovim was started (see
+-- scope.lua)
+
+-- The comments `qfr.lua export` prints in `dir`
+local function cli_export(dir)
+  local r = vim.system({ vim.v.progpath, '--clean', '-l', test_helper.root .. '/scripts/qfr.lua', 'export' },
+    { cwd = dir, env = { XDG_DATA_HOME = vim.env.XDG_DATA_HOME }, text = true }):wait()
+  assert.equals(r.code, 0, 'export exits 0: ' .. tostring(r.stderr))
+  return vim.json.decode(r.stdout)
+end
+
+local function bodies(list)
+  local out = {}
+  for _, c in ipairs(list) do table.insert(out, c.body) end
+  return table.concat(out, ',')
+end
+
+-- Run fn with compose.open replaced by one that keeps the targets it is
+-- given (the floats never open); returns the targets
+local function capturing_floats(fn)
+  local compose = require('review.compose')
+  local original = compose.open
+  local targets = {}
+  compose.open = function(target) table.insert(targets, target) end
+  local ok, err = pcall(fn, targets)
+  compose.open = original
+  if not ok then error(err, 0) end
+  return targets
+end
+
+-- Edit `file` in the current window and put the cursor on line 2
+local function open_at_2(file)
+  vim.cmd('edit ' .. vim.fn.fnameescape(file))
+  vim.fn.cursor(2, 1)
+  return vim.api.nvim_get_current_buf()
+end
+
+storage_test('two worktrees shown side by side each keep their own comment, sign and snapshot', function()
+  local a, file_a = make_repo('wta')
+  local b, file_b = make_repo('wtb')
+  cd(b)
+  restart()
+  local _, store = mods()
+  local buf_a = open_at_2(file_a)
+  local win_a = vim.api.nvim_get_current_win()
+  vim.cmd('vsplit')
+  local buf_b = open_at_2(file_b)
+  local win_b = vim.api.nvim_get_current_win()
+  local ok, err = pcall(function()
+    assert.equals(store.events_dir(), repo_dir(b) .. '/events', 'the cwd is in B')
+    vim.api.nvim_set_current_win(win_a)
+    assert.length(capture_notify(function() qf.add_comment('NOTE', nil, 'in A') end), 0, 'no warning for A')
+    vim.api.nvim_set_current_win(win_b)
+    assert.length(capture_notify(function() qf.add_comment('NOTE', nil, 'in B') end), 0, 'no warning for B')
+
+    local on_a, on_b = saved(repo_dir(a) .. '/events'), saved(repo_dir(b) .. '/events')
+    assert.equals(bodies(on_a), 'in A', 'A holds its own comment')
+    assert.equals(bodies(on_b), 'in B', 'B holds its own comment')
+    assert.length(test_helper.log_ops(repo_dir(a) .. '/events', 'add'), 1, 'one event in A')
+    assert.length(test_helper.log_ops(repo_dir(b) .. '/events', 'add'), 1, 'one event in B')
+    assert.equals(on_a[1].anchor.sha, vim.fn.fnamemodify(snapshot_files(repo_dir(a))[1], ':t'), 'its snapshot in A')
+    assert.length(snapshot_files(repo_dir(a)), 1, 'one snapshot in A')
+    assert.length(snapshot_files(repo_dir(b)), 1, 'one snapshot in B')
+    assert.equals(on_a[1].filename, 'wta.txt', 'logged relative to A\'s root')
+    assert.truthy(extmarks(buf_a) > 0, 'A shows its sign')
+    assert.truthy(extmarks(buf_b) > 0, 'B shows its sign')
+    assert.length(store.all(), 1, 'the cwd\'s review is B\'s alone')
+    assert.equals(bodies(cli_export(a)), 'in A', 'export from A')
+    assert.equals(bodies(cli_export(b)), 'in B', 'export from B')
+
+    -- The cwd moves away: each file keeps the sign of its own review
+    cd(make_plain('wtp'))
+    assert.truthy(extmarks(buf_a) > 0, 'A keeps its sign after :cd')
+    assert.truthy(extmarks(buf_b) > 0, 'B keeps its sign after :cd')
+    assert.length(store.all(), 0, 'the cwd\'s own review is empty')
+  end)
+  vim.cmd('only')
+  pcall(vim.cmd, 'bwipeout! ' .. buf_a)
+  pcall(vim.cmd, 'bwipeout! ' .. buf_b)
+  if not ok then error(err, 0) end
+end)
+
+storage_test('a worktree store records the process\'s own pid in the lock it takes', function()
+  local a, file_a = make_repo('pda')
+  cd(make_plain('pdp'))
+  restart()
+  local lock = require('review.store.lock')
+  local original = lock.with_lock
+  local seen = {}
+  lock.with_lock = function(loc, fn, ...)
+    local inner = fn
+    if loc.lock:sub(1, #repo_dir(a)) == repo_dir(a) then
+      inner = function(...)
+        local f = io.open(loc.lock .. '/pid')
+        if f then
+          table.insert(seen, f:read('*a'))
+          f:close()
+        end
+        return fn(...)
+      end
+    end
+    return original(loc, inner, ...)
+  end
+  local buf
+  local ok, err = pcall(function()
+    buf = open_at_2(file_a)
+    assert.length(capture_notify(function() qf.add_comment('NOTE', nil, 'in A') end), 0, 'no warning')
+    assert.truthy(#seen > 0, 'the worktree\'s lock was held while it wrote')
+    for _, line in ipairs(seen) do
+      assert.equals(line, vim.uv.os_getpid() .. '\n', 'the lock names the real pid')
+    end
+    assert.equals(require('review.scope').for_file(file_a).store.services.pid(), vim.uv.os_getpid(),
+      'the store\'s pid')
+  end)
+  lock.with_lock = original
+  pcall(vim.cmd, 'bwipeout! ' .. (buf or -1))
+  if not ok then error(err, 0) end
+end)
+
+storage_test('an acwrite buffer of another worktree\'s file comments and draws its sign in its own review', function()
+  local a, file_a = make_repo('acw')
+  local b = make_repo('acx')
+  cd(b)
+  restart()
+  local _, store = mods()
+  local buf
+  local ok, err = pcall(function()
+    buf = open_at_2(file_a)
+    vim.bo[buf].buftype = 'acwrite'
+    assert.length(capture_notify(function() qf.add_comment('NOTE', nil, 'in A') end), 0, 'no warning')
+    assert.equals(bodies(saved(repo_dir(a) .. '/events')), 'in A', 'the comment is in A\'s journal')
+    assert.length(store.all(), 0, 'the cwd\'s review is empty')
+    assert.truthy(extmarks(buf) > 0, 'A\'s sign shows in the buffer')
+  end)
+  pcall(vim.cmd, 'bwipeout! ' .. (buf or -1))
+  if not ok then error(err, 0) end
+end)
+
+storage_test('a comment float opened in one worktree saves there after another is entered', function()
+  local a, file_a = make_repo('dfa')
+  local b, file_b = make_repo('dfb')
+  cd(b)
+  restart()
+  local buf_a, buf_b
+  local ok, err = pcall(function()
+    buf_a = open_at_2(file_a)
+    qf.add_comment('NOTE', nil, 'first in A')
+    buf_b = open_at_2(file_b)
+    qf.add_comment('NOTE', nil, 'first in B')
+    local journal_b = repo_dir(b) .. '/events/000001.jsonl'
+    local before_b = read_bytes(journal_b)
+    local snapshots_b = snapshot_files(repo_dir(b))
+
+    local targets = capturing_floats(function()
+      vim.api.nvim_set_current_buf(buf_a)
+      vim.fn.cursor(2, 1)
+      qf.edit_comment()
+      qf.add_comment('ISSUE')
+      -- Enter B before either float saves
+      vim.api.nvim_set_current_buf(buf_b)
+    end)
+    assert.length(targets, 2, 'the editor and the new-comment float opened')
+    local compose = require('review.compose')
+    assert.truthy(compose.submit(targets[1], 'edited in A', targets[1].kind), 'the editor saved')
+    assert.truthy(compose.submit(targets[2], 'second in A', targets[2].kind), 'the new comment saved')
+
+    assert.equals(bodies(saved(repo_dir(a) .. '/events')), 'edited in A,second in A', 'A has both')
+    assert.length(test_helper.log_ops(repo_dir(a) .. '/events', 'update'), 1, 'the edit event is in A')
+    assert.equals(read_bytes(journal_b), before_b, 'B\'s journal is untouched')
+    assert.truthy(vim.deep_equal(snapshot_files(repo_dir(b)), snapshots_b), 'so are B\'s snapshots')
+    assert.equals(bodies(saved(repo_dir(b) .. '/events')), 'first in B', 'B holds only its own')
+  end)
+  vim.cmd('only')
+  for _, buf in ipairs({ buf_a or -1, buf_b or -1 }) do pcall(vim.cmd, 'bwipeout! ' .. buf) end
+  if not ok then error(err, 0) end
+end)
+
+-- The `op` events of the review at `dir`, none when it has no events yet
+local function ops_in(dir, op)
+  if not vim.uv.fs_stat(dir .. '/events') then return {} end
+  return test_helper.log_ops(dir .. '/events', op)
+end
+
+-- A repo A holding one committed file, the cwd in it and the plugin set up;
+-- returns A, B (another repo), A's file
+local function setup_cwd_in_committed_repo(name)
+  local a, file_a = make_repo(name .. 'a')
+  local b = make_repo(name .. 'b')
+  git(a, 'add', file_a)
+  git(a, 'commit', '-m', 'init')
+  cd(a)
+  restart()
+  return a, b, file_a
+end
+
+storage_test('a new-comment float opened with the cwd in a worktree saves there after :cd to another', function()
+  local a, b, file_a = setup_cwd_in_committed_repo('cwn')
+  local buf
+  local ok, err = pcall(function()
+    buf = open_at_2(file_a)
+    local targets = capturing_floats(function() qf.add_comment('ISSUE') end)
+    assert.length(targets, 1, 'the new-comment float opened')
+    cd(b)
+    assert.equals(require('review.store').events_dir(), repo_dir(b) .. '/events', 'the cwd is now in B')
+    assert.truthy(require('review.compose').submit(targets[1], 'in A', targets[1].kind), 'the float saved')
+
+    assert.equals(bodies(saved(repo_dir(a) .. '/events')), 'in A', 'A holds the comment')
+    assert.length(test_helper.log_ops(repo_dir(a) .. '/events', 'add'), 1, 'the add event is in A')
+    assert.length(snapshot_files(repo_dir(a)), 1, 'its snapshot is in A')
+    assert.length(ops_in(repo_dir(b), 'add'), 0, 'no add event in B')
+    assert.length(snapshot_files(repo_dir(b)), 0, 'no snapshot in B')
+    assert.equals(bodies(cli_export(a)), 'in A', 'export from A')
+  end)
+  vim.cmd('only')
+  pcall(vim.cmd, 'bwipeout! ' .. (buf or -1))
+  if not ok then error(err, 0) end
+end)
+
+storage_test('a comment editor opened with the cwd in a worktree saves there after :cd to another', function()
+  local a, b, file_a = setup_cwd_in_committed_repo('cwe')
+  local buf
+  local ok, err = pcall(function()
+    buf = open_at_2(file_a)
+    qf.add_comment('NOTE', nil, 'first')
+    local targets = capturing_floats(function() qf.edit_comment() end)
+    assert.length(targets, 1, 'the editor opened')
+    cd(b)
+    assert.equals(require('review.store').events_dir(), repo_dir(b) .. '/events', 'the cwd is now in B')
+    assert.truthy(require('review.compose').submit(targets[1], 'edited', targets[1].kind), 'the editor saved')
+
+    assert.equals(bodies(saved(repo_dir(a) .. '/events')), 'edited', 'A holds the edit')
+    assert.length(test_helper.log_ops(repo_dir(a) .. '/events', 'update'), 1, 'the edit event is in A')
+    assert.length(ops_in(repo_dir(b), 'update'), 0, 'no edit event in B')
+    assert.length(ops_in(repo_dir(b), 'add'), 0, 'no add event in B')
+    assert.length(snapshot_files(repo_dir(b)), 0, 'no snapshot in B')
+  end)
+  vim.cmd('only')
+  pcall(vim.cmd, 'bwipeout! ' .. (buf or -1))
+  if not ok then error(err, 0) end
+end)
+
+storage_test('a buffer named by a URL is the cwd\'s, and git is not asked about it', function()
+  local a = make_repo('url')
+  cd(a)
+  restart()
+  local utils = require('review.utils')
+  local original = utils.git_toplevel
+  local asked = {}
+  utils.git_toplevel = function(dir, ...)
+    table.insert(asked, dir)
+    return original(dir, ...)
+  end
+  local ok, err = pcall(function()
+    local scope = require('review.scope')
+    assert.equals(scope.for_file('oil:///tmp/some/dir/'), scope.cwd, 'the cwd\'s scope')
+    assert.length(asked, 0, 'git was not asked')
+  end)
+  utils.git_toplevel = original
+  if not ok then error(err, 0) end
+end)
+
+storage_test('saving a changed file re-anchors its comments in its own review, not the current one\'s', function()
+  local a, file_a = make_repo('sva')
+  local b, file_b = make_repo('svb')
+  cd(b)
+  restart()
+  local buf_a, buf_b
+  local ok, err = pcall(function()
+    buf_a = open_at_2(file_a)
+    qf.add_comment('NOTE', nil, 'in A')
+    buf_b = open_at_2(file_b)
+    qf.add_comment('NOTE', nil, 'in B')
+    local journal_b = repo_dir(b) .. '/events/000001.jsonl'
+    local before_b = read_bytes(journal_b)
+    local snapshots_b = snapshot_files(repo_dir(b))
+    assert.length(snapshot_files(repo_dir(a)), 1, 'A starts with one snapshot')
+
+    -- A's comment moves down a line; its buffer is written with B current
+    vim.api.nvim_buf_set_lines(buf_a, 0, 0, false, { 'new first line' })
+    vim.api.nvim_buf_call(buf_a, function() vim.cmd('noautocmd silent write') end)
+    vim.api.nvim_set_current_buf(buf_b)
+    vim.api.nvim_exec_autocmds('BufWritePost', { buffer = buf_a })
+
+    local updates = test_helper.log_ops(repo_dir(a) .. '/events', 'update')
+    assert.length(updates, 1, 'one update in A')
+    assert.equals(updates[1].set.anchor.lnum, 3, 'the anchor moved down')
+    assert.length(snapshot_files(repo_dir(a)), 2, 'the saved content is a new snapshot in A')
+    assert.equals(read_bytes(journal_b), before_b, 'B\'s journal is untouched')
+    assert.truthy(vim.deep_equal(snapshot_files(repo_dir(b)), snapshots_b), 'so are B\'s snapshots')
+  end)
+  vim.cmd('only')
+  for _, buf in ipairs({ buf_a or -1, buf_b or -1 }) do pcall(vim.cmd, 'bwipeout! ' .. buf) end
+  if not ok then error(err, 0) end
+end)
+
+storage_test('a git-ignored file is refused from outside its worktree, writing nothing', function()
+  local a, file = make_repo('ogn')
+  vim.fn.writefile({ '.env' }, a .. '/.gitignore')
+  git(a, 'add', '.gitignore', file)
+  git(a, 'commit', '-m', 'init')
+  vim.fn.writefile({ 'SECRET=1', 'two', 'three' }, a .. '/.env')
+  local plain = make_plain('ogp')
+  cd(plain)
+  restart()
+  local calls = comment_in_editor(a .. '/.env', nil)
+  assert.length(calls, 1, 'one warning')
+  assert.equals(calls[1].level, vim.log.levels.WARN, 'a warning')
+  assert.equals(calls[1].msg, 'review: not adding a comment on .env: git ignores it' .. SNAPSHOT_NOTE, 'the message')
+  assert.falsy(vim.uv.fs_stat(repo_dir(a)), 'nothing in the worktree')
+  assert.falsy(vim.uv.fs_stat(stdpath_dir(plain)), 'nothing in the launch directory\'s review')
+  assert.length(comment_in_editor(file, 'allowed'), 0, 'a file git does not ignore is commentable')
+  assert.length(test_helper.log_ops(repo_dir(a) .. '/events', 'add'), 1, 'and goes to the worktree')
+  assert.falsy(vim.uv.fs_stat(stdpath_dir(plain)), 'still nothing in the launch directory\'s review')
+end)
+
+storage_test('when git cannot say which worktree a file is in, nothing is written until it can', function()
+  local a, file = make_repo('trn')
+  local plain = make_plain('trp')
+  cd(plain)
+  restart()
+  local utils = require('review.utils')
+  local original = utils.git_toplevel
+  utils.git_toplevel = function() return nil, true, 'timed out' end
+  local calls
+  local ok, err = pcall(function() calls = comment_in_editor(file, 'while git is down') end)
+  utils.git_toplevel = original
+  if not ok then error(err, 0) end
+  assert.length(calls, 1, 'one warning')
+  assert.equals(calls[1].level, vim.log.levels.WARN, 'a warning')
+  assert.equals(calls[1].msg,
+    'review: could not determine the review for ' .. file .. '; try again when Git responds', 'the message')
+  assert.falsy(vim.uv.fs_stat(repo_dir(a)), 'nothing in the worktree')
+  assert.falsy(vim.uv.fs_stat(stdpath_dir(plain)), 'nothing in the launch directory\'s review')
+
+  assert.length(comment_in_editor(file, 'once git answers'), 0, 'no warning once git answers')
+  assert.length(test_helper.log_ops(repo_dir(a) .. '/events', 'add'), 1, 'the add went into the worktree')
+  assert.falsy(vim.uv.fs_stat(stdpath_dir(plain)), 'and not the launch directory\'s review')
 end)
 
 -- Save and :ReviewReanchor copy no file git ignores (or git cannot check)

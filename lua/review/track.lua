@@ -28,6 +28,7 @@
 local M = {}
 
 local snapshots = require('review.snapshots')
+local store_state = require('review.store.state')
 local utils = require('review.utils')
 
 local uv = vim.uv or vim.loop
@@ -252,8 +253,7 @@ end
 
 -- Per comment id: { buf, name, mark, pos, key }, its tracking extmark in a
 -- loaded buffer, the pos of its last relocation there, and the anchor_key
--- it was relocated from
-local marks = {}
+-- it was relocated from. Kept per store (see own).
 -- Per buffer: { tick, lines, sha } of its content at changedtick `tick`
 local contents = {}
 -- Per file path: { size, sec, nsec, ino, used, lines, sha } of an unloaded
@@ -271,7 +271,26 @@ local files_count, files_clock = 0, 0
 -- anchor_key it was computed from, so a changed anchor (which changes no
 -- stamp) is relocated afresh. Nothing outside this module holds a pos: every
 -- reader is handed a fresh copy.
-local cache = {}
+-- (Kept per store, see own.)
+
+-- The marks and the position cache of each store (store/state.lua) that
+-- asked for positions: a file's review is its own store (see scope.lua), and
+-- two reviews may hold comments of one id (git worktrees of one repo carry
+-- the same committed journal), so one store's redraw never moves, prunes or
+-- reads another's.
+local owners = setmetatable({}, { __mode = 'k' })
+
+-- The { marks, cache } of the current store
+local function own()
+  local store = store_state.current()
+  local o = owners[store]
+  if not o then
+    o = { marks = {}, cache = {} }
+    owners[store] = o
+  end
+  return o
+end
+
 -- Inside M.batch: its depth and the buffer map ({ exact = name -> buf,
 -- bykey = path_key -> buf }, built on first use)
 local batch_depth, batch_bufs = 0, nil
@@ -295,8 +314,13 @@ end
 
 -- Forget everything (for tests); tracking extmarks are removed
 function M._reset()
-  for id in pairs(marks) do M.forget(id) end
-  marks, contents, files, cache = {}, {}, {}, {}
+  for _, o in pairs(owners) do
+    for _, m in pairs(o.marks) do
+      if vim.api.nvim_buf_is_valid(m.buf) then pcall(vim.api.nvim_buf_del_extmark, m.buf, M.ns(), m.mark) end
+    end
+  end
+  owners = setmetatable({}, { __mode = 'k' })
+  contents, files = {}, {}
   files_count, files_clock = 0, 0
   hunks, hunks_count = {}, 0
   batch_depth, batch_bufs = 0, nil
@@ -332,8 +356,10 @@ function M.forget_buffer(buf)
   M.forget_paths()
   contents[buf] = nil
   local prefix = 'b' .. buf .. ':'
-  for key, e in pairs(cache) do
-    if e.stamp:sub(1, #prefix) == prefix then cache[key] = nil end
+  for _, o in pairs(owners) do
+    for key, e in pairs(o.cache) do
+      if e.stamp:sub(1, #prefix) == prefix then o.cache[key] = nil end
+    end
   end
 end
 
@@ -430,6 +456,7 @@ end
 
 -- Remove comment `id`'s tracking extmark and forget its position
 function M.forget(id)
+  local marks = own().marks
   local m = marks[id]
   if m then
     if vim.api.nvim_buf_is_valid(m.buf) then pcall(vim.api.nvim_buf_del_extmark, m.buf, M.ns(), m.mark) end
@@ -437,20 +464,21 @@ function M.forget(id)
   end
 end
 
--- Forget every comment not in `comments` (after a delete, a clear, or a
--- switch to another project's review): its tracking extmark and its cached
--- position
+-- Forget every comment of the current store not in `comments` (after a
+-- delete, a clear, or a switch to another project's review): its tracking
+-- extmark and its cached position. Another store's are left alone.
 function M.prune(comments)
   local live = {}
   for _, c in ipairs(comments) do live[c.id] = true end
-  for id in pairs(marks) do
+  local o = own()
+  for id in pairs(o.marks) do
     if not live[id] then M.forget(id) end
   end
-  for key, e in pairs(cache) do
+  for key, e in pairs(o.cache) do
     for id in pairs(e.ids) do
       if not live[id] then e.ids[id] = nil end
     end
-    if next(e.ids) == nil then cache[key] = nil end
+    if next(e.ids) == nil then o.cache[key] = nil end
   end
 end
 
@@ -461,6 +489,7 @@ end
 local function place(c, buf)
   local lines, sha = content_of(buf)
   local pos = M.relocate(c, lines, sha)
+  local marks = own().marks
   local m = marks[c.id]
   if pos.end_lnum > #lines or #lines == 0 then
     if m then M.forget(c.id) end
@@ -498,6 +527,7 @@ end
 -- none (or its buffer was unloaded or renamed, or its anchor changed since
 -- the extmark was placed)
 local function from_mark(c)
+  local marks = own().marks
   local m = marks[c.id]
   if not m then return nil end
   if not vim.api.nvim_buf_is_loaded(m.buf) or vim.api.nvim_buf_get_name(m.buf) ~= m.name
@@ -671,7 +701,7 @@ end
 -- The loaded buffer holding `c`'s tracking extmark, when it still holds
 -- the file the extmark was placed in
 local function mark_buf(c)
-  local m = marks[c.id]
+  local m = own().marks[c.id]
   if m and vim.api.nvim_buf_is_loaded(m.buf) and vim.api.nvim_buf_get_name(m.buf) == m.name then
     return m.buf
   end
@@ -705,6 +735,7 @@ end
 -- The cache entry of `path_key` for `stamp`, emptied when its stamp is
 -- another's
 local function entry(path_key, stamp)
+  local cache = own().cache
   local e = cache[path_key]
   if not e or e.stamp ~= stamp then
     e = { stamp = stamp, ids = {} }
@@ -805,7 +836,7 @@ function M.relocate_buffer(buf, comments)
   local stamp = 'b' .. buf .. ':' .. vim.api.nvim_buf_get_changedtick(buf)
   -- Every comment's last pos, read before the entry is replaced below
   local mine, before = {}, {}
-  local old = cache[path_key]
+  local old = own().cache[path_key]
   for _, c in ipairs(comments) do
     if utils.files_match(c.filename, file) then
       table.insert(mine, c)

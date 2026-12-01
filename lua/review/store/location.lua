@@ -17,6 +17,9 @@ local utils = require('review.utils')
 -- the global cwd, else the cwd itself (symlinks resolved). Memoized on the
 -- cwd and the storage_dir option, so it is a string compare on every store
 -- call.
+-- This is the review of the cwd. A file in a git worktree has the review of
+-- its worktree instead, wherever the cwd is: scope.lua keeps a store on
+-- worktree()'s location for each.
 --
 -- By default a git toplevel's review is in the repo, at
 -- <root>/.review/ (in_repo): `events/` and `snapshots/` are
@@ -108,6 +111,15 @@ function M.repo_location(dir)
     lock = l .. '/lock', flock = l .. '/journal.lock',
     events = dir .. '/events', snapshots = dir .. '/snapshots', tmp = l .. '/tmp',
   }
+end
+
+-- The review of the git worktree whose toplevel is `root` (a realpath): the
+-- in-repo review of the project root resolve() would give with the cwd in
+-- it and no storage option set (scope.lua opens one per worktree)
+function M.worktree(root)
+  local loc = M.repo_location(root .. '/.review')
+  loc.root, loc.per_project = root, true
+  return loc
 end
 
 -- Whether the dir at `loc` already holds a review: any event segment.
@@ -215,11 +227,15 @@ function M.resolve()
 end
 
 -- The absolute path git is asked about: relative to the root when `file` is
--- relative, and with the symlinks of its directory resolved (the root is a
--- realpath, so a repo opened through a symlink still matches)
+-- relative, and the file's identity (utils.path_key: symlinks resolved, as
+-- scope.lua routes it) when it exists; else with the symlinks of its
+-- directory resolved (the root is a realpath, so a repo opened through a
+-- symlink still matches)
 local function absolute(file, root)
   local abs = file:sub(1, 1) == '/' and file or (root .. '/' .. file)
   abs = vim.fn.fnamemodify(abs, ':p')
+  local key, resolved = utils.resolved_key(abs)
+  if resolved then return key end
   local dir = vim.uv.fs_realpath(vim.fn.fnamemodify(abs, ':h'))
   return dir and (dir:gsub('/+$', '') .. '/' .. vim.fn.fnamemodify(abs, ':t')) or abs
 end

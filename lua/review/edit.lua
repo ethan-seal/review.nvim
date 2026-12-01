@@ -3,6 +3,7 @@
 local M = {}
 
 local config = require('review.config')
+local scope = require('review.scope')
 local utils = require('review.utils')
 local store = require('review.store')
 local context = require('review.context')
@@ -91,13 +92,14 @@ local function new_name(file, start_line, end_line)
 end
 
 -- Store a new comment of `comment_type` with body `text` on `selection` (as
--- context.selection read it) of `file`. One location for the anchor's
--- snapshot and the add event naming it. The snapshot is stored only now, so
--- a comment never added leaves none.
+-- context.selection read it) of `file`, in the review of scope `sc` (chosen
+-- when the float opened, never the current window's or cwd's now). One
+-- location for the anchor's snapshot and the add event naming it. The
+-- snapshot is stored only now, so a comment never added leaves none.
 -- Returns: 'saved' and the '<TYPE> added to <file>:<line>' message; or nil
 -- and the reason it was refused (a string, when one is known)
-local function write_new(file, comment_type, selection, text)
-  local added, err = store.with_location(function()
+local function write_new(sc, file, comment_type, selection, text)
+  local added, err = scope.run(sc, function()
     local snap, snap_err = context.snapshot_lines(selection.lines)
     if snap_err then
       vim.notify('review: snapshot not saved, the comment is anchored by its lines only: '
@@ -121,9 +123,10 @@ local function write_new(file, comment_type, selection, text)
 end
 
 -- The compose target for a new comment of `comment_type` on `selection` (as
--- context.selection read it) of `file`. Its write stores the text on that
--- selection, never on whatever buffer is current when the float saves.
-local function new_target(file, comment_type, selection)
+-- context.selection read it) of `file`, in the review of scope `sc`. Its
+-- write stores the text on that selection, in that review, never on
+-- whatever buffer is current when the float saves.
+local function new_target(sc, file, comment_type, selection)
   local range = ''
   if selection.start_line ~= selection.end_line then
     range = ' (L' .. selection.start_line .. '-' .. selection.end_line .. ')'
@@ -135,7 +138,7 @@ local function new_target(file, comment_type, selection)
     subject = function(kind) return kind:upper() .. ' comment' end,
     verb = 'added',
     draft = true,
-    write = function(text, kind) return write_new(file, kind, selection, text) end,
+    write = function(text, kind) return write_new(sc, file, kind, selection, text) end,
   }
 end
 
@@ -164,8 +167,13 @@ function M.add_comment(comment_type, range, text)
       vim.log.levels.WARN)
     return
   end
+  -- The file's own review (see scope.lua), chosen once here: the float and
+  -- the write after it stay in it, whatever buffer or directory is current
+  -- by then
+  local sc = scope.for_action(file)
+  if not sc then return end
   -- A review in the repo is committed: no snapshots of ignored files
-  local committable, refusal = store.commentable(file)
+  local committable, refusal = scope.run(sc, store.commentable, file)
   if not committable then
     ---@cast refusal string
     vim.notify(refusal, vim.log.levels.WARN)
@@ -196,7 +204,7 @@ function M.add_comment(comment_type, range, text)
     return
   end
 
-  local target = new_target(file, comment_type, selection)
+  local target = new_target(sc, file, comment_type, selection)
   if text == nil then
     compose.open(target)
   elseif not text:match('^%s*$') then
@@ -282,7 +290,8 @@ function M.thread_lines(c, width)
 end
 
 -- Every comment whose range (as shown in the current buffer) covers the
--- cursor line, sorted by start line
+-- cursor line, sorted by start line. Run in the scope of the buffer's file
+-- (scope.run): it reads that review.
 local function comments_on_line()
   local file = utils.get_real_filepath()
   local line = vim.fn.line('.')
@@ -324,29 +333,36 @@ local function no_comment_message()
   return 'No comment on this line'
 end
 
--- Show every comment whose range covers the current line, in line order
+-- Show every comment whose range covers the current line, in line order, of
+-- the review of the buffer's file (see scope.lua)
 function M.view_comment()
-  local comments = comments_on_line()
-
-  if #comments == 0 then
-    print(no_comment_message())
-    return
-  end
-
-  -- A diff buffer shows a comment only where it holds the anchor's own
-  -- snapshot, so the comment is current there: its working-file state is
-  -- left out, as it is from the sign
-  local special = utils.is_special_buffer(vim.api.nvim_get_current_buf())
-
+  local sc = scope.for_action(utils.get_real_filepath())
+  if not sc then return end
   local width = math.min(80, vim.o.columns - 4)
-  local wrapped = {}
-  for i, c in ipairs(comments) do
-    if i > 1 then table.insert(wrapped, '') end
-    if not special and store.is_outdated(c) then
-      vim.list_extend(wrapped, wrap_line(M.OUTDATED_NOTE, width))
+  local wrapped, none = scope.run(sc, function()
+    local comments = comments_on_line()
+    if #comments == 0 then return nil, no_comment_message() end
+
+    -- A diff buffer shows a comment only where it holds the anchor's own
+    -- snapshot, so the comment is current there: its working-file state is
+    -- left out, as it is from the sign
+    local special = utils.is_special_buffer(vim.api.nvim_get_current_buf())
+
+    local lines = {}
+    for i, c in ipairs(comments) do
+      if i > 1 then table.insert(lines, '') end
+      if not special and store.is_outdated(c) then
+        vim.list_extend(lines, wrap_line(M.OUTDATED_NOTE, width))
+      end
+      M.mark_seen(c)
+      vim.list_extend(lines, M.thread_lines(c, width))
     end
-    M.mark_seen(c)
-    vim.list_extend(wrapped, M.thread_lines(c, width))
+    return lines
+  end)
+
+  if not wrapped then
+    print(none)
+    return
   end
 
   -- One float at a time: replace any float still open
@@ -398,19 +414,27 @@ M.delete_one = delete_one
 --   picker row; by default the first line of its headline
 -- opts.none: optional function giving the message for no comment; by default
 --   no_comment_message
--- on_pick(comment, headline): called at most once, with a copy of the comment
---   and its headline as read before any picker opened, since vim.ui.select
---   may return after the review has changed: act on comment.id, and do not
---   look the cursor line up again
+-- on_pick(comment, headline, sc): called at most once, in the review of the
+--   buffer's file (scope `sc`, see scope.lua: chosen here, before any
+--   picker opened, so a callback never takes the review of whatever buffer or
+--   directory is current by then; run later work in it with scope.run), with
+--   a copy of the comment and its headline as read before any picker opened,
+--   since vim.ui.select may return after the review has changed: act on
+--   comment.id, and do not look the cursor line up again
 local function pick_at_cursor(opts, on_pick)
-  local matches = {}
-  for _, c in ipairs(comments_on_line()) do
-    table.insert(matches, { comment = vim.deepcopy(c), headline = store.headline(c) })
-  end
+  local sc = scope.for_action(utils.get_real_filepath())
+  if not sc then return end
+  local matches = scope.run(sc, function()
+    local found = {}
+    for _, c in ipairs(comments_on_line()) do
+      table.insert(found, { comment = vim.deepcopy(c), headline = store.headline(c) })
+    end
+    return found
+  end)
   if #matches == 0 then
-    print((opts.none or no_comment_message)())
+    print(scope.run(sc, opts.none or no_comment_message))
   elseif #matches == 1 then
-    on_pick(matches[1].comment, matches[1].headline)
+    scope.run(sc, on_pick, matches[1].comment, matches[1].headline, sc)
   else
     -- First line only: a multi-line body would break the picker row
     local format_item = opts.format_item or function(_, headline) return (headline:match('^[^\n]*')) end
@@ -418,7 +442,7 @@ local function pick_at_cursor(opts, on_pick)
       prompt = opts.prompt,
       format_item = function(m) return format_item(m.comment, m.headline) end,
     }, function(m)
-      if m then on_pick(m.comment, m.headline) end
+      if m then scope.run(sc, on_pick, m.comment, m.headline, sc) end
     end)
   end
 end
@@ -450,6 +474,8 @@ function M.delete_comment(range)
   end
 
   local file = utils.get_real_filepath()
+  local sc = scope.for_action(file)
+  if not sc then return end
   local start_line = range[1]
   local end_line = range[2]
   -- Ensure start_line is less than or equal to end_line
@@ -457,37 +483,40 @@ function M.delete_comment(range)
     start_line, end_line = end_line, start_line
   end
 
-  -- Remove comments overlapping the specified range
+  -- Remove comments overlapping the specified range, from the review of the
+  -- buffer's file
   local bufnr = vim.api.nvim_get_current_buf()
-  local comments_deleted, failure = store.remove_if(function(item)
-    local item_start, item_end = utils.range_in(item, bufnr)
-    return item_start ~= nil and utils.files_match(item.filename, file) and
-           item_start <= end_line and item_end >= start_line
-  end)
+  scope.run(sc, function()
+    local comments_deleted, failure = store.remove_if(function(item)
+      local item_start, item_end = utils.range_in(item, bufnr)
+      return item_start ~= nil and utils.files_match(item.filename, file) and
+             item_start <= end_line and item_end >= start_line
+    end)
 
-  if comments_deleted == nil and failure == 'partial' then
-    vim.notify('review: the change was only partly written; some comments may not have been deleted',
-      vim.log.levels.WARN)
-  elseif comments_deleted == nil then
-    vim.notify('review: the review could not be changed; no comment was deleted',
-      vim.log.levels.WARN)
-  elseif comments_deleted > 0 then
-    local display_file = vim.fn.fnamemodify(file, ':.')
-    if start_line ~= end_line then
-      print(string.format('Deleted %d comment(s) from %s:%d-%d', comments_deleted, display_file, start_line, end_line))
+    if comments_deleted == nil and failure == 'partial' then
+      vim.notify('review: the change was only partly written; some comments may not have been deleted',
+        vim.log.levels.WARN)
+    elseif comments_deleted == nil then
+      vim.notify('review: the review could not be changed; no comment was deleted',
+        vim.log.levels.WARN)
+    elseif comments_deleted > 0 then
+      local display_file = vim.fn.fnamemodify(file, ':.')
+      if start_line ~= end_line then
+        print(string.format('Deleted %d comment(s) from %s:%d-%d', comments_deleted, display_file, start_line, end_line))
+      else
+        print(string.format('Deleted %d comment(s) from %s:%d', comments_deleted, display_file, start_line))
+      end
+    elseif hidden_in_diff_buffer(bufnr, file) then
+      print(DIFF_MISS)
     else
-      print(string.format('Deleted %d comment(s) from %s:%d', comments_deleted, display_file, start_line))
+      local display_file = vim.fn.fnamemodify(file, ':.')
+      if start_line ~= end_line then
+        print(string.format('No comments found in %s:%d-%d', display_file, start_line, end_line))
+      else
+        print(string.format('No comments found in %s:%d', display_file, start_line))
+      end
     end
-  elseif hidden_in_diff_buffer(bufnr, file) then
-    print(DIFF_MISS)
-  else
-    local display_file = vim.fn.fnamemodify(file, ':.')
-    if start_line ~= end_line then
-      print(string.format('No comments found in %s:%d-%d', display_file, start_line, end_line))
-    else
-      print(string.format('No comments found in %s:%d', display_file, start_line))
-    end
-  end
+  end)
 end
 
 -- Delete comment from visual selection
@@ -510,10 +539,11 @@ end
 local EDITOR_PREFIX = 'review://edit/'
 
 -- Edit the comment with this id (`comment` as read before opening: its body
--- and kind) in the compose float holding its body. <CR> or :w saves the text
--- and the type the float's title shows (one update, nothing when neither
--- changed). A failed save keeps the float open.
-local function open_editor(id, comment)
+-- and kind) of the review of scope `sc` in the compose float holding its
+-- body. <CR> or :w saves the text and the type the float's title shows (one
+-- update, nothing when neither changed), in that review. A failed save
+-- keeps the float open.
+local function open_editor(sc, id, comment)
   compose.open({
     name = EDITOR_PREFIX .. id,
     lines = vim.split(comment.body or '', '\n', { plain = true }),
@@ -521,7 +551,7 @@ local function open_editor(id, comment)
     subject = 'the comment',
     verb = 'edited',
     write = function(text, kind)
-      local result, err = store.edit(id, text, kind)
+      local result, err = scope.run(sc, store.edit, id, text, kind)
       if result == 'edited' then return 'saved', 'Comment edited' end
       if result == 'missing' then return 'gone' end
       if result == nil then return nil, err end
@@ -535,32 +565,34 @@ end
 -- open_editor). Ids, bodies and kinds are taken before any prompt, since
 -- vim.ui prompts may return after the review has changed.
 function M.edit_comment()
-  pick_at_cursor({ prompt = 'Edit which comment?' }, function(comment)
-    open_editor(comment.id, comment)
+  pick_at_cursor({ prompt = 'Edit which comment?' }, function(comment, _, sc)
+    open_editor(sc, comment.id, comment)
   end)
 end
 
--- Open the editor float on the comment with this id, or say it is gone
+-- Open the editor float on the comment with this id of the cwd's review (the
+-- pickers' own), or say it is gone
 function M.edit_by_id(id)
   local c = store.get(id)
   if not c then
     print('Comment no longer exists')
     return
   end
-  open_editor(id, c)
+  open_editor(scope.capture(scope.cwd), id, c)
 end
 
--- The compose target for a user reply to the comment with this id
+-- The compose target for a user reply to the comment with this id of the
+-- review of scope `sc`
 local REPLY_PREFIX = 'review://reply/'
 
-local function reply_target(id)
+local function reply_target(sc, id)
   return {
     name = REPLY_PREFIX .. id,
     title = ' Reply ',
     subject = 'the reply',
     verb = 'saved',
     write = function(text)
-      local result, err = store.reply(id, 'user', 'reply', text)
+      local result, err = scope.run(sc, store.reply, id, 'user', 'reply', text)
       if result == 'replied' then return 'saved', 'replied' end
       if result == 'missing' then return 'gone' end
       return nil, err
@@ -573,8 +605,8 @@ end
 -- non-blank `text` is saved at once; otherwise the compose float opens. Only
 -- the id is kept from the pick: the cursor may move before the float saves.
 function M.reply(text)
-  pick_at_cursor({ prompt = 'Reply to which comment?' }, function(comment)
-    local target = reply_target(comment.id)
+  pick_at_cursor({ prompt = 'Reply to which comment?' }, function(comment, _, sc)
+    local target = reply_target(sc, comment.id)
     if text and vim.trim(text) ~= '' then
       compose.submit(target, vim.trim(text))
     else
@@ -673,7 +705,7 @@ end
 -- names it, near when the comment was made (see fixes.commits). Several are
 -- offered newest first. Fixes are looked up only here, never on a redraw.
 function M.fix()
-  pick_at_cursor({ prompt = 'Fix for which comment?' }, function(comment)
+  pick_at_cursor({ prompt = 'Fix for which comment?' }, function(comment, _, sc)
     local list, err = fixes.commits(comment.id, { at = comment.created_at })
     if not list then
       vim.notify('review: could not look up fixes: ' .. err, vim.log.levels.WARN)
@@ -686,7 +718,7 @@ function M.fix()
         prompt = 'Which fix commit?',
         format_item = function(c) return c.sha:sub(1, 7) .. ' ' .. c.subject end,
       }, function(c)
-        if c then open_fix(c.sha) end
+        if c then scope.run(sc, open_fix, c.sha) end
       end)
     end
   end)

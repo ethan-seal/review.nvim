@@ -29,6 +29,7 @@ review-configuration	review.txt	/*review-configuration*
 review-contents	review.txt	/*review-contents*
 review-disable-keymaps	review.txt	/*review-disable-keymaps*
 review-export	review.txt	/*review-export*
+review-file-scope	review.txt	/*review-file-scope*
 review-functions	review.txt	/*review-functions*
 review-in-repo	review.txt	/*review-in-repo*
 review-installation	review.txt	/*review-installation*

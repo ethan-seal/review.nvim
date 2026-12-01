@@ -1,0 +1,201 @@
+-- The review a file belongs to, and running work in it.
+--
+-- A review is found from the global cwd (store/location.lua resolve): the
+-- default store follows it, and every review-wide command (the pickers,
+-- summary, clear, export, the CLI) keeps working on it. A file's own review
+-- is the in-repo review of the git worktree holding the file, wherever
+-- Neovim was started: opening a repo's file from outside the repo comments
+-- in that repo, and two repos open side by side each keep their own.
+--
+--   for_file(file)  the file's scope: the default (cwd) one, or the one of its
+--                   worktree. A scope is { store } (store/state.lua): run(sc,
+--                   fn) runs fn with that store current and its review pinned.
+--   for_action(file) / capture(sc)  the scope, captured: it also holds the
+--                   review it had then ({ store, loc }), and run() keeps to
+--                   that journal even after the cwd has moved to another.
+--
+-- The cwd's scope is used for: a file in no git worktree (git said so), an
+-- explicit storage_file or storage_dir, a buffer that is not a file, and a
+-- file of the worktree the cwd is in (it is the same journal, so the same
+-- store: the cwd route and the file route always agree). When git gives no
+-- answer for the file (nil, why) the file's review is unknown and nothing is
+-- guessed: file actions warn (for_action), background work skips the file.
+--
+-- Property: each file operation stays in its selected review; each visible
+-- file draws from its own review.
+--
+--   open comment editor in A -> enter B in another split -> save A's editor
+--   edit event lands in A; B's journal and signs are unchanged
+--
+-- Rules that keep it:
+--  * Capture: the scope is chosen where a file action starts (or a buffer
+--    event fires, from the event's buffer), before anything is prompted or
+--    deferred, and every later step (eligibility, snapshot IO, the write)
+--    runs through run(sc, ...). A callback never reselects it from the
+--    current window or cwd.
+--  * Isolation: rendered state (tracking marks and the position cache, see
+--    track.lua; the drawn-at cache, see signs.lua) is kept per review, and
+--    a redraw prunes only the review it redraws. Displayed reviews are
+--    synced on focus and idle (sync_displayed).
+local M = {}
+
+local config = require('review.config')
+local location = require('review.store.location')
+local state = require('review.store.state')
+local store = require('review.store')
+local sync = require('review.store.sync')
+local utils = require('review.utils')
+
+-- The scope of the cwd's review: the default store
+M.cwd = { store = state.default() }
+
+-- The store of each review other than the default store's, by its events dir
+-- (scope.lua makes one on first use, kept for the session): a git worktree's
+-- review the cwd is not in, or the review a captured scope (see capture) had
+-- when the cwd has since moved. One store per journal, whoever asks.
+local stores = {}
+
+-- The scope of each git worktree's review the cwd is not in, by the
+-- worktree's toplevel (a realpath)
+local worktrees = {}
+
+-- The store on the review at `loc`: shown (its changes redraw the signs) and
+-- given the process's own pid, as the default store has: a review is shared
+-- with other Neovims, which judge its lock and temp files by the pid they
+-- name (a made-up one would read as dead)
+local function store_on(loc)
+  local s = stores[loc.events]
+  if not s then
+    s = state.new({
+      review = function() return loc end, shown = true, pid = function() return vim.uv.os_getpid() end,
+    })
+    stores[loc.events] = s
+  end
+  return s
+end
+
+-- Whether a storage option is set: the review is then one place, whatever
+-- the file (see location.resolve)
+local function explicit_storage()
+  local opts = config.options
+  if opts.storage_file ~= nil then return true end
+  local dir = opts.storage_dir
+  return type(dir) == 'function' or (type(dir) == 'string' and dir ~= '')
+end
+
+-- The directory git is asked about for `file`: its parent, resolved through
+-- the file's own identity (utils.path_key) when the file exists, else the
+-- resolved parent, else the parent in its normalized absolute form
+local function git_dir(file)
+  local key, resolved = utils.resolved_key(file)
+  if resolved then return vim.fn.fnamemodify(key, ':h') end
+  return utils.path_key(vim.fn.fnamemodify(key, ':h'))
+end
+
+-- The scope of `file`'s review.
+-- Returns: the scope; or nil and why when git gave no definitive answer
+-- (the review is unknown; retry later)
+function M.for_file(file)
+  if file == nil or file == '' or utils.is_unresolved(file) or explicit_storage() then
+    return M.cwd
+  end
+  -- A name with a URL scheme (oil://, term://) is no path: nothing to ask git
+  if file:match('^%a[%w+.-]*://') then return M.cwd end
+  local top, transient, why = utils.git_toplevel(git_dir(file))
+  if transient then return nil, why end
+  if not top then return M.cwd end
+  local root = utils.realpath(top)
+  -- The cwd's review, as an operation in progress sees it (a pinned one)
+  if M.cwd.store:run(location.resolve).events == root .. '/.review/events' then return M.cwd end
+  local sc = worktrees[root]
+  if not sc then
+    sc = { store = store_on(location.worktree(root)), root = root }
+    worktrees[root] = sc
+  end
+  return sc
+end
+
+-- The scope of the file shown in buffer `buf`. A buffer that is not a file
+-- (a float, a scratch buffer) belongs to the cwd's.
+-- Returns: the scope, and the file's name (see utils.get_real_filepath); or
+-- nil when git gave no answer; or the cwd's scope and '' for a buffer with no
+-- name
+function M.for_buffer(buf)
+  local name = utils.get_real_filepath(buf)
+  if name == '' then return M.cwd, '' end
+  local buftype = vim.bo[buf].buftype
+  if buftype ~= '' and buftype ~= 'acwrite' and not utils.is_special_buffer(buf) then return M.cwd, name end
+  local sc = M.for_file(name)
+  if not sc then return nil end
+  return sc, name
+end
+
+-- The warning for a file action on `file` whose review is unknown
+function M.undetermined(file)
+  return 'review: could not determine the review for ' .. vim.fn.fnamemodify(file, ':p')
+    .. '; try again when Git responds'
+end
+
+-- The scope `sc` as it is now, for work that runs later: the same store and
+-- the review it has now (`loc`), so run() keeps to that journal even if the
+-- cwd has moved to another review by then (the cwd's scope follows the cwd).
+function M.capture(sc)
+  return { store = sc.store, root = sc.root, loc = sc.store:run(state.review) }
+end
+
+-- The scope of `file` for an interactive file action, captured (see
+-- capture): nil, after the warning that its review could not be determined,
+-- when git gave no answer
+function M.for_action(file)
+  local sc = M.for_file(file)
+  if sc then return M.capture(sc) end
+  vim.notify(M.undetermined(file), vim.log.levels.WARN)
+  return nil
+end
+
+-- Call fn(...) in scope `sc`: its store current, its review resolved once
+-- and pinned (store.with_location), so everything fn does (eligibility,
+-- snapshots, syncs, changes) uses it, however long the cwd and the current
+-- window change meanwhile. A captured scope of the cwd's review, when the
+-- cwd now has another review, runs in the store of the review it captured.
+-- Returns: what fn returns
+function M.run(sc, fn, ...)
+  local args = vim.F.pack_len(...)
+  local st = sc.store
+  if sc.loc and st == M.cwd.store and st:run(state.review).events ~= sc.loc.events then
+    st = store_on(sc.loc)
+  end
+  return st:run(location.with_location, function() return fn(unpack(args, 1, args.n)) end)
+end
+
+-- Inside run(sc, ...): bring the review's comments up to date without
+-- rendering them (a redraw follows). The cwd's review is read by the
+-- renders of its own changes and by store.all.
+function M.load(sc)
+  if sc ~= M.cwd then sync.sync_data() end
+end
+
+-- The scopes of the files in the loaded buffers, the cwd's first
+function M.displayed()
+  local out, seen = { M.cwd }, { [M.cwd] = true }
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) then
+      local sc = M.for_buffer(buf)
+      if sc and not seen[sc] then
+        seen[sc] = true
+        table.insert(out, sc)
+      end
+    end
+  end
+  return out
+end
+
+-- Sync the review of the cwd and of every file shown (opts: as for
+-- store.all). A change redraws the signs (see view.render).
+function M.sync_displayed(opts)
+  for _, sc in ipairs(M.displayed()) do
+    M.run(sc, store.all, opts)
+  end
+end
+
+return M

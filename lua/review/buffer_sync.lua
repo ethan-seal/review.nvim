@@ -2,6 +2,7 @@
 -- file is read or reloaded, and writing their anchors back when it is saved.
 local M = {}
 
+local scope = require('review.scope')
 local utils = require('review.utils')
 local location = require('review.store.location')
 local store = require('review.store')
@@ -16,17 +17,22 @@ local function is_file_buffer(bufnr)
 end
 
 -- The file in `bufnr` was read or reloaded from disk (`event`): relocate its
--- comments from its content (never from a diff buffer, which holds an old
--- revision). Positions are kept in memory only; nothing is logged here
--- (anchors are written back only when the file is saved, see write_back).
+-- comments, in its file's review (see scope.lua), from its content (never
+-- from a diff buffer, which holds an old revision). Positions are kept in
+-- memory only; nothing is logged here (anchors are written back only when
+-- the file is saved, see write_back).
 local function relocate_buffer(bufnr)
   if vim.bo[bufnr].buftype ~= '' or utils.is_special_buffer(bufnr) then return end
-  local comments = store.all()
-  local moved_here = track.relocate_buffer(bufnr, comments)
-  -- Relocation moves only this buffer's comments: redraw its signs now
-  local name = utils.get_real_filepath(bufnr)
-  if name ~= '' then signs.draw(bufnr, name, store.in_file(utils.path_key(name))) end
-  if moved_here then store.refresh() end
+  local sc = scope.for_buffer(bufnr)
+  if not sc then return end
+  scope.run(sc, function()
+    local comments = store.all()
+    local moved_here = track.relocate_buffer(bufnr, comments)
+    -- Relocation moves only this buffer's comments: redraw its signs now
+    local name = utils.get_real_filepath(bufnr)
+    if name ~= '' then signs.draw(bufnr, name, store.in_file(utils.path_key(name))) end
+    if moved_here then store.refresh() end
+  end)
 end
 
 -- Whether `p`, comment `c`'s pos, names other lines, or another version
@@ -46,13 +52,7 @@ end
 -- outdated (an in-place edit may have been cached as outdated before the
 -- save, so the relocation sees no change). A write of part of the buffer, or to another
 -- file, is ignored: the anchors would name content the file doesn't have.
-local function write_back(bufnr, file)
-  if not is_file_buffer(bufnr) or vim.bo[bufnr].modified then return end
-  local name = vim.api.nvim_buf_get_name(bufnr)
-  if vim.fn.fnamemodify(file, ':p') ~= vim.fn.fnamemodify(name, ':p') then return end
-  -- A range write (':1,5w!') fires FileWritePost, not BufWritePost, so
-  -- write_back never sees one
-
+local function rewrite_anchors(bufnr, name)
   -- A comment with a snapshot is relocated by diffing it against the saved
   -- content; one with none (from before anchors) can't be diffed, and its
   -- tracking extmark says where it is now
@@ -102,6 +102,20 @@ local function write_back(bufnr, file)
   elseif relocated or outdated then
     store.refresh()
   end
+end
+
+-- The file in `bufnr` was saved (as `file`, the written file): rewrite_anchors
+-- in its file's review, chosen from the buffer (see scope.lua). A file whose
+-- review git cannot name is left alone.
+local function write_back(bufnr, file)
+  if not is_file_buffer(bufnr) or vim.bo[bufnr].modified then return end
+  local name = vim.api.nvim_buf_get_name(bufnr)
+  if vim.fn.fnamemodify(file, ':p') ~= vim.fn.fnamemodify(name, ':p') then return end
+  -- A range write (':1,5w!') fires FileWritePost, not BufWritePost, so
+  -- write_back never sees one
+  local sc = scope.for_buffer(bufnr)
+  if not sc then return end
+  scope.run(sc, rewrite_anchors, bufnr, name)
 end
 
 M.relocate_buffer = relocate_buffer

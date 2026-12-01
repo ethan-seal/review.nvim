@@ -213,6 +213,34 @@ you get a warning, the last root git gave for that directory (else the
 directory itself) is used meanwhile, and git is asked again a few seconds
 later.
 
+                                                           *review-file-scope*
+A file in a git worktree has that worktree's review (its `.review/`),
+wherever Neovim was started: adding a comment, its signs, and the
+view, edit, reply, approve, fix, delete and reanchor commands act on the
+file's own review, so two repos open side by side keep their own comments,
+and a file keeps its sign after |:cd| elsewhere. The review is chosen when
+an action starts: a comment editor opened on one repo's file saves there
+even if you enter another repo's before saving, and saving a file
+re-anchors its comments in its own review. A comment on a file git
+ignores is refused from anywhere. If git gives no answer for the file, a
+file action warns "could not determine the review" and writes nothing,
+and signs and saves skip the file until git answers. Commands on the whole
+review (|:ReviewList|, |:ReviewSummary|, |:ReviewExport|, |:ReviewClear|,
+|:ReviewLoad|, |:ReviewHistory|, |:ReviewTrash|, |:ReviewRestore|, the
+next/previous comment keys, `qfr.lua`), a file in no git worktree, and
+every review with |review-storage_file| or |review-storage_dir| set still
+use the review of the working directory. Comments an earlier version made
+on a repo's file from outside the repo are in the journal of the directory
+Neovim was started in and are not moved: read them with `qfr.lua export`
+run from that directory, if it still selects that journal.
+
+A file inside a git submodule is in the submodule's own worktree, so it has
+the submodule's `.review/`, not the superproject's: comments made on it
+from the superproject by an earlier version no longer show on it (they stay
+in the superproject's journal), and a new comment there makes the
+submodule's working tree dirty unless its `.review/` is ignored or
+committed.
+
                                                            *review-storage_dir*
 `storage_dir` may be a function, called with the resolved root, returning
 the directory to use, or a string, used as-is (shared by every project).
