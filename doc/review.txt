@@ -152,8 +152,9 @@ Uncommitted comments go with other uncommitted changes: `git reset --hard`
 and `git checkout -- .` discard them, `git stash` takes them along.
 WARNING: `snapshots/` holds a copy of every commented file and is tracked, so
 a comment on `.env` would put it in git history. When the review is in the
-repo, comments on files git ignores or on files outside the repo are
-refused, and so are comments when git cannot answer.
+repo, comments on files git ignores are refused, and so are comments when
+git cannot answer. A file outside the repo is not in the repo's review: it
+has its own, below.
 
 A git repo's review kept in stdpath('data') by an earlier version is left
 there: opening the project warns once, naming it and giving the shell
@@ -161,11 +162,14 @@ command that brings it over, `nvim --clean -l <plugin>/scripts/qfr.lua
 adopt <dir>` (see |review-qfr-adopt|). Run it from the project
 root before adding a comment.
 
-Outside a git repo the storage directory is: >
-    stdpath('data')/review/<basename(root)>-<sha256(root)[1..12]>/
+A file outside any git worktree keeps its review in the Neovim data
+directory, grouped by the file's parent folder (symlinks resolved), wherever
+Neovim was started: files in the same folder share a review, a subfolder
+has its own. The storage directory is: >
+    stdpath('data')/review/<basename(folder)>-<sha256(folder)[1..12]>/
 <
 where the last part is the first 12 hex characters of the SHA-256 of the
-project root, e.g. `~/.local/share/nvim/review/my-app-3f9a1c0b7d2e/`.
+file's parent folder, e.g. `~/.local/share/nvim/review/my-app-3f9a1c0b7d2e/`.
 The storage directory must be on a local filesystem: the journal relies on
 flock(2) and hard links.
 
@@ -234,12 +238,14 @@ the working directory's alone; from a buffer with no file they use the
 working directory's. The review is chosen before any question is asked,
 and if git gives no answer they warn and do nothing. The pickers
 (|:ReviewList|, |:ReviewTrash|, and the restore of the trash picker),
-`comments()`, `qfr.lua`, a file in no git worktree, and every review
+`comments()`, `qfr.lua`, and every review
 with |review-storage_file| or |review-storage_dir| set still
 use the review of the working directory. Comments an earlier version made
 on a repo's file from outside the repo are in the journal of the directory
 Neovim was started in and are not moved: read them with `qfr.lua export`
-run from that directory, if it still selects that journal.
+run from that directory, if it still selects that journal. A file in no git
+worktree has the review of its parent folder (see above), whatever the
+working directory.
 
 A file inside a git submodule is in the submodule's own worktree, so it has
 the submodule's `.review/`, not the superproject's: comments made on it
@@ -266,8 +272,8 @@ An older version of the plugin reads a relative path against the working
 directory, so after a downgrade such comments are misplaced unless Neovim
 runs at the project root.
 
-Outside git, the storage directory is named after the root's real path, so
-a project that is moved or renamed (or opened as a clone or another worktree) starts
+Outside git, the storage directory is named after the folder's real path, so
+a folder that is moved or renamed (or opened as a clone or another worktree) starts
 with an empty review, and its old review stays in the old directory. Copy
 it over with |review-qfr-adopt|, run from the project root:
 >

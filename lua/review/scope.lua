@@ -19,11 +19,14 @@
 --   for_command()   the captured scope of the current buffer, for a one-shot
 --                   command: its file's review, or the cwd's.
 --
--- The cwd's scope is used for: a file in no git worktree (git said so), an
--- explicit storage_file or storage_dir, a buffer that is not a file, and a
--- file of the worktree the cwd is in (it is the same journal, so the same
--- store: the cwd route and the file route always agree). When git gives no
--- answer for the file (nil, why) the file's review is unknown and nothing is
+-- The cwd's scope is used for: an explicit storage_file or storage_dir, a
+-- buffer that is not a file, a file of the worktree the cwd is in, and a file
+-- outside git whose parent directory is the cwd's own project root (it is the
+-- same journal, so the same store: the cwd route and the file route always
+-- agree). A file outside any git worktree (git said so) has the local review
+-- of its parent directory (location.parent), wherever the cwd is: files in a
+-- folder share a review, a subfolder has its own. When git gives no answer
+-- for the file (nil, why) the file's review is unknown and nothing is
 -- guessed: file actions warn (for_action), background work skips the file.
 --
 -- Property: each file operation stays in its selected review; each visible
@@ -63,6 +66,10 @@ local stores = {}
 -- The scope of each git worktree's review the cwd is not in, by the
 -- worktree's toplevel (a realpath)
 local worktrees = {}
+
+-- The scope of each parent directory's local review (files outside git), by
+-- the parent (a realpath)
+local parents = {}
 
 -- The store on the review at `loc`: shown (its changes redraw the signs) and
 -- given the process's own pid, as the default store has: a review is shared
@@ -106,9 +113,19 @@ function M.for_file(file)
   end
   -- A name with a URL scheme (oil://, term://) is no path: nothing to ask git
   if file:match('^%a[%w+.-]*://') then return M.cwd end
-  local top, transient, why = utils.git_toplevel(git_dir(file))
+  local parent = git_dir(file)
+  local top, transient, why = utils.git_toplevel(parent)
   if transient then return nil, why end
-  if not top then return M.cwd end
+  if not top then
+    local loc = location.parent(parent)
+    if M.cwd.store:run(location.resolve).events == loc.events then return M.cwd end
+    local sc = parents[parent]
+    if not sc then
+      sc = { store = store_on(loc), root = parent }
+      parents[parent] = sc
+    end
+    return sc
+  end
   local root = utils.realpath(top)
   -- The cwd's review, as an operation in progress sees it (a pinned one)
   if M.cwd.store:run(location.resolve).events == root .. '/.review/events' then return M.cwd end

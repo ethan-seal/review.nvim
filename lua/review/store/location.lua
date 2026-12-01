@@ -122,6 +122,15 @@ function M.worktree(root)
   return loc
 end
 
+-- The local review of the files directly in directory `root` (a realpath)
+-- outside any git worktree: its stdpath_dir, whichever cwd Neovim was
+-- started in (scope.lua opens one per parent directory)
+function M.parent(root)
+  local loc = M.stdpath_location(M.stdpath_dir(root))
+  loc.root, loc.per_project = root, true
+  return loc
+end
+
 -- Whether the dir at `loc` already holds a review: any event segment.
 -- Structural, not "has comments": a review that was written to and then
 -- cleared still counts. The in-repo marker files are not a review.

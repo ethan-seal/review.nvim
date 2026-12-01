@@ -136,13 +136,16 @@ local function extmarks(buf)
   return #vim.api.nvim_buf_get_extmarks(buf, utils.get_ns_id(), 0, -1, {})
 end
 
--- Every test starts from a fresh data dir, back in the original cwd, and
--- leaves the same way. It starts on an explicit storage_file, so its first :cd
+-- Every test starts from a fresh data dir, back in the original cwd, on a
+-- buffer with no file (a leftover file buffer would pick its own review for
+-- the one-shot commands, see scope.lua), and leaves the same way. It starts
+-- on an explicit storage_file, so its first :cd
 -- doesn't already switch storage under the previous test's setup.
 local function storage_test(name, fn)
   assert.run_test(name, function()
     fresh_data()
     cd(original_cwd)
+    vim.cmd('enew!')
     restart({ storage_file = test_helper.storage_file })
     local ok, err = pcall(fn)
     cd(original_cwd)
@@ -649,9 +652,9 @@ end)
 
 storage_test('a retry window expiring between the snapshot and the add keeps both in one dir', function()
   local a = make_repo('chi2')
-  -- A file in no repo: its review is the cwd's (a file in a repo is in that
-  -- repo's review, whatever the cwd, see scope.lua)
-  local _, file_p = make_plain('chi2p')
+  -- A file in no repo has its parent's review, whatever the cwd's fallback
+  -- review is (see scope.lua)
+  local parent_p, file_p = make_plain('chi2p')
   local sub = a .. '/sub'
   vim.fn.mkdir(sub, 'p')
   cd(sub)
@@ -683,13 +686,15 @@ storage_test('a retry window expiring between the snapshot and the add keeps bot
     if buf then vim.cmd('bwipeout! ' .. buf) end
     if not ok then error(err, 0) end
 
-    local adds = test_helper.log_records(fallback .. '/events')
+    local file_dir = stdpath_dir(parent_p)
+    local adds = test_helper.log_records(file_dir .. '/events')
     local sha
     for _, r in ipairs(adds) do
       if r.op == 'add' then sha = r.comment.anchor and r.comment.anchor.sha end
     end
-    assert.truthy(sha, 'the add event, with its anchor, in the fallback log')
-    assert.truthy(vim.uv.fs_stat(fallback .. '/snapshots/' .. sha), 'its snapshot in the same dir')
+    assert.truthy(sha, 'the add event, with its anchor, in the file\'s parent\'s log')
+    assert.truthy(vim.uv.fs_stat(file_dir .. '/snapshots/' .. sha), 'its snapshot in the same dir')
+    assert.falsy(vim.uv.fs_stat(fallback .. '/events'), 'no journal in the fallback dir')
     local other = repo_dir(a)
     assert.falsy(vim.uv.fs_stat(other .. '/events'), 'no journal in the root\'s dir')
     assert.falsy(vim.uv.fs_stat(other .. '/snapshots/' .. sha), 'no snapshot in the root\'s dir')
@@ -2220,15 +2225,16 @@ storage_test('a file ignored by the global excludes is refused', function()
   if not ok then error(err, 0) end
 end)
 
-storage_test('a file outside the repo is refused before the float', function()
+storage_test('a file outside the repo is commented in its parent\'s local review, the Git review unchanged', function()
   local a = ignoring_repo('out', { 'unused' })
   local before = review_state(a)
-  local _, outside = make_plain('elsewhere')
-  local calls = comment_in_editor(outside, nil)
-  assert.length(calls, 1, 'one warning')
-  assert.equals(calls[1].msg,
-    'review: not adding a comment on ' .. outside .. ': it is outside the repo' .. SNAPSHOT_NOTE, 'the message')
-  assert.truthy(vim.deep_equal(review_state(a), before), 'nothing written')
+  local parent, outside = make_plain('elsewhere')
+  local calls = comment_in_editor(outside, 'outside')
+  assert.length(calls, 0, 'no warning')
+  assert.truthy(vim.deep_equal(review_state(a), before), 'the Git review is unchanged')
+  local dir = stdpath_dir(parent)
+  assert.equals(saved(dir .. '/events')[1].body, 'outside', 'the comment is in the parent\'s journal')
+  assert.length(snapshot_files(dir), 1, 'and its snapshot')
 end)
 
 storage_test('when git cannot check, the comment is refused with git\'s error', function()
@@ -2426,6 +2432,60 @@ storage_test('a comment float opened in one worktree saves there after another i
   end)
   vim.cmd('only')
   for _, buf in ipairs({ buf_a or -1, buf_b or -1 }) do pcall(vim.cmd, 'bwipeout! ' .. buf) end
+  if not ok then error(err, 0) end
+end)
+
+storage_test('a symlinked parent opens the same local review by real path from another cwd; same-named folders differ', function()
+  local parent, file = make_plain('lnk')
+  local link = vim.fn.tempname() .. '-link'
+  assert.truthy(vim.uv.fs_symlink(parent, link), 'symlink made')
+  local other = make_plain('lnkcwd')
+  cd(other)
+  restart()
+  local scope = require('review.scope')
+  local _, store = mods()
+  local buf, buf2
+  local ok, err = pcall(function()
+    buf = open_at_2(link .. '/lnk.txt')
+    assert.length(capture_notify(function() qf.add_comment('NOTE', nil, 'via link') end), 0, 'no warning')
+    assert.equals(bodies(saved(stdpath_dir(parent) .. '/events')), 'via link', 'in the real parent\'s review')
+    vim.cmd('bwipeout! ' .. buf)
+    buf = nil
+
+    local elsewhere = make_plain('lnkcwd2')
+    cd(elsewhere)
+    restart()
+    scope = require('review.scope')
+    _, store = mods()
+    buf2 = open_at_2(file)
+    assert.truthy(extmarks(buf2) > 0, 'the sign is there')
+    local sc = scope.for_file(file)
+    assert.equals(bodies(scope.run(sc, store.all)), 'via link', 'the comment is there')
+    assert.equals(bodies(cli_export(parent)), 'via link', 'export from the real parent')
+
+    -- Two folders with the same basename keep separate reviews
+    local one = vim.fn.tempname() .. '-one/shared'
+    local two = vim.fn.tempname() .. '-two/shared'
+    vim.fn.mkdir(one, 'p')
+    vim.fn.mkdir(two, 'p')
+    one, two = vim.uv.fs_realpath(one), vim.uv.fs_realpath(two)
+    vim.fn.writefile({ 'l1', 'l2', 'l3' }, one .. '/f.txt')
+    vim.fn.writefile({ 'l1', 'l2', 'l3' }, two .. '/f.txt')
+    assert.length(capture_notify(function()
+      vim.cmd('bwipeout! ' .. buf2)
+      buf2 = open_at_2(one .. '/f.txt')
+      qf.add_comment('NOTE', nil, 'in one')
+      vim.cmd('bwipeout! ' .. buf2)
+      buf2 = open_at_2(two .. '/f.txt')
+      qf.add_comment('NOTE', nil, 'in two')
+    end), 0, 'no warning')
+    assert.truthy(stdpath_dir(one) ~= stdpath_dir(two), 'different storage dirs')
+    assert.equals(bodies(saved(stdpath_dir(one) .. '/events')), 'in one', 'one\'s review')
+    assert.equals(bodies(saved(stdpath_dir(two) .. '/events')), 'in two', 'two\'s review')
+  end)
+  vim.cmd('only')
+  for _, b in ipairs({ buf or -1, buf2 or -1 }) do pcall(vim.cmd, 'bwipeout! ' .. b) end
+  vim.uv.fs_unlink(link)
   if not ok then error(err, 0) end
 end)
 
