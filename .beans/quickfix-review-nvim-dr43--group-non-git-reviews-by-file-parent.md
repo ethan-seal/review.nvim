@@ -1,10 +1,11 @@
 ---
 # quickfix-review-nvim-dr43
 title: Group non-Git reviews by file parent
-status: draft
+status: todo
 type: feature
+priority: normal
 created_at: 2026-11-29T23:32:02Z
-updated_at: 2026-11-29T23:32:02Z
+updated_at: 2026-12-01T03:02:17Z
 blocked_by:
     - quickfix-review-nvim-qjjh
 ---

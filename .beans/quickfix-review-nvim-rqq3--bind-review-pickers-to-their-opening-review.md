@@ -1,10 +1,11 @@
 ---
 # quickfix-review-nvim-rqq3
 title: Bind review pickers to their opening review
-status: draft
+status: todo
 type: feature
+priority: normal
 created_at: 2026-11-29T23:40:29Z
-updated_at: 2026-11-29T23:40:29Z
+updated_at: 2026-12-01T03:05:24Z
 blocked_by:
     - quickfix-review-nvim-phof
 ---

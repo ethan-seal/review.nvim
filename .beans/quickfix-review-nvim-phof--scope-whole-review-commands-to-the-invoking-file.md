@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-phof
 title: Scope one-shot review commands to the invoking file
-status: draft
+status: todo
 type: feature
 priority: normal
 created_at: 2026-11-29T23:32:02Z
-updated_at: 2026-11-29T23:41:24Z
+updated_at: 2026-12-01T03:03:51Z
 blocked_by:
     - quickfix-review-nvim-qjjh
 ---
