@@ -161,6 +161,8 @@ local function called(calls, name, path)
   return false
 end
 
+-- :ReviewHistory runs in the default store (scope.lua), so the recording fs
+-- stands in for the default store's
 assert.run_test('history reads the journal through the store\'s fs', function()
   reset()
   local store
@@ -168,12 +170,12 @@ assert.run_test('history reads the journal through the store\'s fs', function()
   add_at(1)
   add_at(2)
   assert.truthy(#segs() >= 2, 'several segments')
-  local state = require('review.store.state')
-  local location = require('review.store.location')
+  local default = require('review.store.state').default()
   local fs, calls = recording_fs()
-  local st = state.new({ review = location.resolve, fs = fs })
   local dir = store.events_dir()
-  st:run(function()
+  local original_fs = default.services.fs
+  default.services.fs = fs
+  local ok, err = pcall(function()
     assert.truthy(require('review.store.sync').sync(), 'synced')
     for i = #calls, 1, -1 do calls[i] = nil end
     local rows = qf.history_rows()
@@ -183,21 +185,24 @@ assert.run_test('history reads the journal through the store\'s fs', function()
       assert.truthy(called(calls, 'open', s.path), 'segment ' .. s.n .. ' is read through the fs')
     end
   end)
+  default.services.fs = original_fs
+  assert.truthy(ok, tostring(err))
 end)
 
 assert.run_test('history without segments stats the events folder through the store\'s fs', function()
   reset()
-  local state = require('review.store.state')
-  local location = require('review.store.location')
+  local default = require('review.store.state').default()
   local fs, calls = recording_fs()
-  local st = state.new({ review = location.resolve, fs = fs })
   local dir = require('review.store').events_dir()
   local original = _G.print
+  local original_fs = default.services.fs
   _G.print = function() end
-  local ok, err = pcall(st.run, st, function()
+  default.services.fs = fs
+  local ok, err = pcall(function()
     for i = #calls, 1, -1 do calls[i] = nil end
     qf.history()
   end)
+  default.services.fs = original_fs
   _G.print = original
   assert.truthy(ok, tostring(err))
   assert.truthy(called(calls, 'stat', dir), 'the events folder is stat\'d through the fs')

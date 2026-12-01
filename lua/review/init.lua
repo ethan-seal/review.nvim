@@ -57,8 +57,19 @@ function M.goto_real_file()
   print('Jumped to ' .. vim.fn.fnamemodify(real_file, ':.') .. ':' .. line)
 end
 
--- Export to markdown
-function M.export_review()
+-- Run fn(...) in the review of the current buffer's file, or of the cwd's for
+-- a buffer with no file (see scope.lua), chosen before fn asks or defers
+-- anything. Does nothing, after the warning, when git gave no answer for the
+-- file.
+-- Returns: what fn returns
+local function in_review(fn, ...)
+  local sc = scope.for_command()
+  if not sc then return nil end
+  return scope.run(sc, fn, ...)
+end
+
+-- Export the review of the current file (see scope.lua) to markdown
+local function export_here()
   local comments = vim.list_extend(vim.list_slice(store.all()), store.unplaced())
 
   if #comments == 0 then
@@ -80,13 +91,21 @@ function M.export_review()
   end
 end
 
--- Clear all review comments. With opts.confirm, ask first (default No).
+function M.export_review()
+  in_review(export_here)
+end
+
+-- Clear all comments of the review of the current file (see scope.lua).
+-- With opts.confirm, ask first (default No); the review is chosen before the
+-- question.
 function M.clear_review(opts)
+  local sc = scope.for_command()
+  if not sc then return end
   if opts and opts.confirm
       and vim.fn.confirm('Clear all review comments?', '&Yes\n&No', 2) ~= 1 then
     return
   end
-  if store.clear() then
+  if scope.run(sc, store.clear) then
     print('Review cleared')
   end
 end
@@ -108,23 +127,12 @@ local function telescope()
   }
 end
 
--- Show the deleted comments, newest first, in a Telescope picker titled
--- "Review trash" (see trash.pick); Enter restores the selected one.
-function M.show_trash()
-  local list = store.trash_list()
-  if #list == 0 then
-    print('The review trash is empty')
-    return
-  end
-  local t = telescope()
-  if not t then return end
-  require('review.trash').pick(t, list, M.restore_comment)
-end
-
--- Restore deleted comments. With an id, that comment; without one, the most
--- recently deleted comment, or every comment of the last :ReviewClear if
--- that was the last removal (asking first when it is more than one).
-function M.restore_comment(id)
+-- Restore deleted comments in the cwd's review, as the trash picker's Enter
+-- does (it lists the cwd's trash). With an id, that comment; without one,
+-- the most recently deleted comment, or every comment of the last
+-- :ReviewClear if that was the last removal (asking first when it is more
+-- than one).
+local function restore_here(id)
   local ids
   if id and id ~= '' then
     ids = { id }
@@ -151,8 +159,30 @@ function M.restore_comment(id)
   end
 end
 
--- Completion for :ReviewRestore: the ids in the trash, matching `lead`
-function M.complete_trash_ids(lead)
+-- Restore deleted comments in the review of the current file (see
+-- scope.lua); the scope is chosen before the question of a restore of many.
+-- With an id, that comment; without one, the most recently deleted comment,
+-- or every comment of the last :ReviewClear if that was the last removal
+-- (asking first when it is more than one).
+function M.restore_comment(id)
+  in_review(restore_here, id)
+end
+
+-- Show the deleted comments, newest first, in a Telescope picker titled
+-- "Review trash" (see trash.pick); Enter restores the selected one.
+function M.show_trash()
+  local list = store.trash_list()
+  if #list == 0 then
+    print('The review trash is empty')
+    return
+  end
+  local t = telescope()
+  if not t then return end
+  require('review.trash').pick(t, list, restore_here)
+end
+
+-- The ids in the trash of the current scope, matching `lead`
+local function trash_ids_here(lead)
   local out = {}
   for id in pairs(store.trash()) do
     if id:sub(1, #lead) == lead then table.insert(out, id) end
@@ -161,14 +191,28 @@ function M.complete_trash_ids(lead)
   return out
 end
 
--- Completion for :ReviewHistory: live and deleted ids, matching `lead`
+-- Completion for :ReviewRestore: the ids in the trash of the review of the
+-- current file (see scope.lua), matching `lead`. Quiet: no warning when git
+-- gives no answer, just no ids.
+function M.complete_trash_ids(lead)
+  local sc = scope.for_buffer(vim.api.nvim_get_current_buf())
+  if not sc then return {} end
+  return scope.run(sc, trash_ids_here, lead)
+end
+
+-- Completion for :ReviewHistory: live and deleted ids of the review of the
+-- current file (see scope.lua), matching `lead`; quiet as complete_trash_ids
 function M.complete_ids(lead)
-  local out = M.complete_trash_ids(lead)
-  for _, c in ipairs(store.all()) do
-    if c.id:sub(1, #lead) == lead then table.insert(out, c.id) end
-  end
-  table.sort(out)
-  return out
+  local sc = scope.for_buffer(vim.api.nvim_get_current_buf())
+  if not sc then return {} end
+  return scope.run(sc, function()
+    local out = trash_ids_here(lead)
+    for _, c in ipairs(store.all()) do
+      if c.id:sub(1, #lead) == lead then table.insert(out, c.id) end
+    end
+    table.sort(out)
+    return out
+  end)
 end
 
 -- All review comments, in creation order: copies, each with its current
@@ -186,10 +230,12 @@ function M.comments()
   return out
 end
 
--- Replay the review's whole journal
+-- Replay the whole journal of the review of the current file (see scope.lua)
 function M.load_review()
-  local _, message = store.reload()
-  print(message)
+  in_review(function()
+    local _, message = store.reload()
+    print(message)
+  end)
 end
 
 -- List the review comments in a Telescope picker. Enter opens the comment
@@ -317,7 +363,7 @@ end
 -- by_type lists every configured type (lowercase name), in utils.get_comment_types() order
 -- approval counts the approved comments and those awaiting approval (see
 -- store.awaits_approval)
-function M.summary_data()
+local function summary_data_here()
   local comments = store.all()
   local counts = {}
   local approval = { approved = 0, awaiting = 0 }
@@ -337,9 +383,15 @@ function M.summary_data()
   return { total = #comments, by_type = by_type, approval = approval }
 end
 
--- Show summary of current review
-function M.summary()
-  local data = M.summary_data()
+-- The comment counts of the review of the current file, or of the cwd's for
+-- a buffer with no file (see scope.lua); nil when its review is unknown
+function M.summary_data()
+  return in_review(summary_data_here)
+end
+
+-- The review's summary in the current scope
+local function summary_here()
+  local data = summary_data_here()
 
   if data.total == 0 then
     print('No review comments')
@@ -354,6 +406,11 @@ function M.summary()
   local approval = data.approval
   print(string.format('Approved: %d/%d (%d awaiting approval)',
     approval.approved, approval.approved + approval.awaiting, approval.awaiting))
+end
+
+-- Show summary of the review of the current file (see scope.lua)
+function M.summary()
+  in_review(summary_here)
 end
 
 -- Setup keymaps based on configuration. Every map's desc ends in the

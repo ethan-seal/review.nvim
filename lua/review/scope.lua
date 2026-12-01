@@ -1,11 +1,14 @@
 -- The review a file belongs to, and running work in it.
 --
 -- A review is found from the global cwd (store/location.lua resolve): the
--- default store follows it, and every review-wide command (the pickers,
--- summary, clear, export, the CLI) keeps working on it. A file's own review
--- is the in-repo review of the git worktree holding the file, wherever
--- Neovim was started: opening a repo's file from outside the repo comments
--- in that repo, and two repos open side by side each keep their own.
+-- default store follows it, and the pickers, the open picker's actions and the
+-- CLI keep working on it. A file's own review is the in-repo review of the
+-- git worktree holding the file, wherever Neovim was started: opening a
+-- repo's file from outside the repo comments in that repo, and two repos
+-- open side by side each keep their own. A one-shot command (summary,
+-- clear, export, restore, history, load, next/previous comment, ID
+-- completion) runs in the review of the buffer it is invoked from: its
+-- file's, or the cwd's for a buffer with no file.
 --
 --   for_file(file)  the file's scope: the default (cwd) one, or the one of its
 --                   worktree. A scope is { store } (store/state.lua): run(sc,
@@ -13,6 +16,8 @@
 --   for_action(file) / capture(sc)  the scope, captured: it also holds the
 --                   review it had then ({ store, loc }), and run() keeps to
 --                   that journal even after the cwd has moved to another.
+--   for_command()   the captured scope of the current buffer, for a one-shot
+--                   command: its file's review, or the cwd's.
 --
 -- The cwd's scope is used for: a file in no git worktree (git said so), an
 -- explicit storage_file or storage_dir, a buffer that is not a file, and a
@@ -150,6 +155,18 @@ function M.for_action(file)
   local sc = M.for_file(file)
   if sc then return M.capture(sc) end
   vim.notify(M.undetermined(file), vim.log.levels.WARN)
+  return nil
+end
+
+-- The scope of the current buffer for a one-shot command, captured (see
+-- capture), chosen before the command asks or defers anything: nil, after
+-- the warning that its review could not be determined, when git gave no
+-- answer for its file
+function M.for_command()
+  local buf = vim.api.nvim_get_current_buf()
+  local sc = M.for_buffer(buf)
+  if sc then return M.capture(sc) end
+  vim.notify(M.undetermined(utils.get_real_filepath(buf)), vim.log.levels.WARN)
   return nil
 end
 

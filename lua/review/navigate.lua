@@ -10,9 +10,12 @@ local context = require('review.context')
 local track = require('review.track')
 local edit = require('review.edit')
 
--- Jump to the next (direction 1) or previous (direction -1) comment across
--- all files, ordered by file then line, wrapping around at the ends
-function M.jump_comment(direction)
+-- The comment to jump to from the current buffer, in the current scope's
+-- review: the next (direction 1) or previous (direction -1) across all
+-- files, ordered by file then line, wrapping around at the ends.
+-- Returns: the comment, the line to open it at, and whether its file is
+-- another than the current one; nil when there is no comment
+local function find_target(direction)
   local all = store.all()
   if #all == 0 then
     print('No review comments')
@@ -81,7 +84,17 @@ function M.jump_comment(direction)
     target = target or sorted[#sorted]
   end
 
-  M.open_comment(target, line_of[target.id], target.filename ~= file)
+  return target, line_of[target.id], target.filename ~= file
+end
+
+-- Jump to the next (direction 1) or previous (direction -1) comment across
+-- all files of the review of the current file (see scope.lua), ordered by
+-- file then line, wrapping around at the ends
+function M.jump_comment(direction)
+  local sc = scope.for_command()
+  if not sc then return end
+  local target, lnum, edit_file = scope.run(sc, find_target, direction)
+  if target then M.open_comment(target, lnum, edit_file) end
 end
 
 -- Open comment `c` at line `lnum` (clamped to the buffer) with its preview:

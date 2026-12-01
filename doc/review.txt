@@ -224,11 +224,18 @@ even if you enter another repo's before saving, and saving a file
 re-anchors its comments in its own review. A comment on a file git
 ignores is refused from anywhere. If git gives no answer for the file, a
 file action warns "could not determine the review" and writes nothing,
-and signs and saves skip the file until git answers. Commands on the whole
-review (|:ReviewList|, |:ReviewSummary|, |:ReviewExport|, |:ReviewClear|,
-|:ReviewLoad|, |:ReviewHistory|, |:ReviewTrash|, |:ReviewRestore|, the
-next/previous comment keys, `qfr.lua`), a file in no git worktree, and
-every review with |review-storage_file| or |review-storage_dir| set still
+and signs and saves skip the file until git answers. One-shot commands
+(|:ReviewSummary|, |:ReviewExport|, |:ReviewClear|, |:ReviewLoad|,
+|:ReviewHistory|, |:ReviewRestore|, the next/previous comment keys, and
+the ID completion of |:ReviewHistory| and |:ReviewRestore|, with their Lua
+functions) read or change one review, the one of the file in the current
+buffer, so `:ReviewClear!` in a file of repo A clears A's review and leaves
+the working directory's alone; from a buffer with no file they use the
+working directory's. The review is chosen before any question is asked,
+and if git gives no answer they warn and do nothing. The pickers
+(|:ReviewList|, |:ReviewTrash|, and the restore of the trash picker),
+`comments()`, `qfr.lua`, a file in no git worktree, and every review
+with |review-storage_file| or |review-storage_dir| set still
 use the review of the working directory. Comments an earlier version made
 on a repo's file from outside the repo are in the journal of the directory
 Neovim was started in and are not moved: read them with `qfr.lua export`

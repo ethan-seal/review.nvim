@@ -2898,6 +2898,110 @@ storage_test('qfr.lua adopt into a repo refuses a review with a damaged event', 
   attempt('idmg2', { header, vim.json.encode(log.event('delete', { id = 'env1' })), '' })
 end)
 
+-- One-shot whole-review commands run in the review of the file they are
+-- invoked from, not the cwd's (see scope.lua)
+
+-- The lines printed while fn runs
+local function printing(fn)
+  local lines = {}
+  local original = _G.print
+  _G.print = function(...) table.insert(lines, table.concat(vim.tbl_map(tostring, { ... }), ' ')) end
+  local ok, err = pcall(fn)
+  _G.print = original
+  if not ok then error(err, 0) end
+  return lines
+end
+
+-- A repo A with a comment on its file and a repo B, the cwd in B, with
+-- two comments on its file; returns A, B, their files and buffers (the
+-- current one is B's)
+local function two_reviews(name)
+  local a, file_a = make_repo(name .. 'a')
+  local b, file_b = make_repo(name .. 'b')
+  cd(b)
+  restart()
+  local buf_a = open_at_2(file_a)
+  qf.add_comment('NOTE', nil, 'in A')
+  local buf_b = open_at_2(file_b)
+  qf.add_comment('NOTE', nil, 'in B')
+  vim.fn.cursor(3, 1)
+  qf.add_comment('NOTE', nil, 'second in B')
+  return a, b, file_a, file_b, buf_a, buf_b
+end
+
+storage_test('history, ID completion and clear from a file of another worktree use its review', function()
+  local a, b, file_a, _, buf_a, buf_b = two_reviews('osh')
+  local scratch
+  local ok, err = pcall(function()
+    local id_a = saved(repo_dir(a) .. '/events')[1].id
+    local ids_b = vim.tbl_map(function(c) return c.id end, saved(repo_dir(b) .. '/events'))
+    assert.length(ids_b, 2, 'B holds its two comments')
+    local journal_b = repo_dir(b) .. '/events/000001.jsonl'
+    local before_b = read_bytes(journal_b)
+    local marks_b = extmarks(buf_b)
+    assert.equals(require('review.store').events_dir(), repo_dir(b) .. '/events', 'the cwd is in B')
+
+    vim.api.nvim_set_current_buf(buf_a)
+    local rows = qf.history_rows()
+    assert.length(rows, 1, 'A\'s history has one event')
+    assert.truthy(rows[1].text:find(file_a, 1, true), 'it is the comment on A\'s file')
+    assert.truthy(vim.deep_equal(qf.complete_ids(''), { id_a }), 'completion sees only A')
+    assert.length(qf.complete_trash_ids(''), 0, 'A\'s trash is empty')
+
+    local lines = printing(function() qf.clear_review({ confirm = false }) end)
+    assert.equals(table.concat(lines, '\n'), 'Review cleared', 'cleared')
+    assert.length(test_helper.log_ops(repo_dir(a) .. '/events', 'clear'), 1, 'A logged a clear')
+    assert.equals(read_bytes(journal_b), before_b, 'B\'s journal is unchanged')
+    assert.equals(extmarks(buf_b), marks_b, 'B\'s signs are unchanged')
+    assert.equals(#saved(repo_dir(b) .. '/events'), 2, 'B\'s comments are live')
+    assert.truthy(vim.deep_equal(qf.complete_trash_ids(''), { id_a }), 'A\'s trash holds its comment')
+
+    -- A buffer with no file belongs to the cwd's review
+    scratch = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_current_buf(scratch)
+    local seen = qf.complete_ids('')
+    table.sort(ids_b)
+    assert.truthy(vim.deep_equal(seen, ids_b), 'completion from an unnamed buffer sees B')
+    assert.length(qf.history_rows(), 2, 'history from an unnamed buffer sees B')
+    assert.length(qf.complete_trash_ids(''), 0, 'B\'s trash is empty')
+
+    -- Restore from A's file brings A's comment back, not B's
+    vim.api.nvim_set_current_buf(buf_a)
+    lines = printing(function() qf.restore_comment(id_a) end)
+    assert.equals(table.concat(lines, '\n'), 'Restored 1 comment(s)', 'restored in A')
+    assert.equals(#saved(repo_dir(a) .. '/events'), 1, 'A\'s comment is live again')
+    assert.equals(read_bytes(journal_b), before_b, 'B\'s journal is still unchanged')
+  end)
+  vim.cmd('only')
+  for _, buf in ipairs({ buf_a, buf_b, scratch or -1 }) do pcall(vim.cmd, 'bwipeout! ' .. buf) end
+  if not ok then error(err, 0) end
+end)
+
+storage_test('summary, load and next-comment from a file of another worktree use its review', function()
+  local _, _, file_a, _, buf_a, buf_b = two_reviews('osm')
+  local ok, err = pcall(function()
+    vim.api.nvim_set_current_buf(buf_a)
+    vim.fn.cursor(1, 1)
+    local lines = printing(function() qf.summary() end)
+    assert.truthy(lines[1]:find('Review: 1 total', 1, true), 'A\'s one comment: ' .. tostring(lines[1]))
+    assert.equals(qf.summary_data().total, 1, 'summary_data counts A\'s')
+    lines = printing(function() qf.load_review() end)
+    assert.equals(lines[1], 'Review loaded: 1 comments', 'A\'s journal replayed')
+
+    qf.jump_comment(1)
+    assert.equals(vim.api.nvim_get_current_buf(), buf_a, 'the jump stays in A\'s file')
+    assert.equals(vim.fn.line('.'), 2, 'at A\'s comment')
+    assert.equals(vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ':p'), file_a, 'on A\'s file')
+
+    vim.api.nvim_set_current_buf(buf_b)
+    lines = printing(function() qf.summary() end)
+    assert.truthy(lines[1]:find('Review: 2 total', 1, true), 'B\'s two comments: ' .. tostring(lines[1]))
+  end)
+  vim.cmd('only')
+  for _, buf in ipairs({ buf_a, buf_b }) do pcall(vim.cmd, 'bwipeout! ' .. buf) end
+  if not ok then error(err, 0) end
+end)
+
 -- Put the test configuration back for the files that run after this one
 cd(original_cwd)
 vim.env.XDG_DATA_HOME = original_data_home
