@@ -34,13 +34,12 @@ end
 -- Enter calls restore(id) and keeps the picker open. While open, every change
 -- to the review redraws it on the next event-loop turn from
 -- store.trash_entries() (no further sync), keeping the prompt and the
--- selected id, or the row nearest the old selection when that id is gone.
+-- selected id, or the row nearest the old selection when that id is gone
+-- (see picker_refresh).
 function M.pick(t, list, restore)
   local store = require('review.store')
-  local picker, prompt_bufnr, unsubscribe
+  local picker, prompt_bufnr, unsubscribe, refresh
   local queued = false
-  -- What to select once the next refresh has sorted: { id, index }
-  local target
 
   local function finder(entries)
     return t.finders.new_table({
@@ -61,10 +60,7 @@ function M.pick(t, list, restore)
     vim.schedule(function()
       queued = false
       if not is_open() then return end
-      local sel = picker:get_selection()
-      local row = picker:get_selection_row()
-      target = { id = sel and sel.value, index = row and picker:get_index(row) or 1 }
-      picker:refresh(finder(store.trash_entries()), { reset_prompt = false })
+      refresh(finder(store.trash_entries()))
     end)
   end
 
@@ -97,22 +93,7 @@ function M.pick(t, list, restore)
       return true
     end,
   })
-  picker:register_completion_callback(function(self)
-    if not target then return end
-    local want = target
-    target = nil
-    local n, found = 0, nil
-    for entry in self.manager:iter() do
-      n = n + 1
-      if entry.value == want.id then found = n end
-    end
-    if n == 0 then return end
-    -- Rows past max_results are not shown; Telescope's scroller would wrap
-    -- them to the other end of the list
-    local max = self.max_results or n
-    local idx = (found and found <= max) and found or math.min(want.index, n, max)
-    self:set_selection(self:get_row(idx))
-  end)
+  refresh = require('review.picker_refresh').bind(picker, function(entry) return entry.value end)
   picker:find()
 end
 

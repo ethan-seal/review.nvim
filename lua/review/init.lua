@@ -255,9 +255,7 @@ function M.pick()
   local actions, action_state = t.actions, t.action_state
   local view = require('review.store.view')
   local search = require('review.picker_search')
-  local picker
-  -- The row index to select once the next refresh has sorted
-  local target
+  local picker, refresh
 
   -- The store's own records: a copy with a stale anchor would make the
   -- tracker forget the comment's live position
@@ -298,10 +296,8 @@ function M.pick()
   local function delete_selected()
     local id = selected_id()
     if not id then return end
-    local row = picker:get_selection_row()
-    target = row and picker:get_index(row) or 1
     edit.delete_one(id)
-    picker:refresh(finder(), { reset_prompt = false })
+    refresh(finder())
   end
 
   local function edit_selected(prompt_bufnr)
@@ -344,17 +340,7 @@ function M.pick()
   })
   -- After a delete, select the row now at the deleted one's place (the
   -- next one), or the last shown row when it was the last
-  picker:register_completion_callback(function(self)
-    if not target then return end
-    local want = target
-    target = nil
-    local n = 0
-    for _ in self.manager:iter() do n = n + 1 end
-    if n == 0 then return end
-    -- Rows past max_results are not shown; Telescope's scroller would wrap
-    -- them to the other end of the list
-    self:set_selection(self:get_row(math.min(want, n, self.max_results or n)))
-  end)
+  refresh = require('review.picker_refresh').bind(picker)
   picker:find()
 end
 
