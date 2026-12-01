@@ -17,6 +17,8 @@
 --   for_action(file) / capture(sc)  the scope, captured: it also holds the
 --                   review it had then ({ store, loc }), and run() keeps to
 --                   that journal even after the cwd has moved to another.
+--                   The journal's store is the cwd's when the cwd is in that
+--                   review now, else the review's own: one store per journal.
 --   for_command()   the captured scope of the current buffer, for a one-shot
 --                   command or a picker: its file's review, or the cwd's.
 --   hold(sc)        keep a captured scope's review synced while a picker
@@ -199,14 +201,17 @@ end
 -- Call fn(...) in scope `sc`: its store current, its review resolved once
 -- and pinned (store.with_location), so everything fn does (eligibility,
 -- snapshots, syncs, changes) uses it, however long the cwd and the current
--- window change meanwhile. A captured scope of the cwd's review, when the
--- cwd now has another review, runs in the store of the review it captured.
+-- window change meanwhile. A captured scope runs in the store of the review
+-- it captured: the cwd's store when the cwd has that review now (the cwd
+-- moved into a worktree's review, or back to its own), else the review's own
+-- store. One store per journal, so a write's render reaches the signs and
+-- the pickers.
 -- Returns: what fn returns
 function M.run(sc, fn, ...)
   local args = vim.F.pack_len(...)
   local st = sc.store
-  if sc.loc and st == M.cwd.store and st:run(state.review).events ~= sc.loc.events then
-    st = store_on(sc.loc)
+  if sc.loc then
+    st = M.cwd.store:run(location.resolve).events == sc.loc.events and M.cwd.store or store_on(sc.loc)
   end
   return st:run(location.with_location, function() return fn(unpack(args, 1, args.n)) end)
 end

@@ -2768,6 +2768,29 @@ storage_test('editing a shared comment id from another worktree opens its own fl
   if not ok then error(err, 0) end
 end)
 
+storage_test('a comment float opened before :cd into its worktree saves into the cwd store and draws its sign at once', function()
+  local a, file_a = make_repo('cda')
+  cd(make_plain('cdp'))
+  restart()
+  local buf
+  local ok, err = pcall(function()
+    buf = open_at_2(file_a)
+    local targets = capturing_floats(function() qf.add_comment('NOTE') end)
+    assert.length(targets, 1, 'the new-comment float opened')
+    assert.equals(extmarks(buf), 0, 'no sign yet')
+    cd(a)
+    assert.equals(require('review.store').events_dir(), repo_dir(a) .. '/events', 'the cwd is now in A')
+    assert.truthy(require('review.compose').submit(targets[1], 'after cd', targets[1].kind), 'the float saved')
+
+    assert.equals(bodies(saved(repo_dir(a) .. '/events')), 'after cd', 'A holds the comment')
+    assert.truthy(extmarks(buf) > 0, 'the sign shows at once')
+    assert.equals(bodies(require('review.store.view').comments()), 'after cd', 'the cwd store has it without a sync')
+  end)
+  vim.cmd('only')
+  pcall(vim.cmd, 'bwipeout! ' .. (buf or -1))
+  if not ok then error(err, 0) end
+end)
+
 storage_test('a buffer named by a URL is the cwd\'s, and git is not asked about it', function()
   local a = make_repo('url')
   cd(a)
