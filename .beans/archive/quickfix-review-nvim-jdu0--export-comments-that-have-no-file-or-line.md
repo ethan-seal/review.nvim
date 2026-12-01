@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-jdu0
 title: Export comments that have no file or line
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-20T18:33:48Z
-updated_at: 2026-12-01T03:06:38Z
+updated_at: 2026-12-01T03:52:27Z
 ---
 
 ## Review
