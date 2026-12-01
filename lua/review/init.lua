@@ -127,11 +127,11 @@ local function telescope()
   }
 end
 
--- Restore deleted comments in the cwd's review, as the trash picker's Enter
--- does (it lists the cwd's trash). With an id, that comment; without one,
--- the most recently deleted comment, or every comment of the last
--- :ReviewClear if that was the last removal (asking first when it is more
--- than one).
+-- Restore deleted comments in the current scope's review (see scope.lua),
+-- as the trash picker's Enter does (in the scope it opened on). With an id,
+-- that comment; without one, the most recently deleted comment, or every
+-- comment of the last :ReviewClear if that was the last removal (asking
+-- first when it is more than one).
 local function restore_here(id)
   local ids
   if id and id ~= '' then
@@ -168,17 +168,21 @@ function M.restore_comment(id)
   in_review(restore_here, id)
 end
 
--- Show the deleted comments, newest first, in a Telescope picker titled
--- "Review trash" (see trash.pick); Enter restores the selected one.
+-- Show the deleted comments of the review of the current file (the cwd's
+-- from a buffer with no file), newest first, in a Telescope picker titled
+-- "Review trash" (see trash.pick); Enter restores the selected one in that
+-- review, which the picker keeps until it closes (see scope.lua).
 function M.show_trash()
-  local list = store.trash_list()
+  local sc = scope.for_command()
+  if not sc then return end
+  local list = scope.run(sc, store.trash_list)
   if #list == 0 then
     print('The review trash is empty')
     return
   end
   local t = telescope()
   if not t then return end
-  require('review.trash').pick(t, list, restore_here)
+  require('review.trash').pick(t, sc, list, restore_here)
 end
 
 -- The ids in the trash of the current scope, matching `lead`

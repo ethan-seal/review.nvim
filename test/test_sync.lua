@@ -191,7 +191,8 @@ assert.run_test('a sync that finds nothing new does not re-render', function()
   vim.fn.cursor(1, 1)
   qf.add_comment('NOTE', nil, 'Test comment')
   local renders = 0
-  local unsubscribe = require('review.store').subscribe(function() renders = renders + 1 end)
+  local store = require('review.store')
+  local unsubscribe = store.subscribe(store.events_dir(), function() renders = renders + 1 end)
   local ok, err = pcall(function()
     for _, event in ipairs({ 'FocusGained', 'CursorHold', 'BufEnter' }) do
       vim.api.nvim_exec_autocmds(event, { buffer = event == 'BufEnter' and file_buf or nil })

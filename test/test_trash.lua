@@ -274,24 +274,6 @@ assert.run_test('Enter restores the selected comment and keeps the picker and pr
   qf.clear_review()
 end)
 
-assert.run_test('Enter on a row of another project refreshes instead of restoring', function()
-  add_two_comments()
-  local c1 = qf.comments()[1].id
-  qf.delete_comment({ 1, 1 })
-  with_telescope(function(state)
-    qf.show_trash()
-    local p = state.picker
-    p.results[1].journal = '/elsewhere/events'
-    local n = p.refreshes
-    local printed = capture(function() p:enter() end)
-    assert.length(printed, 0, 'no restore message: ' .. vim.inspect(printed))
-    assert.falsy(vim.tbl_contains(vim.tbl_map(function(c) return c.id end, qf.comments()), c1), 'not restored')
-    p:settle(n)
-    assert.truthy(vim.deep_equal(p:ids(), { c1 }), 'the current review\'s rows')
-  end)
-  qf.clear_review()
-end)
-
 assert.run_test('an empty trash opens no picker; without Telescope one warning', function()
   qf.clear_review()
   test_helper.remove_storage()

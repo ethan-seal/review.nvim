@@ -65,7 +65,7 @@ function M.follow(sc, bufnr, redraw)
     end)
   end
   local release = scope.hold(sc)
-  local unsubscribe = store.subscribe(queue, sc.loc.events)
+  local unsubscribe = store.subscribe(sc.loc.events, queue)
   vim.api.nvim_create_autocmd('BufUnload', {
     buffer = bufnr,
     once = true,

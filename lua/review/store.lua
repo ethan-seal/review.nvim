@@ -172,10 +172,11 @@ function M.set_on_change(fn)
 end
 
 -- Also call fn after any change to the comments, alongside set_on_change's
--- callback: to the review whose events dir is `events`, or, without it, to
--- the cwd's. Returns a function that unsubscribes it.
-function M.subscribe(fn, events)
-  return view.subscribe(fn, events)
+-- callback: to the review whose events dir is `events` (store.events_dir()
+-- of it), wherever that change is read. Returns a function that
+-- unsubscribes it.
+function M.subscribe(events, fn)
+  return view.subscribe(events, fn)
 end
 
 -- Call on_change after comments moved (a
@@ -271,8 +272,7 @@ function M.trash()
 end
 
 -- The deleted comments, newest removal first: { id, op ('delete' or
--- 'clear'), ts (unix ms, or nil), comment (its view, or the raw record),
--- journal (the events dir it was read from, as events_dir()) }
+-- 'clear'), ts (unix ms, or nil), comment (its view, or the raw record) }
 function M.trash_list()
   sync.sync()
   return M.trash_entries()
@@ -283,7 +283,6 @@ function M.trash_entries()
   local root = state.review().root
   local removed = journal.removed()
   local out = {}
-  local key = journal.key()
   for i = #removed, 1, -1 do
     local e = removed[i]
     local r = journal.trashed(e.id)
@@ -292,7 +291,6 @@ function M.trash_entries()
         id = e.id,
         op = e.op,
         ts = e.ts,
-        journal = key,
         comment = view.view_of(r, root, journal.rebases()) or r
       })
     end

@@ -23,8 +23,7 @@ end)
 local EMPTY = setmetatable({}, { __newindex = function() error('read-only', 2) end })
 local on_change = function(_) end
 -- Further change callbacks (store.subscribe), keyed by their unsubscribe
--- token: { fn, events }, events the events dir of the review they follow, or
--- nil for the cwd's review
+-- token: { fn, events }, events the events dir of the review they follow
 local subscribers = {}
 
 -- A review-list row's text for comment `c`, whose pos is `p` (from
@@ -83,21 +82,16 @@ end
 -- rendered. Never called with the lock held. Only a store made `shown`
 -- (store/state.lua) is rendered: any other does nothing. on_change is told
 -- the changed store's comments, but redraws every shown review's signs. A
--- subscriber of a given review (its events dir) is told of that review's
--- changes in whichever store renders it; one of no review, of those of the
--- default store, which follows the cwd.
+-- subscriber of a review (its events dir) is told of that review's changes
+-- in whichever store renders it, so it keeps its review when the cwd, and
+-- so the default store's review, moves.
 function M.render()
-  local current = state.current()
-  if not current.shown then return end
+  if not state.current().shown then return end
   on_change(st().comments)
-  local events
+  if next(subscribers) == nil then return end
+  local events = state.review().events
   for _, s in pairs(subscribers) do
-    if s.events == nil then
-      if current == state.default() then s.fn(st().comments) end
-    else
-      events = events or state.review().events
-      if s.events == events then s.fn(st().comments) end
-    end
+    if s.events == events then s.fn(st().comments) end
   end
 end
 
@@ -174,9 +168,9 @@ function M.set_on_change(fn)
 end
 
 -- Also call fn after any change to the comments, alongside set_on_change's
--- callback: to the comments of the review whose events dir is `events`, or,
--- without it, of the cwd's review. Returns a function that unsubscribes it.
-function M.subscribe(fn, events)
+-- callback: to the comments of the review whose events dir is `events`.
+-- Returns a function that unsubscribes it.
+function M.subscribe(events, fn)
   local token = {}
   subscribers[token] = { fn = fn, events = events }
   return function() subscribers[token] = nil end

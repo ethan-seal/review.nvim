@@ -208,9 +208,9 @@ The project root is the git toplevel of Neovim's global working directory,
 or that directory itself outside git, with symlinks resolved. Each git
 worktree has its own toplevel, so each worktree has its own review. After
 |:cd| into another project (or a change by 'autochdir') the review is
-re-read from that project's directory; the signs and an open
-|:ReviewTrash| picker follow (an open |:ReviewList| stays on its review,
-see below). If that review can't be read, its comments are hidden and it is not
+re-read from that project's directory; the signs follow, and an open
+|:ReviewList| or |:ReviewTrash| picker stays on its review (see below). If
+that review can't be read, its comments are hidden and it is not
 modified until it is fixed. |:lcd| and |:tcd| don't switch projects. The root is looked up once per directory per session, so
 `git init` in an open directory takes effect after a restart. Only a
 definite answer from git is kept: if `git rev-parse` fails or times out,
@@ -237,15 +237,15 @@ functions) read or change one review, the one of the file in the current
 buffer, so `:ReviewClear!` in a file of repo A clears A's review and leaves
 the working directory's alone; from a buffer with no file they use the
 working directory's. The review is chosen before any question is asked,
-and if git gives no answer they warn and do nothing. |:ReviewList| is bound
-the same way, when it opens: it lists, previews, deletes and edits the
-comments of the review of the file in the current buffer (the working
+and if git gives no answer they warn and do nothing. |:ReviewList| and
+|:ReviewTrash| are bound the same way, when they open: each lists,
+previews and acts on (|:ReviewList| deletes and edits, |:ReviewTrash|
+restores) the review of the file in the current buffer (the working
 directory's from a buffer with no file) until it is closed, so |:cd| or
 another repo's file with it open changes nothing it shows or does; it
 refreshes only on changes to that review, here or in another Neovim (seen
 when Neovim is focused again or idle), never on another review's. Reopen
-it to see another review. The trash picker (|:ReviewTrash|, and its
-restore), `comments()`, `qfr.lua`, and every review
+it to see another review. `comments()`, `qfr.lua`, and every review
 with |review-storage_file| or |review-storage_dir| set still
 use the review of the working directory. Comments an earlier version made
 on a repo's file from outside the repo are in the journal of the directory
@@ -711,6 +711,9 @@ overlapping the selected range are deleted. In the review picker
                                                             *:ReviewTrash*
 :ReviewTrash            List the deleted and cleared comments, newest
                         first, in a Telescope picker titled "Review trash"
+                        of the review of the current buffer's file (the
+                        working directory's from a buffer with no file),
+                        which it keeps until closed
                         (no quickfix list is made or changed). Each row
                         reads `path:line: <time> delete|clear <TYPE>:
                         <body> [<id>]`: where the comment was, when and how
@@ -720,8 +723,10 @@ overlapping the selected range are deleted. In the review picker
                         comment (as |:ReviewRestore| {id}) and keeps the
                         picker open with the same search; close it with
                         Telescope's usual keys. The picker follows changes
-                        to the review, including other Neovims', keeping
-                        the search and selection. An empty trash says
+                        to that review, including other Neovims', keeping
+                        the search and selection; <CR> restores in that
+                        review too, wherever the working directory is now.
+                        An empty trash says
                         `The review trash is empty` and opens nothing;
                         without Telescope it warns
                         `review: Telescope is not installed`.

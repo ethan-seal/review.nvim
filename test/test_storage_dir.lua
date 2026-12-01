@@ -347,42 +347,109 @@ storage_test('an open :ReviewList acts on and follows only the review it opened 
   if not ok then error(err, 0) end
 end)
 
--- The trash picker stays open across a project switch: its next redraw
--- lists the new project's trash, and Enter on a row of the old project,
--- before that redraw, restores nothing in the new one
-storage_test(':cd and autochdir with the trash picker open show the new project\'s trash', function()
+-- :ReviewTrash lists the trash of the file it opened from (the cwd's from a
+-- buffer with no file) and keeps it after a project switch: Enter on one of
+-- its rows before the redraw restores it in that review only, the next
+-- redraw lists that review's remaining trash, another review's changes
+-- never refresh it, and a closed picker is not refreshed
+storage_test(':ReviewTrash acts on and follows only the review it opened on', function()
   local a, file_a = make_repo('trash-a')
   local b, file_b = make_repo('trash-b')
   cd(a)
   restart()
+  local scope = require('review.scope')
   local _, store = mods()
-  note(file_a, 'in a')
-  local id_a = store.all()[1].id
-  assert.equals(store.remove(id_a), 1, 'removed in a')
+  note(file_a, 'a one')
+  note(file_a, 'a two')
+  local id_one, id_two = store.all()[1].id, store.all()[2].id
+  assert.equals(store.remove(id_one), 1, 'removed in a')
+  assert.equals(store.remove(id_two), 1, 'removed in a')
   cd(b)
   note(file_b, 'in b')
   local id_b = store.all()[1].id
   assert.equals(store.remove(id_b), 1, 'removed in b')
-  cd(a)
+  local function in_a(fn, ...) return scope.run(scope.capture(scope.for_file(file_a)), fn, ...) end
+  local function live(events) return #saved(events) end
   test_helper.with_telescope(function(state)
+    local function ids(p) return vim.tbl_map(function(e) return e.value end, p.results) end
+
+    -- From a's file with the cwd in b: a's trash. From no file: b's
+    vim.cmd('edit ' .. vim.fn.fnameescape(file_a))
+    local file_buf = vim.api.nvim_get_current_buf()
+    qf.show_trash()
+    assert.truthy(vim.deep_equal(ids(state.picker), { id_two, id_one }),
+      "a's trash from a's file: " .. vim.inspect(ids(state.picker)))
+    vim.api.nvim_buf_delete(state.picker.bufnr, { force = true })
+    vim.cmd('enew!')
+    pcall(vim.api.nvim_buf_delete, file_buf, { force = true })
+    qf.show_trash()
+    assert.truthy(vim.deep_equal(ids(state.picker), { id_b }),
+      "b's trash from no file: " .. vim.inspect(ids(state.picker)))
+    vim.api.nvim_buf_delete(state.picker.bufnr, { force = true })
+
+    -- Opened on a from no file, then the project changes
+    cd(a)
     qf.show_trash()
     local p = state.picker
-    local function ids() return vim.tbl_map(function(e) return e.value end, p.results) end
-    assert.truthy(vim.deep_equal(ids(), { id_a }), "a's trash: " .. vim.inspect(ids()))
-
-    -- Global :cd, then Enter on a's row before the redraw
+    assert.truthy(vim.deep_equal(ids(p), { id_two, id_one }), "a's trash: " .. vim.inspect(ids(p)))
     cd(b)
     p.on_enter()
     assert.length(store.all(), 0, 'nothing restored in b')
-    vim.wait(200, function() return vim.deep_equal(ids(), { id_b }) end)
-    assert.truthy(vim.deep_equal(ids(), { id_b }), "b's trash after :cd: " .. vim.inspect(ids()))
+    assert.equals(live(repo_dir(a) .. '/events'), 1, 'the newest row was restored in a')
+    assert.equals(live(repo_dir(b) .. '/events'), 0, 'b still has nothing live')
+    vim.wait(200, function() return vim.deep_equal(ids(p), { id_one }) end)
+    assert.truthy(vim.deep_equal(ids(p), { id_one }), "a's remaining trash: " .. vim.inspect(ids(p)))
 
-    -- 'autochdir' fires DirChanged with the 'auto' pattern
-    vim.cmd('noautocmd cd ' .. vim.fn.fnameescape(a))
-    vim.api.nvim_exec_autocmds('DirChanged', { pattern = 'auto' })
-    vim.wait(200, function() return vim.deep_equal(ids(), { id_a }) end)
-    assert.truthy(vim.deep_equal(ids(), { id_a }), "a's trash after autochdir: " .. vim.inspect(ids()))
-    assert.length(store.all(), 0, 'nothing restored in a')
+    -- A change to b does not refresh it; one to a does
+    local finder = p.finder
+    assert.equals(store.restore({ id_b }).restored, 1, 'restored in b')
+    vim.wait(50)
+    assert.truthy(p.finder == finder, 'a change to b did not refresh the picker')
+    assert.truthy(in_a(store.remove, id_two), 'removed in a again')
+    vim.wait(200, function() return #ids(p) == 2 end)
+    assert.truthy(vim.deep_equal(ids(p), { id_two, id_one }), "a's trash again: " .. vim.inspect(ids(p)))
+
+    -- Closed: a redraw queued before it does nothing, and none follows
+    finder = p.finder
+    assert.truthy(in_a(store.restore, { id_one }), 'restored in a')
+    vim.api.nvim_buf_delete(p.bufnr, { force = true })
+    vim.wait(50)
+    assert.truthy(p.finder == finder, 'a redraw queued before the close did nothing')
+    assert.truthy(in_a(store.restore, { id_two }), 'restored in a')
+    vim.wait(50)
+    assert.truthy(p.finder == finder, 'a closed picker is not refreshed')
+  end)
+end)
+
+-- A change to the review made through the cwd's store, while the picker holds
+-- the same review through another, is read before the redraw
+storage_test('an open :ReviewTrash redraws a restore made through the cwd after a :cd into its review', function()
+  local a, file_a = make_repo('trash-cd-a')
+  local b = make_repo('trash-cd-b')
+  cd(a)
+  restart()
+  local _, store = mods()
+  note(file_a, 'a one')
+  note(file_a, 'a two')
+  local id_one, id_two = store.all()[1].id, store.all()[2].id
+  assert.equals(store.remove(id_one), 1, 'removed in a')
+  assert.equals(store.remove(id_two), 1, 'removed in a')
+  cd(b)
+  test_helper.with_telescope(function(state)
+    local function ids(p) return vim.tbl_map(function(e) return e.value end, p.results) end
+    vim.cmd('edit ' .. vim.fn.fnameescape(file_a))
+    local file_buf = vim.api.nvim_get_current_buf()
+    qf.show_trash()
+    local p = state.picker
+    assert.truthy(vim.deep_equal(ids(p), { id_two, id_one }), "a's trash: " .. vim.inspect(ids(p)))
+
+    cd(a)
+    qf.restore_comment(id_two)
+    vim.wait(200, function() return vim.deep_equal(ids(p), { id_one }) end)
+    assert.truthy(vim.deep_equal(ids(p), { id_one }), "a's remaining trash: " .. vim.inspect(ids(p)))
+    vim.api.nvim_buf_delete(p.bufnr, { force = true })
+    vim.cmd('enew!')
+    pcall(vim.api.nvim_buf_delete, file_buf, { force = true })
   end)
 end)
 

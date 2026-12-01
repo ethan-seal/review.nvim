@@ -8,7 +8,8 @@
 -- own. A one-shot command (summary, clear, export, restore, history, load,
 -- next/previous comment, ID completion) runs in the review of the buffer it
 -- is invoked from: its file's, or the cwd's for a buffer with no file. The
--- comment list picker is bound the same way, for as long as it is open.
+-- pickers (:ReviewList, :ReviewTrash) are bound the same way, for as long as
+-- they are open.
 --
 --   for_file(file)  the file's scope: the default (cwd) one, or the one of its
 --                   worktree. A scope is { store } (store/state.lua): run(sc,
