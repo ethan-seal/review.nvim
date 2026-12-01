@@ -1,11 +1,11 @@
 ---
 # quickfix-review-nvim-qjjh
 title: Save review comments in the file’s repository
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-11-18T17:11:11Z
-updated_at: 2026-12-01T02:59:09Z
+updated_at: 2026-12-01T03:45:24Z
 ---
 
 ## Review
