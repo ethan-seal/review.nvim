@@ -538,6 +538,15 @@ end
 -- The name of the editor buffer for the comment with this id
 local EDITOR_PREFIX = 'review://edit/'
 
+-- The name of the float for comment `id` of the review of captured scope
+-- `sc`: prefix, id, and a short digest of the review's events dir. compose
+-- reuses an open float of the same name, so the digest keeps two reviews that
+-- hold the same id (worktrees or clones sharing committed .review events)
+-- from sharing a float, and with it the write closure of the first.
+local function float_name(prefix, sc, id)
+  return prefix .. id .. '@' .. vim.fn.sha256(sc.loc.events):sub(1, 8)
+end
+
 -- Edit the comment with this id (`comment` as read before opening: its body
 -- and kind) of the review of scope `sc` in the compose float holding its
 -- body. <CR> or :w saves the text and the type the float's title shows (one
@@ -545,7 +554,7 @@ local EDITOR_PREFIX = 'review://edit/'
 -- keeps the float open.
 local function open_editor(sc, id, comment)
   compose.open({
-    name = EDITOR_PREFIX .. id,
+    name = float_name(EDITOR_PREFIX, sc, id),
     lines = vim.split(comment.body or '', '\n', { plain = true }),
     kind = comment.kind,
     subject = 'the comment',
@@ -588,7 +597,7 @@ local REPLY_PREFIX = 'review://reply/'
 
 local function reply_target(sc, id)
   return {
-    name = REPLY_PREFIX .. id,
+    name = float_name(REPLY_PREFIX, sc, id),
     title = ' Reply ',
     subject = 'the reply',
     verb = 'saved',

@@ -128,7 +128,7 @@ assert.run_test(':ReviewEdit on a comment another Neovim deleted says so and log
   local id = qf.comments()[1].id
   qf.edit_comment()
   local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
-  local is_editor = vim.api.nvim_buf_get_name(buf) == 'review://edit/' .. id
+  local is_editor = vim.api.nvim_buf_get_name(buf):match('^' .. vim.pesc('review://edit/' .. id) .. '@%x+$') ~= nil
   -- Deleted elsewhere while the editor float is open
   local ok, printed, notified = pcall(capture, function()
     assert.truthy(is_editor, 'editor float opened')

@@ -1126,6 +1126,12 @@ end)
 
 local edit_mod = require('review.edit')
 
+-- A float's buffer name: its prefix, the comment id, and a digest of the
+-- review (see edit.lua float_name)
+local function named_for(buf, prefix, id)
+  return vim.api.nvim_buf_get_name(buf):match('^' .. vim.pesc(prefix .. id) .. '@%x+$') ~= nil
+end
+
 -- The editor float (compose.lua's, opened by edit.lua), when it is the current window:
 -- its window and buffer
 local function editor()
@@ -1197,7 +1203,7 @@ local function edit_body_test(save)
     qf.edit_comment()
     local win, buf = editor()
     assert.truthy(win, 'editor float entered')
-    assert.equals(vim.api.nvim_buf_get_name(buf), 'review://edit/' .. before.id, 'named for the comment')
+    assert.truthy(named_for(buf, 'review://edit/', before.id), 'named for the comment')
     same(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { 'Test comment' }, 'holds the body')
     assert.equals(vim.api.nvim_win_get_config(win).title[1][1], ' ISSUE ', 'titled with the type')
     set_lines({ 'New body' })
@@ -1524,7 +1530,7 @@ assert.run_test('editing while the view float is open replaces it with the edito
     assert.length(floats, 1, 'only one float')
     local win, buf = editor()
     assert.equals(floats[1], win, 'it is the editor, and current')
-    assert.equals(vim.api.nvim_buf_get_name(buf), 'review://edit/' .. id, 'for the comment')
+    assert.truthy(named_for(buf, 'review://edit/', id), 'for the comment')
     same(vim.api.nvim_get_autocmds({ group = 'ReviewFloat' }), {}, 'view float handler removed')
 
     -- Editing it again while it is open goes back to it
@@ -2267,7 +2273,7 @@ assert.run_test(':ReviewReply types a reply in a float; it ends the approval', f
     vim.cmd('ReviewReply')
     local win, buf = reply_float()
     assert.truthy(win, 'float is current')
-    assert.equals(vim.api.nvim_buf_get_name(buf), 'review://reply/' .. id, 'named for the comment')
+    assert.truthy(named_for(buf, 'review://reply/', id), 'named for the comment')
     assert.equals(vim.api.nvim_win_get_config(win).title[1][1], ' Reply ', 'titled')
 
     local printed = capture_print(function() keys('<CR>') end)
@@ -2358,7 +2364,7 @@ assert.run_test(':ReviewReply with two comments asks which, and replies only to 
 
     local win, buf = reply_float()
     assert.truthy(win, 'the float opened after the late answer')
-    assert.equals(vim.api.nvim_buf_get_name(buf), 'review://reply/' .. ids[2], 'for the chosen comment')
+    assert.truthy(named_for(buf, 'review://reply/', ids[2]), 'for the chosen comment')
     set_reply_lines({ 'about the note' })
     keys('<CR>')
   end)

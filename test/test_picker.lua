@@ -496,7 +496,7 @@ assert.run_test('edit closes the picker and edits the selected id after a reorde
       other_moves_to_end(c1)
       p:press('<leader>cm')
       assert.falsy(p:is_open(), 'picker closed')
-      assert.equals(vim.api.nvim_buf_get_name(0), 'review://edit/' .. c1, 'editor for the selected comment')
+      assert.truthy(vim.api.nvim_buf_get_name(0):match('^' .. vim.pesc('review://edit/' .. c1) .. '@%x+$'), 'editor for the selected comment')
     end)
   end)
   qf.clear_review()

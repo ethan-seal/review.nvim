@@ -2709,6 +2709,65 @@ storage_test('a comment editor opened with the cwd in a worktree saves there aft
   if not ok then error(err, 0) end
 end)
 
+-- The editor floats open now: their buffers, in window order
+local function editor_floats()
+  local out = {}
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    if vim.api.nvim_win_get_config(win).relative ~= '' and vim.api.nvim_buf_get_name(buf):match('^review://edit/') then
+      table.insert(out, { win = win, buf = buf })
+    end
+  end
+  return out
+end
+
+storage_test('editing a shared comment id from another worktree opens its own float and saves in that review', function()
+  local a, file_a = make_repo('fla')
+  cd(make_plain('flp'))
+  restart()
+  local buf_a, buf_b
+  local ok, err = pcall(function()
+    -- A holds a comment, committed: a second worktree has the same one, same id
+    buf_a = open_at_2(file_a)
+    assert.length(capture_notify(function() qf.add_comment('NOTE', nil, 'shared') end), 0, 'no warning')
+    git(a, 'add', '-A')
+    git(a, 'commit', '-m', 'init')
+    local b = vim.fn.tempname() .. '-flb'
+    git(a, 'worktree', 'add', '-q', b, '-b', 'other')
+    b = vim.uv.fs_realpath(b)
+    local file_b = b .. '/fla.txt'
+    local id = saved(repo_dir(a) .. '/events')[1].id
+    assert.equals(saved(repo_dir(b) .. '/events')[1].id, id, 'B holds the same id')
+
+    -- A's editor float is open; B's window is another
+    local win_a = vim.api.nvim_get_current_win()
+    vim.cmd('vsplit')
+    buf_b = open_at_2(file_b)
+    local win_b = vim.api.nvim_get_current_win()
+    vim.api.nvim_set_current_win(win_a)
+    qf.edit_comment()
+    local float_a = vim.api.nvim_get_current_win()
+    assert.length(editor_floats(), 1, 'A\'s editor is open')
+
+    vim.api.nvim_set_current_win(win_b)
+    qf.edit_comment()
+    local floats = editor_floats()
+    assert.length(floats, 2, 'B\'s edit opened a float of its own')
+    assert.truthy(vim.api.nvim_get_current_win() ~= float_a, 'B\'s edit did not land in A\'s float')
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'edited in B' })
+    vim.cmd('write')
+
+    assert.equals(bodies(saved(repo_dir(b) .. '/events')), 'edited in B', 'B holds the edit')
+    assert.length(ops_in(repo_dir(b), 'update'), 1, 'the edit event is in B')
+    assert.equals(bodies(saved(repo_dir(a) .. '/events')), 'shared', 'A is unchanged')
+    assert.length(ops_in(repo_dir(a), 'update'), 0, 'no edit event in A')
+  end)
+  for _, float in ipairs(editor_floats()) do pcall(vim.api.nvim_win_close, float.win, true) end
+  vim.cmd('only')
+  for _, buf in ipairs({ buf_a or -1, buf_b or -1 }) do pcall(vim.cmd, 'bwipeout! ' .. buf) end
+  if not ok then error(err, 0) end
+end)
+
 storage_test('a buffer named by a URL is the cwd\'s, and git is not asked about it', function()
   local a = make_repo('url')
   cd(a)
